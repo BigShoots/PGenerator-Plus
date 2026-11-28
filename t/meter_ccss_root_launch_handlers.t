@@ -64,7 +64,11 @@ local *main::webui_meter_session_alive=sub {0};
 local *main::webui_meter_stop=sub {1};
 local *main::webui_meter_session_stop=sub {1};
 local *main::webui_pattern_stop_guard_clear=sub {};
-local $main::_meter_wrapper="$tmp/spotread_wrapper.sh";
+# No wrapper-path localization here: webui.pm's $_meter_wrapper is a file
+# lexical (my), so a $main:: alias of it pins nothing. Isolation of the
+# wrapper's --detect probe comes from the webui_meter_detect_probe_json
+# stub below, and the --kill call sites never execute because system() is
+# glob-hooked above.
 local $main::_meter_read_file="$tmp/meter_read.json";
 # Probe stubs: python resolves; the detect probe returns one spectro on
 # port 1 (matches webui.pm's strict meter-row regex).
