@@ -80,7 +80,7 @@ my $argv=$LAUNCH[0];
 is_deeply([@{$argv}[0..3]],['sudo','--','/bin/bash','/usr/bin/meter_session.sh'],
  'session: sudo + "--" option boundary + authorized meter_session.sh prefix');
 ok((grep {!ref && $_ eq "lcd'; \"id\" #"} @$argv),'session: printable-hostile display_type reaches argv verbatim (the argv boundary protects it; no escaping layer)');
-is(scalar(@$argv),17,'session: full 14 worker positional args plus the sudo/--/bash/script prefix');
+is(scalar(@$argv),17,'session: full 13 worker positional args plus the sudo/--/bash/script prefix');
 ok(!$ret,'session: refusal returns false (boolean contract: both callers in webui_meter_read test if(!&webui_meter_session_start(...)); a truthy JSON string would look like a successful start)');
 # The refusal reaches the UI through the read-state file: on false the
 # caller builds its reply with webui_meter_session_start_error_json, which
