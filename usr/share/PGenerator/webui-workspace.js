@@ -16322,10 +16322,17 @@ function drawRGBChart(gs,allSteps,readingMap){
  xSteps.forEach((step,idx)=>{
   const x=meterGreyCategoryChartX(xSteps,idx);
   const bal=balMap[step.ire];
-  // noChroma == the patch emitted no light, so it has no RGB balance to plot.
-  // Skipping the point keeps the trace honest; the luminance/EOTF and Delta E
-  // charts still carry the node and show the size of the error.
-  if(bal&&!bal.noChroma){
+  // noChroma == the patch emitted no light, so it has no RGB balance of its
+  // own. A measured black that reads zero (a true-black OLED, or a reading the
+  // black floor zeroed) has no colour error either, so its node sits on the
+  // 100% reference line and the trace starts at 0% like every other step; the
+  // hover tooltip still says there is no chroma at that level. A lit patch
+  // that reads zero is a failed read, not black, and stays unplotted.
+  const rdStep=readingMap?readingMap[step.ire]:null;
+  if(bal&&bal.noChroma&&rdStep&&meterReadingTargetsBlack(rdStep)){
+   rPts.push([x,refY]);gPts.push([x,refY]);bPts.push([x,refY]);
+  }
+  else if(bal&&!bal.noChroma){
    const norm=[bal.R,bal.G,bal.B].map(v=>(v-yMin)/(yMax-yMin));
    rPts.push([x,Math.max(0,Math.min(1,norm[0]))]);
    gPts.push([x,Math.max(0,Math.min(1,norm[1]))]);
