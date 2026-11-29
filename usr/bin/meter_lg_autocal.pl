@@ -16847,6 +16847,21 @@ sub lg_autocal_26_commit_sdr_1d_dpg_single_socket {
 # Args: ($config,$state,$rs,$idx,$label,$budget,$white_ref,$target_x,$target_y,$picture_mode,$current_dpg_ref,\@done_ref,$state_ref)
 # Returns: ($converged,$last_reading,$final_dpg). On a fatal precondition
 # returns (undef, undef, undef) and sets $state->{message} to the error.
+# Seed for the SDR26 DPG damping gamma. The lg_autocal_sdr26_dpg_initial_gamma
+# config key overrides the 2.2 default; an unset or non-numeric value keeps
+# 2.2, and the result is held to [1.5, 3.0] like the running estimate.
+sub lg_autocal_sdr26_dpg_initial_gamma {
+ my ($config)=@_;
+ my $gamma=2.2;
+ if(ref($config) eq "HASH") {
+  my $v=$config->{"lg_autocal_sdr26_dpg_initial_gamma"};
+  $gamma=$v+0 if(defined($v) && $v=~/^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*$/);
+ }
+ $gamma=1.5 if($gamma < 1.5);
+ $gamma=3.0 if($gamma > 3.0);
+ return $gamma;
+}
+
 sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
  my ($config,$state,$rs,$idx,$label,$budget,$white_ref,$target_x,$target_y,$picture_mode,$current_dpg_ref,$done_ref,$cal_active_in)=@_;
  my $converged=0;
@@ -16994,10 +17009,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
  # (panel's gamma > 2.2 due to gamma-2.2 EOTF + ABL).
  # The same EMA blend + [1.5, 3.0] clamp logic as HDR, with the 2.2
  # target_gamma as the seed value (vs HDR's ST.2084/PQ seed).
- my $gamma_effective=2.2;
- $gamma_effective=defined($config->{"lg_autocal_sdr26_dpg_initial_gamma"}) ? ($config->{"lg_autocal_sdr26_dpg_initial_gamma"}+0) : 2.2 if(!defined($gamma_effective));
- $gamma_effective=1.5 if($gamma_effective+0 < 1.5);
- $gamma_effective=3.0 if($gamma_effective+0 > 3.0);
+ my $gamma_effective=lg_autocal_sdr26_dpg_initial_gamma($config);
  # DPG Y/dpg_*_prev: per-iter tracking for the log-log slope. Saved AFTER
  # each read but BEFORE the next iter's build, so iter N+1 can compute
  # the slope from iter N's read.
