@@ -297,6 +297,41 @@ sub map_broadcast_rgb(@) {
  return 0;
 }
 
+# RQ3V1 (issue 74): a patched vc4.ko (its srcversion carries the "RQ3V1-"
+# prefix stamped by the add-on's modpost hunk) treats "rgb quant range" 3 as
+# Limited signalling with a unity CSC. Behind that kernel the renderer's WIRE
+# value is 3 while the conf value stays 1, so every conf-driven writer here
+# must mirror the renderer's mapping: a raw conf write of 1 landing on a live
+# unity renderer re-arms the compress CSC while the renderer keeps drawing
+# wire codes, lifting blacks — exactly the drift #74 removes. The writable
+# paths make both the marker probe and the mapping testable.
+our $vc4_srcversion_path="/sys/module/vc4/srcversion";
+our $vc4_unity_marker=-1;   # -1 unknown (probe once), 0 stock, 1 RQ3V1-patched
+sub vc4_rgb_limited_unity_kernel(@) {
+ if($vc4_unity_marker < 0) {
+  my $srcversion="";
+  if(open(my $fh,"<",$vc4_srcversion_path)) {
+   $srcversion=<$fh>//"";
+   close($fh);
+  }
+  # Stock srcversions are hex digests, so "RQ3V1" can only come from a
+  # tagged build — the same marker ofxRPI4Window::rgbLimitedPassthroughSupported
+  # gates on.
+  $vc4_unity_marker=($srcversion=~/RQ3V1/)?1:0;
+ }
+ return $vc4_unity_marker==1;
+}
+
+# Mirror of ofxRPI4Window::wireRgbQuantRange(): conf Limited (1) maps onto
+# wire 3 only with the patched kernel present, the output RGB, and DV off.
+# Any other conf value passes through untouched.
+sub unity_wire_rgb_quant_range(@) {
+ my($conf_range,$color_fmt,$is_dv)=@_;
+ return $conf_range unless(defined($conf_range) && $conf_range eq "1");
+ return $conf_range if($is_dv || (($color_fmt||0) != 0));
+ return &vc4_rgb_limited_unity_kernel()?3:$conf_range;
+}
+
 ###############################################
 #  Apply DRM Connector Properties (KMS only)  #
 ###############################################
@@ -331,10 +366,13 @@ sub apply_drm_properties (@) {
  my $quant_range=$pgenerator_conf{"rgb_quant_range"};
  $quant_range=2 if($is_dv);
  if($quant_range ne "") {
-  &modetest_connector_write($connector_id,"rgb quant range",$quant_range);
+  # Wire and conf diverge on the unity-CSC kernel (3 vs 1): write what the
+  # renderer writes, or this write re-arms the compress CSC under it.
+  my $wire_range=&unity_wire_rgb_quant_range($quant_range,$color_fmt,$is_dv);
+  &modetest_connector_write($connector_id,"rgb quant range",$wire_range);
   my $broadcast_rgb=&map_broadcast_rgb($quant_range);
   &modetest_connector_write($connector_id,"Broadcast RGB",$broadcast_rgb);
-  &log("DRM: Set rgb quant range=$quant_range / Broadcast RGB=$broadcast_rgb on connector $connector_id");
+  &log("DRM: Set rgb quant range=$wire_range (conf=$quant_range) / Broadcast RGB=$broadcast_rgb on connector $connector_id");
  }
  # Set colorimetry / colorspace.
  # Older vc4 exposes "Colorimetry" while Bookworm exposes "Colorspace".
@@ -1043,16 +1081,39 @@ sub wpa_cli () {
   close(CONF);
  }
  if($el[0] eq "WIFI_AP_APPLYCONF") {
-  @info=split(":",$el[1],2);
-  return &sudo("$el[0]","$info[0]","$info[1]");
+  # Colon-payload carrier (pgenerator_cmd SET_WIFI_AP_APPLYCONF:ssid:pass).
+  # Split at the LAST colon: a colon-bearing SSID survives, a colon-bearing
+  # passphrase does not (the bare wire format is ambiguous with one
+  # separator). The chosen tradeoff is explicit: with one separator the last
+  # colon is the boundary, so a passphrase containing ':' mangles the SSID
+  # (its tail becomes the pass) — colon-bearing passphrases are unsupported
+  # on this carrier; colon-bearing SSIDs are supported. Same defect class as
+  # #66's regex capture; the direct webui->sudo leg decodes JSON instead of
+  # splitting on colons.
+  @info=&_split_ssid_psk($el[1]);
+  return &sudo("$el[0]",$info[0],$info[1]);
  }
  return &sudo("$el[0]","$interface") if($el[0] eq "WIFI_AP_STATUS" || $el[0] eq "WIFI_AP_ENABLE" || $el[0] eq "WIFI_AP_DISABLE");
  if($el[0] eq "WIFI_APPLYCONF") {
-  @info=split(":",$el[1],2);
-  return &sudo("$el[0]","$interface","$info[0]","$info[1]");
+  # Last-colon split for the same reason as WIFI_AP_APPLYCONF above.
+  @info=&_split_ssid_psk($el[1]);
+  return &sudo("$el[0]",$interface,$info[0],$info[1]);
  }
  sleep(1);
  return "";
+}
+
+# Split a "ssid:pass" colon carrier at the LAST colon so a colon-bearing
+# SSID survives (the first-colon split truncated it at the colon). The
+# tradeoff: a passphrase with a colon is unsupported — the boundary lands
+# on its last colon and mangles the SSID tail. The root side re-validates
+# (SSID required, >=8 chars), so a colon-less payload yields an empty
+# pass, not undef.
+sub _split_ssid_psk (@) {
+ my $payload=shift;
+ my $i=rindex($payload,":");
+ return ($payload,"") if($i<0);
+ return (substr($payload,0,$i),substr($payload,$i+1));
 }
 
 ###############################################
@@ -1406,7 +1467,8 @@ sub get_hdmi_info() {
   $hdmi_output="YCbCr422" if($output == 2);
   $hdmi_output="YCbCr420" if($output == 3);
   my $hdmi_range="default";
-  $hdmi_range="limited"   if($range == 1);
+  # 3: Limited without the vc4 CSC (patched vc4, renderer RGB Limited passthrough)
+  $hdmi_range="limited"   if($range == 1 || $range == 3);
   $hdmi_range="full"      if($range == 2);
   my @field=$preferred_mode=~/(\d+)\[(\d+x\w+) (.*Hz) (.*MHz) (.*)\]/;
   my $type="progressive";
