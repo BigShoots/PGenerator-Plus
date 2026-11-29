@@ -1162,6 +1162,13 @@ sub open_iptables_for_ls(@) {
 ###############################################
 #       Set PGenerator Conf Function          #
 ###############################################
+sub pgenerator_conf_pair_ok(@) {
+ my ($key,$value)=@_;
+ return 0 if(!defined $key || $key!~/\A\w+\z/);
+ return 0 if(defined $value && $value=~/[\r\n\x00]/);
+ return 1;
+}
+
 sub set_pgenerator_conf (@) {
  my $var_to_set = $ARGV[1];
  my $value = $ARGV[2];
@@ -1169,6 +1176,10 @@ sub set_pgenerator_conf (@) {
  my $paired_var = "";
  my $paired_value = "";
  return print $error_response if($var_to_set =~/^(ip_pattern|^port_pattern)$/);
+ # One key=value per line. A CR/LF/NUL in the value (or a key that is not a
+ # plain word) would let a caller append lines of its own, e.g. planting
+ # ota_repo_trusted=1 through an ordinary setting.
+ return print $error_response if(!&pgenerator_conf_pair_ok($var_to_set,$value));
  if($var_to_set eq "dv_metadata") {
   $paired_var = "dv_map_mode";
   $paired_value = "0" if($value eq "2");
@@ -1180,10 +1191,10 @@ sub set_pgenerator_conf (@) {
   $paired_value = "4" if($value eq "2");
   $paired_value = "2" if($paired_value eq "");
  }
- open(CONF,"$pattern_conf");
+ open(CONF,"<",$pattern_conf);
  while(<CONF>) {
-  next if(/^$var_to_set=/);
-  next if($paired_var ne "" && /^$paired_var=/);
+  next if(/^\Q$var_to_set\E=/);
+  next if($paired_var ne "" && /^\Q$paired_var\E=/);
   $content.=$_;
  }
  chomp($content);

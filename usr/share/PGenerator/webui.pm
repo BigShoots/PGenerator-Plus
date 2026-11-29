@@ -1575,11 +1575,21 @@ sub webui_handle_request (@) {
     }
     &log("WebUI: $method $path");
 
-   # CORS headers for API
-   my $cors="Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n";
+   # No cross-origin grant. The page and its API calls are same-origin, as
+   # are the device's own scripts (loopback, no browser). A wildcard
+   # Access-Control-Allow-Origin let any site open on the operator's PC
+   # read every API answer.
+   my $cors="Connection: close\r\n";
+   my $cross_site_refusal=&webui_cross_site_refusal($req,$method,$path,$request_peer_ip);
 
    if($method eq "OPTIONS") {
     print $client "HTTP/1.1 204 No Content\r\n$cors\r\n";
+   }
+   elsif($cross_site_refusal ne "") {
+    &log("WebUI: refused $method $path ($cross_site_refusal)");
+    my $code=($cross_site_refusal=~/POST/) ? "405 Method Not Allowed\r\nAllow: POST" : "403 Forbidden";
+    my $r='{"status":"error","message":"'.&_webui_json_escape($cross_site_refusal).'"}';
+    print $client "HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ".length($r)."\r\n$cors\r\n$r";
    }
    elsif(($path eq "/" || $path eq "/index.html") && $request_host=~/^pgenerator\.local(?::\d+)?$/i && $request_local_ip=~/^\d{1,3}(?:\.\d{1,3}){3}$/ && $request_local_ip ne "0.0.0.0") {
     my $redirect_path=$path;
@@ -10567,6 +10577,40 @@ sub webui_config_json (@) {
 #     mangles Origin, a cross-origin fetch cannot add this header without
 #     a preflight our CORS (Content-Type only) refuses.
 # Returns "" when the write is confirmed, otherwise a JSON-safe message.
+# Browser-driven request forgery checks, run before routing.
+# - A state-changing request (anything but GET/HEAD/OPTIONS) whose Origin
+#   names another host is refused. Browsers set Origin and Host from the
+#   same URL, so the WebUI itself always matches whatever name or address
+#   it was opened with (IP, pgenerator.local, a custom host name). curl,
+#   the device's scripts and native companions send no Origin.
+# - Restart, reboot and power-off act only on POST, except from loopback
+#   (device-side scripts and older deploy tools use a plain GET there): an
+#   <img> tag on any page could otherwise reboot the Pi mid-calibration.
+# Returns "" or the refusal message.
+sub webui_cross_site_refusal (@) {
+ my ($req,$method,$path,$peer)=@_;
+ $method="" if(!defined $method);
+ $path="" if(!defined $path);
+ $peer="" if(!defined $peer);
+ my $loopback=($peer eq "127.0.0.1" || $peer eq "::1" || $peer eq "::ffff:127.0.0.1") ? 1 : 0;
+ if($method ne "GET" && $method ne "HEAD" && $method ne "OPTIONS" && $method ne "") {
+  my $origin="";
+  $origin=$1 if($req=~/^Origin:[ \t]*(\S*)[ \t]*\r?$/mi);
+  if($origin ne "") {
+   my $host="";
+   $host=$1 if($req=~/^Host:[ \t]*([A-Za-z0-9._\-\[\]:]+)[ \t]*\r?$/mi);
+   my $origin_host=($origin=~m{\Ahttps?://([^/]+)\z}i) ? lc($1) : "";
+   $host=lc($host);
+   s/:80\z// for ($origin_host,$host);
+   return "Cross-site request refused" if($origin_host eq "" || $origin_host ne $host);
+  }
+ }
+ if(($path eq "/api/restart" || $path eq "/api/reboot" || $path eq "/api/power") && $method ne "POST" && !$loopback) {
+  return "Use POST for $path";
+ }
+ return "";
+}
+
 sub webui_write_confirmed ($) {
  my ($req)=@_;
  my $origin="";
@@ -10675,6 +10719,13 @@ sub webui_apply_config (@) {
  my %changes;
   while($body=~/"(\w+)"\s*:\s*(?:"([^"]*)"|(-?\d+(?:\.\d+)?))/g) {
    $changes{$1}=defined $2 ? $2 : $3;
+  }
+  # Each setting is one PGenerator.conf line: a raw CR/LF/NUL in a value
+  # would add lines (keys) of its own. The root helper refuses them too.
+  if(grep { defined($_) && /[\r\n\x00]/ } values %changes) {
+   &log("WebUI: config POST refused (line break in a value)");
+   my $r='{"status":"error","message":"Line breaks are not allowed in settings"}';
+   return wantarray ? ($r,0) : $r;
   }
   my $requested_dv_transport=&pg_dv_transport_mode($changes{"dv_transport"} || $pgenerator_conf{"dv_transport"});
  if(defined $changes{"signal_mode"}) {
