@@ -20,7 +20,8 @@ BEGIN {
 use PGMath ();
 use PGIdleCard ();
 use PGCalibrationMath qw(
- calibration_target_context saturation_stimulus_for_gamuts standard_gamut_records
+ calibration_target_context hlg_display_rgb_relative saturation_stimulus_for_gamuts
+ standard_gamut_records
 );
 use PGSignalCode qw(
  signal_code_nominal_range signal_code_policy signal_percent_to_code
@@ -4280,6 +4281,42 @@ sub webui_meter_gamut_js_literal (@) {
  return "{\n".join(",\n",@blocks)."\n}";
 }
 
+# HLG colour-series targets from the codes sent (step JSON strings in, step
+# JSON strings out). Each R'G'B' triplet goes through the ITU-R BT.2100 HLG
+# EOTF of the BT.2020 container (OOTF on scene luminance Y_S, L_W = the series
+# peak, L_B = 0: the chart applies its own black floor), and target_Yn becomes
+# its luminance relative to peak white. Coloured patches also take the
+# chromaticity that display shows; neutral ones keep the target white.
+sub webui_hlg_retarget_colour_steps (@) {
+ my ($steps,$min_code,$span_code,$peak)=@_;
+ return @{$steps||[]} if(!defined($span_code) || $span_code <= 0);
+ $peak=1000 if(!defined($peak) || ($peak+0) <= 0);
+ my @rgb_to_xyz=@{&webui_meter_gamut_definitions()->{bt2020}{RGB_TO_XYZ}};
+ my $num=qr/-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/;
+ return map {
+  my $step=$_;
+  my %code;
+  for my $channel (qw(r g b)) { $code{$channel}=$1+0 if($step=~/"$channel"\s*:\s*($num)/); }
+  if(defined($code{r}) && defined($code{g}) && defined($code{b}) && $step=~/"target_Yn"\s*:/) {
+   my @signal=map { ($code{$_}-$min_code)/$span_code } qw(r g b);
+   my $display=hlg_display_rgb_relative(\@signal,$peak+0,0);
+   my @xyz=map {
+    my $row=$rgb_to_xyz[$_];
+    $row->[0]*$display->[0]+$row->[1]*$display->[1]+$row->[2]*$display->[2];
+   } (0..2);
+   my $yn=$xyz[1]>0 ? $xyz[1] : 0;
+   $step=~s/"target_Yn"\s*:\s*$num/"target_Yn":$yn/;
+   my $sum=$xyz[0]+$xyz[1]+$xyz[2];
+   if($sum>0 && !($code{r}==$code{g} && $code{g}==$code{b})) {
+    my ($x,$y)=($xyz[0]/$sum,$xyz[1]/$sum);
+    $step=~s/"target_x"\s*:\s*$num/"target_x":$x/;
+    $step=~s/"target_y"\s*:\s*$num/"target_y":$y/;
+   }
+  }
+  $step;
+ } @{$steps||[]};
+}
+
 # Bradford-adapt a D65 ColorChecker reference to the selected target white.
 # This is intentionally scoped to the meter reference-color builders.
 sub webui_meter_bradford_adapt_xyz (@) {
@@ -6188,6 +6225,16 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	    push @steps, "{\"ire\":$sat,\"r\":$r,\"g\":$g,\"b\":$b,\"name\":\"$name $sat%\",\"series_color\":\"$name\",\"sat_pct\":$sat,\"target_x\":$tx,\"target_y\":$ty,\"target_Yn\":$target_Yn_for_step,\"input_max\":$chroma_input_max$series_mode_json}";
 	   }
 	  }
+	 }
+
+	 # HLG colour and saturation targets: the builders above author codes with
+	 # their own curves (OETF for ColorChecker, Target Gamma for saturations)
+	 # and stamp the scene/authoring luminance as target_Yn. A BT.2100 display
+	 # applies the OOTF on the triplet's scene luminance, so the target is
+	 # re-derived from the codes actually sent. Custom series keep their own.
+	 if($signal_mode eq "hlg" && !scalar(@custom_series_steps)
+	  && ($type eq "colors" || $type eq "saturations")) {
+	  @steps=&webui_hlg_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$max_luma);
 	 }
 
 	 # Colour, saturation, and profiling series do not necessarily contain

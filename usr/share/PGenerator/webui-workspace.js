@@ -1446,6 +1446,10 @@ function meterCustomSeriesCodeGamut(series){
 }
 
 function meterCustomSeriesCodeXYZ(step,series,unclamped){
+ // HLG decodes the whole triplet (BT.2100 OOTF on scene luminance, BT.2020
+ // container); a per-channel decode misplaces every coloured patch's Y.
+ const hlg=(typeof meterHlgCodeTargetXYZ==='function')?meterHlgCodeTargetXYZ(step.r,step.g,step.b):null;
+ if(hlg) return hlg;
  const gamut=meterCustomSeriesCodeGamut(series);
  return linRgbToXyz(
   meterDecodeColorTargetChannel(step.r,unclamped?{unclamped:true}:undefined),
@@ -2434,7 +2438,12 @@ function meterBuildStepsJS(type,points,options){
 	 const steps=[];
 	 const customSeries=(Number(points)>=900)?meterCustomSeriesById(points):null;
 	 if(customSeries){
-	  if(customSeries.builtin_verification) steps.push(...meterBuildBuiltinColorCheckerSteps(customSeries));
+	  // Built-in verification charts are authored here (the server keeps a
+	  // custom series' targets), so their HLG targets are re-derived here too.
+	  if(customSeries.builtin_verification){
+	   const builtin=meterBuildBuiltinColorCheckerSteps(customSeries);
+	   steps.push(...(typeof meterApplyHlgCodeTargets==='function'?meterApplyHlgCodeTargets(builtin):builtin));
+	  }
 	  else steps.push(...meterBuildCustomSeriesSteps(customSeries,options));
 	  return meterApplyColorSeriesTargetWhiteReference(steps,type,points);
 	 }
@@ -2527,7 +2536,10 @@ function meterBuildStepsJS(type,points,options){
    });
   });
  }
-	 return meterApplyColorSeriesTargetWhiteReference(steps,type,points);
+	 // HLG targets follow the codes, as the server sets them for a series.
+	 const targeted=(type==='colors'||type==='saturations')&&typeof meterApplyHlgCodeTargets==='function'
+	  ?meterApplyHlgCodeTargets(steps):steps;
+	 return meterApplyColorSeriesTargetWhiteReference(targeted,type,points);
 }
 
 // This expansion exists only to provide an instant local preview. The ordered
