@@ -1,0 +1,10 @@
+use strict;
+use warnings;
+use FindBin qw($Bin);
+use Test::More;
+my $node=`sh -c 'command -v node || command -v nodejs' 2>/dev/null`;chomp $node;
+plan skip_all=>'Node is not installed' if !$node;
+my $output=`"$node" "$Bin/js/automation_workspace_needs_lg.js" 2>&1`;
+is($?,0,'Automation workspace is shown only with a connected LG TV or a live run') or diag $output;
+like($output,qr/^PASS automation workspace needs LG/m,'hidden/shown states, live-run hold, tablet and selector guard exercised');
+done_testing();

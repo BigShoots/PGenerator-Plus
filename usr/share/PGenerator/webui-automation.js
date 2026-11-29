@@ -1758,6 +1758,7 @@ async function pgAutomationPollLive(){
    pgAutomation.pollMisses=0;pgAutomation.pollDelayed=false;
    pgAutomation.statusError='';pgAutomation.receivedAt=Date.now()/1000;pgAutomation.current=result;pgAutomationRenderLiveRun(result.run,result.execution);
    pgAutomationSyncLiveMark();
+   if(typeof pgSyncAutomationWorkspaceAvailability==='function')pgSyncAutomationWorkspaceAvailability();
    if(pgAutomation.editingRunId)pgAutomationCheckEditBinding(result.run);
   }
   else pgAutomationPollMissed('Cannot refresh run status. Showing the last known state; progress is unconfirmed. Do not start another run.');
