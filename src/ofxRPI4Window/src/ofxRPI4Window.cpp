@@ -1284,7 +1284,8 @@ bool ofxRPI4Window::InitDRM()
 	}
 #endif	
 	// Start BiasiLinux patch for compatibility with old version
-	mode = connector->modes[0];
+	if (connector->count_modes > 0)
+		mode = connector->modes[0];
 	for (int i=0;i<connector->count_modes;i++) {
 		drmModeModeInfo *current_mode = &connector->modes[i];
 		if (current_mode->type & DRM_MODE_TYPE_USERDEF) {
@@ -1303,7 +1304,25 @@ bool ofxRPI4Window::InitDRM()
 			drmModeFreeEncoder(encoder_tmp);
 		}
 	}
-	if(ofxRPI4Window::mode_idx!= -1) mode = connector->modes[ofxRPI4Window::mode_idx];
+	/* mode_idx is an index into the connector's mode list as it was when
+	   the conf was written. The list can be shorter now (e.g. a display
+	   that answered without EDID leaves only the video= mode); indexing
+	   past it read garbage, sized the window 0x0 and killed the renderer.
+	   An out-of-range index falls back the way get_hdmi_info does for the
+	   daemon: the preferred mode, else the mode picked above. */
+	if (ofxRPI4Window::mode_idx >= 0 && ofxRPI4Window::mode_idx < connector->count_modes) {
+		mode = connector->modes[ofxRPI4Window::mode_idx];
+	} else if (ofxRPI4Window::mode_idx != -1) {
+		for (int i = 0; i < connector->count_modes; i++) {
+			if (connector->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+				mode = connector->modes[i];
+				break;
+			}
+		}
+		ofLogError() << "DRM: mode_idx " << ofxRPI4Window::mode_idx << " out of range (" << connector->count_modes
+			<< " modes); falling back to " << mode.hdisplay << "x" << mode.vdisplay;
+	}
+
 
 	//End BiasiLinux patch for compatiblity with old version
 //    ofLog() << "DRM: Current Mode Index " << ofxRPI4Window::mode_idx;
