@@ -88,6 +88,13 @@
       "license": "project",
       "retrieved_at": "2026-09-18",
       "use": "Direct API calls on firmware 23.25.55 over HDMI: every picture mode selected per signal, every public picture key read and written at its limits and every listed value with readback and restore in each mode, HLG/HDR10 settings sharing and read scoping probed."
+    },
+    "g6-webos26-user-report-68": {
+      "title": "LG OLED G6 (webOS 26) user report: calibration permissions denied to the generic identity",
+      "url": "https://github.com/oldgithubman/PGenerator-Plus/issues/68",
+      "license": "user-provided",
+      "retrieved_at": "2026-11-29",
+      "use": "W26G, firmware 43.00.92 and later, registered under the unsigned generic identity: normal control and 20 picture-key reads work, CAL_START answers 401 insufficient permissions, and oledLight, oledPixelBrightness, localDimming and blackFrameInsertion answer 500 Some keys are not allowed for the request. Owner triage attributes the denial to TV-side policy for unsigned third-party identities, not to the pairing."
     }
   }
 }

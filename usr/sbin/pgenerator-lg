@@ -6396,6 +6396,77 @@ sub lg_calibration_profile_guard (@) {
  });
 }
 
+# webOS 26 (2026 sets) reports release 11.x in hello, "webOSTV 26" (or an
+# 11.x release) as the product, and a W26* internal platform.
+sub lg_generation_is_webos26 (@) {
+ my $g=shift;
+ return 0 if(ref($g) ne "HASH");
+ return 1 if(int($g->{"platform_year"}||0) >= 2026);
+ return 1 if(($g->{"webos_release"}||"") =~ /^(\d+)/ && int($1) >= 11);
+ if(($g->{"product_name"}||"") =~ /webostv\s+(\d+)/i) {
+  my $major=int($1);
+  return 1 if(($major >= 11 && $major < 20) || ($major >= 26 && $major < 100));
+ }
+ return 0;
+}
+
+# A firmware policy that withholds calibration permissions from third-party
+# identities, from the TV library note or, for a set without one, from the
+# webOS 26 release markers.
+sub lg_generation_calibration_policy (@) {
+ my $g=shift;
+ my $profile=&lg_generation_profile($g);
+ my $calibration=(ref($profile->{"calibration_capabilities"}) eq "HASH") ? $profile->{"calibration_capabilities"} : {};
+ my $session=(ref($calibration->{"session"}) eq "HASH") ? $calibration->{"session"} : {};
+ my $policy=$session->{"known_policy"}||"";
+ return $policy if($policy ne "" && !ref($policy));
+ return "webos26-third-party-calibration-denied" if(&lg_generation_is_webos26($g));
+ return "";
+}
+
+# CAL_START answered 401. Two different situations produce that answer:
+#  - zero-permission key: the saved key carries no calibration grant, and
+#    clearing the LG Connect Apps entry and pairing again mints a usable one;
+#  - webOS 26 policy: the key works for ordinary commands but LG firmware
+#    refuses calibration to third-party identities, so re-pairing cannot help.
+# The second is only claimed with positive evidence: a webOS 26 / policy
+# marked TV that still answers an ordinary command on this same session.
+sub lg_calibration_permission_error (@) {
+ my ($session,$generation,$timeout,$extra)=@_;
+ $extra={} if(ref($extra) ne "HASH");
+ my $policy=&lg_generation_calibration_policy($generation);
+ my $ordinary_ok=0;
+ if($policy ne "" && ref($session) eq "HASH") {
+  my $probe=&lg_request($session,"calibration_permission_ordinary_probe","audio/getVolume",{},$timeout);
+  $ordinary_ok=(ref($probe) eq "HASH" && !&lg_response_is_permission_denial($probe)) ? 1 : 0;
+ }
+ if($policy ne "" && $ordinary_ok) {
+  return &json_error(
+   "LG TV is paired and accepts normal commands, but CAL_START returned 401: this webOS 26 firmware does not grant calibration access to third-party apps. Re-pairing will not help; LG firmware blocks third-party calibration on this TV.",
+   {
+    %{$extra},
+    error_code => "lg-calibration-permission",
+    permission_cause => "webos26-calibration-policy",
+    known_policy => $policy,
+    ordinary_command_ok => &json_true(),
+    needs_repair => &json_false(),
+    repair_hint => "Re-pairing will not help. This TV's webOS 26 firmware blocks third-party calibration (CAL_START and calibration picture keys such as OLED light). Normal control and readings still work; AutoCal stays unavailable until LG grants calibration access to third-party apps.",
+   });
+ }
+ return &json_error(
+  "LG TV is paired, but this saved key is not authorized for LG calibration/DDC yet. Pairing completed, but CAL_START returned 401.",
+  {
+   %{$extra},
+   error_code => "lg-calibration-permission",
+   permission_cause => "zero-permission-key",
+   ($policy ne "" ? (known_policy => $policy) : ()),
+   ordinary_command_ok => &json_bool($ordinary_ok),
+   needs_repair => &json_false(),
+   repair_hint => "The saved LG key has no calibration/DDC permission. Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again; a fresh pairing usually restores it."
+    .($policy ne "" ? " This TV runs webOS 26, which may still deny calibration to third-party apps after re-pairing." : ""),
+  });
+}
+
 sub lg_keys_include_ddc_only_forbidden (@) {
  my $keys=shift;
  return 0 if(ref($keys) ne "ARRAY");
@@ -6507,15 +6578,10 @@ sub lg_ddc_1d_white_balance_set (@) {
  if($start_failed || ref($start) ne "HASH") {
   my $message=$start_message||"LG TV rejected calibration mode start.";
   if($message =~ /insufficient permissions/i) {
-   return (1,&json_error(
-    "LG TV is paired, but this saved key is not authorized for LG calibration/DDC yet. Pairing completed, but CAL_START returned 401.",
-    {
-     active_picture_mode => $picture_mode,
-     raw_response => $start,
-     error_code => "lg-calibration-permission",
-     needs_repair => &json_false(),
-    }
-   ));
+   return (1,&lg_calibration_permission_error($session,$generation,$timeout,{
+    active_picture_mode => $picture_mode,
+    raw_response => $start,
+   }));
   }
   return (1,&json_error($message,{ active_picture_mode => $picture_mode, raw_response => $start }));
  }
@@ -8535,7 +8601,21 @@ sub lg_calibration_mode_workflow (@) {
  my $end_tolerated=(!$enable && $failed)
   ? &lg_dv_calibration_session_rejection_is_tolerable($response,$message,$cal_mode)
   : 0;
+ # A 401 on CAL_START is a permission outcome, not a driver rejection; it is
+ # classified while the session is still open so the ordinary-command check
+ # can run on the same key.
+ my $permission_error=($enable && $failed && (&lg_response_is_permission_denial($response) || ($message||"") =~ /insufficient permissions/i))
+  ? &lg_calibration_permission_error($session,$generation,$connect_timeout + 2,{
+     ip => $ip,
+     active_picture_mode => $active_picture_mode,
+     observed_picture_mode => $observed_picture_mode,
+     calibration_picture_mode => $cal_mode,
+     start_attempts => $start_attempts,
+     raw_response => $response,
+    })
+  : undef;
  &websocket_close($session);
+ return $permission_error if($permission_error);
  my $confirmed=$enable
   ? &lg_calibration_start_confirmed($response)
   : &lg_calibration_end_confirmed($response,$failed,$end_tolerated);
