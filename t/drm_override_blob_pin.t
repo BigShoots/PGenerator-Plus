@@ -103,8 +103,23 @@ is_deeply(\@orphan, [], 'blob carries no DRM_OVERRIDE literal absent from source
 # re-record (including literal-free edits) trips this, in every environment.
 my $text = elf_section($b, '.text');
 ok(defined $text, 'parsed .text section from the blob') or BAIL_OUT('cannot parse ELF sections');
-is(Digest::SHA::sha256_hex($text), 'af5bb26871866014112a1e87bf109861f5d987a0da48114762d5a62f66852e2a',
+is(Digest::SHA::sha256_hex($text), 'f85c36ad2b0eec5a77955c76f585f7152cdc9b384fb8acb3e614043393173727',
     'blob .text digest matches the reviewed artifact (sha256 of '.length($text).' bytes)');
+
+# sha256 of the drm_override.c (CRs stripped) the shipped blob was built
+# from. The literal and .text pins above only notice a logic-only source
+# edit where the era compiler is installed; this one notices it everywhere.
+# Rebuilding the blob means re-recording BOTH this value and the .text
+# digest above from the same commit.
+my $blob_source_sha256 = '3562d688f3ee2bb395bb12136e2660a421381bcbbd41129c518fefbcdfe7c7c3';
+{
+    (my $src_lf = $c_src) =~ s/\r//g;
+    is(sha256_hex($src_lf), $blob_source_sha256,
+        'drm_override.c is the source the shipped blob was built from')
+        or diag('drm_override.c changed since usr/lib/drm_override.so was built: rebuild it on the Pi 4 '
+              . '(gcc -shared -fPIC -O2 -o drm_override.so drm_override.c), commit the .so, then '
+              . 're-record $blob_source_sha256 and the .text digest in this test');
+}
 
 # The unity gate's decision literal is a comment, not a string, so pin it in
 # the source: value 3 (Reserved = Limited passthrough) must satisfy Limited (1).

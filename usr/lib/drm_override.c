@@ -53,6 +53,7 @@
  */
 #include <stdarg.h>
 #include <stdint.h>
+#include <errno.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -288,6 +289,17 @@ static void read_config(void) {
         if (*p == '\n') p++;
     }
 
+    /* vc4 only drives YCbCr 4:2:2 when max bpc allows 10 or more. With an
+     * 8 bpc request (possible from a GCI client, which may set 4:2:2 and
+     * 8 bits together) it quietly falls back to RGB while the renderer keeps
+     * drawing 4:2:2 code values. 4:2:2 is a fixed 12-bit container at the
+     * 8-bit pixel clock, so the higher request only lets the format through.
+     * command.pm (drm_max_bpc_for_output) applies the same rule. */
+    if (output_fmt_found && output_fmt_override == 2 && max_bpc_override < 10) {
+        write_log("DRM_OVERRIDE: color_format=2 (YCbCr 4:2:2) needs max_bpc >= 10, requesting 10\n");
+        max_bpc_override = 10;
+    }
+
     if (max_bpc_override > 0) {
         char num[24];
         itoa_simple(max_bpc_override, num);
@@ -442,37 +454,44 @@ static int is_tracked_prop(uint32_t prop_id) {
 }
 
 /*
- * Check if a tracked property should be suppressed (value unchanged).
- * Updates last-committed value when not suppressed.
- * Returns 1 to suppress, 0 to keep.
+ * Check if a tracked property should be suppressed: its value is the one
+ * the kernel last accepted. Returns 1 to suppress, 0 to keep. Does not
+ * record anything; see record_committed().
  */
 static int should_suppress(uint32_t prop_id, uint64_t value) {
-    if (max_bpc_prop_id && prop_id == max_bpc_prop_id) {
-        if (value == last_max_bpc) return 1;
-        last_max_bpc = value;
-        return 0;
-    }
-    if (output_fmt_prop_id && prop_id == output_fmt_prop_id) {
-        if (value == last_output_fmt) return 1;
-        last_output_fmt = value;
-        return 0;
-    }
-    if (colorimetry_prop_id && prop_id == colorimetry_prop_id) {
-        if (value == last_colorimetry) return 1;
-        last_colorimetry = value;
-        return 0;
-    }
-    if (rgb_qr_prop_id && prop_id == rgb_qr_prop_id) {
-        if (value == last_rgb_qr) return 1;
-        last_rgb_qr = value;
-        return 0;
-    }
-    if (dovi_meta_prop_id && prop_id == dovi_meta_prop_id) {
-        if (value == last_dovi) return 1;
-        last_dovi = value;
-        return 0;
-    }
+    if (max_bpc_prop_id && prop_id == max_bpc_prop_id)
+        return value == last_max_bpc;
+    if (output_fmt_prop_id && prop_id == output_fmt_prop_id)
+        return value == last_output_fmt;
+    if (colorimetry_prop_id && prop_id == colorimetry_prop_id)
+        return value == last_colorimetry;
+    if (rgb_qr_prop_id && prop_id == rgb_qr_prop_id)
+        return value == last_rgb_qr;
+    if (dovi_meta_prop_id && prop_id == dovi_meta_prop_id)
+        return value == last_dovi;
     return 0;
+}
+
+/*
+ * Remember a tracked value as committed. Called only after the kernel
+ * accepted the atomic commit that carried it: an atomic commit is all or
+ * nothing, so a refused one set none of its properties. Recording before
+ * the ioctl (as this used to) meant a refused commit, or the identical
+ * retry drmIoctl() sends after EINTR/EAGAIN, left the new value counted as
+ * sent; every later commit then had it filtered out as a duplicate and the
+ * range/format/colorimetry change never reached the TV.
+ */
+static void record_committed(uint32_t prop_id, uint64_t value) {
+    if (max_bpc_prop_id && prop_id == max_bpc_prop_id)
+        last_max_bpc = value;
+    else if (output_fmt_prop_id && prop_id == output_fmt_prop_id)
+        last_output_fmt = value;
+    else if (colorimetry_prop_id && prop_id == colorimetry_prop_id)
+        last_colorimetry = value;
+    else if (rgb_qr_prop_id && prop_id == rgb_qr_prop_id)
+        last_rgb_qr = value;
+    else if (dovi_meta_prop_id && prop_id == dovi_meta_prop_id)
+        last_dovi = value;
 }
 
 static void set_dovi_oui(uint8_t *metadata, uint32_t oui) {
@@ -846,6 +865,9 @@ int ioctl(int fd, unsigned long request, ...) {
         uint32_t total = 0, i;
         for (i = 0; i < atomic->count_objs; i++)
             total += count_props[i];
+        /* props[0..kept_total) is what this library leaves of the caller's
+         * commit after Pass 2 (the arrays are compacted in place). */
+        uint32_t kept_total = total;
 
         /*
          * Pass 0: Discover connector_id from the object that owns tracked
@@ -950,6 +972,7 @@ int ioctl(int fd, unsigned long request, ...) {
                 }
             }
 
+            kept_total = write_idx;
             if (removed_total > 0) {
                 atomic->count_objs = new_count_objs;
                 suppressed_commits += removed_total;
@@ -980,11 +1003,24 @@ int ioctl(int fd, unsigned long request, ...) {
         }
 
         long atomic_ret = raw_ioctl(fd, request, arg);
+        /* syscall() reports failure as -1 with the code in errno, and
+         * drmIoctl() reads errno to decide on a retry: keep it intact
+         * across the bookkeeping and logging below. */
+        int atomic_errno = errno;
+
+        /* Only an accepted commit counts as sent (see record_committed).
+         * The fallback DOVI blob is not in props[]; it is not tracked here,
+         * as before. */
+        if (atomic_ret == 0 && !is_test) {
+            for (i = 0; i < kept_total; i++)
+                if (is_tracked_prop(props[i]))
+                    record_committed(props[i], values[i]);
+        }
 
         /* Log return for DOVI-related commits */
         if (dovi_injected && atomic_ret != 0) {
             char num[24];
-            itoa_simple((uint32_t)(-(int)atomic_ret), num);
+            itoa_simple((uint32_t)atomic_errno, num);
             write_log("DRM_OVERRIDE: atomic commit returned -");
             write_log(num);
             write_log(" (flags=0x");
@@ -1006,6 +1042,7 @@ int ioctl(int fd, unsigned long request, ...) {
             write_log(")\n");
         }
 
+        errno = atomic_errno;
         return atomic_ret;
     }
 

@@ -188,6 +188,26 @@ sub normalize_signal_mode_conf(@) {
  }
  &set_pgenerator_conf_runtime("signal_mode",$signal_mode)
   if(($pgenerator_conf{"signal_mode"} || "") ne $signal_mode);
+ # HDR10 and HLG are BT.2100 signals and are flagged BT.2020 whatever gamut
+ # is measured inside them. Classic clients, gamut commands and an earlier
+ # SDR session can leave colorimetry 2 in the conf, and drm_override.so
+ # puts the conf value on every commit, so pin it here, at the point every
+ # renderer start passes. 10 (BT.2020 YCC) is the same flag and is kept.
+ if($signal_mode ne "sdr") {
+  my $colorimetry=&hdr_colorimetry($pgenerator_conf{"colorimetry"});
+  if($colorimetry ne ($pgenerator_conf{"colorimetry"} // "")) {
+   &log("Signal mode $signal_mode: colorimetry ".($pgenerator_conf{"colorimetry"} // "")." -> $colorimetry (BT.2020)");
+   &set_pgenerator_conf_runtime("colorimetry",$colorimetry);
+  }
+ }
+}
+
+# The conf colorimetry to use while HDR10/HLG/DV is active: BT.2020, keeping
+# 10 (the BT.2020 YCC spelling) if that is what is stored.
+sub hdr_colorimetry(@) {
+ my $colorimetry=shift;
+ return "$colorimetry" if(defined $colorimetry && ("$colorimetry" eq "9" || "$colorimetry" eq "10"));
+ return "9";
 }
 
 ###############################################
@@ -332,6 +352,22 @@ sub unity_wire_rgb_quant_range(@) {
  return &vc4_rgb_limited_unity_kernel()?3:$conf_range;
 }
 
+# The "max bpc" value to request for a conf max_bpc / color_format pair.
+# vc4 only switches the link to YCbCr 4:2:2 when the connector allows at
+# least 10 bpc; with 8 it picks RGB without any error, and the renderer keeps
+# drawing 4:2:2 code values into that RGB link (video black 16/128/128 turns
+# up cyan). A GCI client can legitimately ask for 4:2:2 at 8 bits, and only
+# the WebUI raised max_bpc for 4:2:2, so the request is raised here instead.
+# 4:2:2 occupies a fixed 12-bit container at the 8-bit pixel clock either
+# way, so the higher request changes the format, nothing else. The conf is
+# left as written; drm_override.so applies the same rule to the renderer.
+sub drm_max_bpc_for_output(@) {
+ my ($max_bpc,$color_fmt)=@_;
+ $max_bpc="" if(!defined $max_bpc);
+ return "10" if(defined $color_fmt && "$color_fmt" eq "2" && ($max_bpc !~ /^\d+$/ || $max_bpc < 10));
+ return $max_bpc;
+}
+
 ###############################################
 #  Apply DRM Connector Properties (KMS only)  #
 ###############################################
@@ -349,17 +385,18 @@ sub apply_drm_properties (@) {
  }
  close(MT);
  return if($connector_id eq "");
+ my $color_fmt=$pgenerator_conf{"color_format"};
+ $color_fmt=0 if($color_fmt eq "");
  # Set max bpc — the binary fails to apply this property
- my $max_bpc=$pgenerator_conf{"max_bpc"};
+ my $max_bpc=&drm_max_bpc_for_output($pgenerator_conf{"max_bpc"},$color_fmt);
  if($max_bpc ne "" && $max_bpc > 0) {
   &modetest_connector_write($connector_id,"max bpc",$max_bpc);
-  &log("DRM: Set max bpc=$max_bpc on connector $connector_id");
+  my $conf_bpc=$pgenerator_conf{"max_bpc"} // "";
+  &log("DRM: Set max bpc=$max_bpc on connector $connector_id".(($max_bpc ne $conf_bpc) ? " (YCbCr 4:2:2; conf max_bpc=$conf_bpc)" : ""));
  }
  # Reset output format — kernel retains previous value across binary
  # restarts.  A previous 10bpc run may have caused a YCbCr 4:2:2
  # fallback that sticks even after switching back to 8bpc RGB.
- my $color_fmt=$pgenerator_conf{"color_format"};
- $color_fmt=0 if($color_fmt eq "");
  &modetest_connector_write($connector_id,"output format",$color_fmt);
  &log("DRM: Set output format=$color_fmt on connector $connector_id");
  # Set quantization range (enums: Default=0 Limited=1 Full=2)
@@ -378,6 +415,9 @@ sub apply_drm_properties (@) {
  # Older vc4 exposes "Colorimetry" while Bookworm exposes "Colorspace".
  my $colorimetry=$pgenerator_conf{"colorimetry"};
  $colorimetry=9 if($is_dv);
+ # HDR10/HLG are BT.2020 too (see normalize_signal_mode_conf); this also
+ # runs outside a renderer start (the daemon's in-place refresh).
+ $colorimetry=&hdr_colorimetry($colorimetry) if(int($pgenerator_conf{"is_hdr"} || 0) == 1);
  if($colorimetry ne "" && $colorimetry > 0) {
   my $colorspace=&map_kms_colorspace($colorimetry,$color_fmt);
   # The legacy Pi4 Colorimetry property uses the same signal-format specific

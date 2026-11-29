@@ -1249,10 +1249,13 @@ sub pattern_daemon {
 	      my $want_is_sdr=($eotf_val >= 2) ? "0" : "1";
 	      my $want_is_hdr=($eotf_val >= 2) ? "1" : "0";
 	      # Colorimetry: BT.2020 (9) for HDR/HLG; BT.709 (2) for SDR.
-	      # If primaries is BT.709 (0) inside an HDR eotf, the reference
-	      # signaled a non-BT.2020 HDR mode — match the existing
-	      # CONF_HDR primary-detection logic and use BT.709 (2).
-	      my $want_colorimetry=($eotf_val >= 2) ? (($prim_val == 0) ? "2" : "9") : "2";
+	      # HDR10 and HLG are BT.2100 signals, so they are flagged
+	      # BT.2020 even when the gamut being measured is BT.709
+	      # (primaries 0): those patches sit inside the BT.2020
+	      # container. normalize_signal_mode_conf() pins the same
+	      # value at every renderer start; writing 2 here would make
+	      # each coherence pass and each restart undo the other.
+	      my $want_colorimetry=($eotf_val >= 2) ? "9" : "2";
 	      # Resolve the final signal_mode / DV flags before building
 	      # the write list, so a DV transition overrides the
 	      # eotf-derived signal_mode (otherwise the initial hdr10
@@ -1354,6 +1357,12 @@ sub pattern_daemon {
 	      # never exited: it spun replaying SPECIALTY:ALIGNMENT
 	      # forever and starved the GCI socket of RGB_S / 100% /
 	      # 109% pattern commands (DV Autocal stuck on alignment).
+	      # While HDR is on (HDR10, HLG or DV) the colorimetry stays
+	      # BT.2020: a gamut or colour-space command (PRIM, CLSP, the
+	      # BT.709 primaries branch of CONF_HDR) changes the target,
+	      # not the signal. Mode switches save is_hdr before the
+	      # colorimetry, so leaving HDR for SDR still writes 2.
+	      $conf_val="9" if($conf_key eq "colorimetry" && int($pgenerator_conf{"is_hdr"} || 0) == 1);
 	      my $new_val=defined($conf_val) ? "$conf_val" : "";
 	      my $cur_val=defined($pgenerator_conf{$conf_key}) ? "$pgenerator_conf{$conf_key}" : "";
 	      if($cur_val eq $new_val) {

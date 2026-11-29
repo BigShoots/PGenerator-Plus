@@ -10677,6 +10677,11 @@ sub webui_apply_config (@) {
    $changes{$1}=defined $2 ? $2 : $3;
   }
   my $requested_dv_transport=&pg_dv_transport_mode($changes{"dv_transport"} || $pgenerator_conf{"dv_transport"});
+ my $colorimetry_posted=(defined $changes{"colorimetry"} && $changes{"colorimetry"} ne "") ? 1 : 0;
+ my $sdr_before=(int($pgenerator_conf{"is_hdr"} || 0) != 1 &&
+                 int($pgenerator_conf{"dv_status"} || 0) != 1 &&
+                 int($pgenerator_conf{"is_ll_dovi"} || 0) != 1 &&
+                 int($pgenerator_conf{"is_std_dovi"} || 0) != 1) ? 1 : 0;
  if(defined $changes{"signal_mode"}) {
   my $signal_mode=lc($changes{"signal_mode"});
   if($signal_mode eq "sdr") {
@@ -10783,6 +10788,27 @@ sub webui_apply_config (@) {
   $changes{"is_std_dovi"}="0";
   $changes{"dv_interface"}="0";
   $changes{"dv_metadata"}="0";
+ }
+ # Colorimetry follows the signal family. HDR10, HLG and DV are BT.2100
+ # signals and always go out flagged BT.2020 (a posted BT.709 would put
+ # BT.709 in the AVI infoframe of an HDR signal). Going back to SDR must
+ # not keep that BT.2020: the SDR choice is remembered in sdr_colorimetry
+ # when SDR is left and given back on return, unless the request names a
+ # colorimetry itself. The renderer also picks its YCbCr matrix from this
+ # value, so a stale 9 kept SDR YCbCr on the BT.2020 matrix as well.
+ my $hdr_after=($dv_on || int((defined $changes{"is_hdr"} && $changes{"is_hdr"} ne "") ? $changes{"is_hdr"} : ($pgenerator_conf{"is_hdr"} || 0)) == 1) ? 1 : 0;
+ if($hdr_after) {
+  $changes{"sdr_colorimetry"}=(($pgenerator_conf{"colorimetry"} // "") ne "") ? $pgenerator_conf{"colorimetry"} : "2" if($sdr_before);
+  my $current=$colorimetry_posted ? $changes{"colorimetry"} : $pgenerator_conf{"colorimetry"};
+  # 10 is the BT.2020 YCC spelling of the same flag (hdr_colorimetry in
+  # command.pm); anything else becomes 9.
+  my $pinned=(defined $current && "$current"=~/^(?:9|10)$/) ? "$current" : "9";
+  if(($current // "") ne $pinned) {
+   &log("WebUI: colorimetry ".($current // "")." -> $pinned (HDR/DV signals are BT.2020)");
+   $changes{"colorimetry"}=$pinned;
+  }
+ } elsif(!$sdr_before && !$colorimetry_posted) {
+  $changes{"colorimetry"}=(($pgenerator_conf{"sdr_colorimetry"} // "") ne "") ? $pgenerator_conf{"sdr_colorimetry"} : "2";
  }
  my $effective_color_format=(defined $changes{"color_format"} && $changes{"color_format"} ne "") ? int($changes{"color_format"}) : int($pgenerator_conf{"color_format"} || 0);
  my $effective_signal_mode=lc($changes{"signal_mode"} || "");
