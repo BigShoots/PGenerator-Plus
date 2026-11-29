@@ -3265,8 +3265,36 @@ function pgSyncMeterDesktopWorkspaceAvailability(){
   if(nav){ nav.hidden=false; nav.setAttribute('aria-hidden','false'); }
   if(panel) panel.style.display='';
  });
+ pgSyncAutomationWorkspaceAvailability();
  if(!desktop) return;
  pgSyncDesktopPanels();
+}
+// Automation drives an LG TV, so its workspace (desktop nav entry and the
+// card itself, in either layout) is shown only while a TV is connected. A run
+// that is already live keeps it visible even if the TV drops off the network,
+// so the operator never loses sight of a running job; it hides once the run
+// ends. Re-evaluated whenever the LG status or the live-run state changes.
+function pgAutomationWorkspaceAvailable(){
+ let lg=false,live=false;
+ try{ lg=(typeof lgStatusConnected==='function')&&lgStatusConnected(window.lgStatusState||{}); }catch(e){ lg=false; }
+ try{ live=(typeof pgAutomationRunIsLive==='function')&&!!pgAutomationRunIsLive(); }catch(e){ live=false; }
+ return !!(lg||live);
+}
+function pgSyncAutomationWorkspaceAvailability(){
+ const available=pgAutomationWorkspaceAvailable();
+ const nav=document.querySelector('.desktop-nav-btn[data-workspace-target="automation"]');
+ const card=document.getElementById('automationCard');
+ if(nav){
+  // .desktop-nav-btn sets display:flex, which beats the hidden attribute.
+  nav.hidden=!available;
+  nav.style.display=available?'':'none';
+  nav.setAttribute('aria-hidden',available?'false':'true');
+ }
+ if(card) card.style.display=available?'':'none';
+ if(!available&&pgDesktopWorkspace==='automation'&&document.body.classList.contains('layout-desktop')){
+  pgSelectDesktopWorkspace('output');
+ }
+ return available;
 }
 function pgRefreshVisibleWorkspace(options){
  const layoutOnly=!!(options&&options.layoutOnly);
@@ -3385,6 +3413,7 @@ function meterSync3dLutWorkspaceUi(){
 }
 function pgSelectDesktopWorkspace(workspace,options){
  if(!Object.prototype.hasOwnProperty.call(PG_DESKTOP_WORKSPACES,workspace)) workspace='output';
+ if(workspace==='automation'&&!pgAutomationWorkspaceAvailable()) workspace='output';
  const previousWorkspace=pgDesktopWorkspace;
  const workspaceChanged=pgDesktopWorkspace!==workspace;
  pgDesktopWorkspace=workspace;

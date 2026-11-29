@@ -1487,6 +1487,7 @@ function renderLgStatus(r){
 		 };
 	 renderLgTopStatus(r);
 	 lgRenderCurrentInput();
+	 if(typeof pgSyncAutomationWorkspaceAvailability==='function') pgSyncAutomationWorkspaceAvailability();
 	 if(pinPending){
     badge.textContent=promptStyle==='controller-pin'?'Enter PIN':'Pairing';
    badge.style.background='var(--orange)';
