@@ -2878,6 +2878,9 @@ let idleCardState=null;
 let idleCardPreviewKey='';
 let idleCardPollTimer=0;
 let idleCardOnScreen=false;
+// The preview sits behind the Preview button: closed by default, and the
+// image is requested from the generator only while it is open.
+let idleCardPreviewOpen=false;
 // "45 s", "2 min", "1 min 20 s": the wording the status line and toasts share.
 function idleCardDuration(seconds){
  const s=Math.max(0,Math.round(Number(seconds)||0));
@@ -2958,6 +2961,7 @@ function idleCardRender(st){
  const empty=document.getElementById('idleCardStageEmpty');
  const model=st.model||{};
  const key=JSON.stringify([model.headline,model.rows,model.footer,model.kit]);
+ if(!idleCardPreviewOpen) return;
  if(img&&key!==idleCardPreviewKey){
   idleCardPreviewKey=key;
   const rows=Array.isArray(model.rows)?model.rows:[];
@@ -2968,6 +2972,25 @@ function idleCardRender(st){
   img.src=API+'/api/idle-card/preview.png?k='+encodeURIComponent(String(Date.now()));
  } else {
   idleCardPlacePreview();
+ }
+}
+// Open or close the preview. Opening always fetches a fresh image, since the
+// card may have changed while the preview was closed.
+function idleCardTogglePreview(force){
+ idleCardPreviewOpen=(typeof force==='boolean')?force:!idleCardPreviewOpen;
+ const stage=document.getElementById('idleCardStage');
+ const note=document.getElementById('idleCardPreviewNote');
+ const btn=document.getElementById('idleCardPreviewBtn');
+ if(stage) stage.hidden=!idleCardPreviewOpen;
+ if(note) note.hidden=!idleCardPreviewOpen;
+ if(btn){
+  btn.textContent=idleCardPreviewOpen?'Hide preview':'Preview';
+  btn.setAttribute('aria-expanded',idleCardPreviewOpen?'true':'false');
+ }
+ if(idleCardPreviewOpen){
+  idleCardPreviewKey='';
+  if(idleCardState) idleCardRender(idleCardState);
+  else idleCardRefresh();
  }
 }
 async function idleCardRefresh(){
