@@ -172,6 +172,8 @@ body.meter-stop-active.layout-desktop .desktop-sidebar{filter:grayscale(.25);opa
 [data-theme="light"] select,[data-theme="light"] textarea,[data-theme="light"] .meter-card-header-select,
 [data-theme="light"] .inline-select,[data-theme="light"] .noise-floor-preset,[data-theme="light"] .pat-btn,[data-theme="light"] .meter-chart-inline-input,
 [data-theme="light"] .meter-inline-value input{background-color:var(--surface-field)!important;color:var(--text-primary)!important}
+[data-theme="light"] input[type="checkbox"]:not(:checked):not(:indeterminate){background-color:var(--surface-field)}
+[data-theme="light"] .meter-inline-value input[type="checkbox"]:checked,[data-theme="light"] .meter-inline-value input[type="checkbox"]:indeterminate{background-color:var(--accent)!important}
 [data-theme="light"] #meterSettingsGrid #meterHdrDiffuseWhite.meter-input-disabled{background-color:var(--surface-field)!important;color:var(--text-primary)!important}
 [data-theme="light"] .mode-select-wrap select{color:transparent!important}
 [data-theme="light"] .meter-card-header-select option,[data-theme="light"] .meter-card-header-select optgroup,
