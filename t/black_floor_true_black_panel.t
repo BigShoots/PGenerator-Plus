@@ -1,0 +1,10 @@
+use strict;
+use warnings;
+use FindBin qw($Bin);
+use Test::More;
+my $node=`sh -c 'command -v node || command -v nodejs' 2>/dev/null`;chomp $node;
+plan skip_all=>'Node is not installed' if !$node;
+my $output=`"$node" "$Bin/js/black_floor_true_black_panel.js" 2>&1`;
+is($?,0,'black floor applies to true-black panels only') or diag $output;
+like($output,qr/^PASS black floor true-black panels/m,'LED kept, OLED/plasma/CRT and OLED CCSS floored, stamping honoured');
+done_testing();
