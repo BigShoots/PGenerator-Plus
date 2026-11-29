@@ -558,10 +558,13 @@ sub _column {
 }
 
 sub _gap {
- my ($w,$h)=@_;
+ my ($w,$h,$colour)=@_;
+ # The card's own black: in Dolby Vision that is tunnel black (16), and a
+ # pure #000000 gap would sit below it.
+ $colour="#000000" if(!defined($colour) || $colour eq "");
  # -size is a persistent setting in ImageMagick 6; clear it again or every
  # later label is squeezed into the gap's box.
- return ("(","-size",int($w<1?1:$w)."x".int($h<1?1:$h),"xc:#000000","+size",")");
+ return ("(","-size",int($w<1?1:$w)."x".int($h<1?1:$h),"xc:$colour","+size",")");
 }
 
 # One convert invocation builds the whole card: the headline, then a table of
@@ -588,28 +591,28 @@ sub convert_arguments {
  # carries resolution and everything else, so the headline stands alone.
  my @args=("-background",$black,"-gravity","NorthWest");
  push @args,"(","-font",$fonts->{bold},"-pointsize",$head_size,"-fill",$value,"label:"._im_text($model->{headline}),")";
- push @args,_gap(1,$px->(18));
+ push @args,_gap(1,$px->(18),$black);
  push @args,"(";
  push @args,_column(\@labels,$body,$row_size,$label,$px->(8));
- push @args,_gap($px->(30),1);
+ push @args,_gap($px->(30),1,$black);
  push @args,_column(\@requested,$body,$row_size,$label,$px->(8));
- push @args,_gap($px->(14),1);
+ push @args,_gap($px->(14),1,$black);
  # Recent ImageMagick 6/7 releases reject an entirely whitespace label.
  # With no differences the surrounding gaps provide the empty marker space.
  push @args,_column(\@markers,$body,$row_size,$value,$px->(8)) if(grep { $_ ne "" } @markers);
- push @args,_gap($px->(14),1);
+ push @args,_gap($px->(14),1,$black);
  push @args,_column(\@sent,$body,$row_size,$value,$px->(8));
  push @args,"+append",")";
  if(($model->{footer}||"") ne "") {
-  push @args,_gap(1,$px->(16));
+  push @args,_gap(1,$px->(16),$black);
   push @args,"(","-font",$body,"-pointsize",$row_size,"-fill",$value,"label:"._im_text($model->{footer}),")";
  }
  my @kit=@{$model->{kit}||[]};
  if(@kit) {
-  push @args,_gap(1,$px->(28));
+  push @args,_gap(1,$px->(28),$black);
   push @args,"(";
   push @args,_column([map { $_->[0] } @kit],$body,$kit_size,$label,$px->(6));
-  push @args,_gap($px->(30),1);
+  push @args,_gap($px->(30),1,$black);
   push @args,_column([map { $_->[1] } @kit],$body,$kit_size,$label,$px->(6));
   push @args,"+append",")";
  }
