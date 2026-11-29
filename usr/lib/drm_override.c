@@ -288,6 +288,17 @@ static void read_config(void) {
         if (*p == '\n') p++;
     }
 
+    /* vc4 only drives YCbCr 4:2:2 when max bpc allows 10 or more. With an
+     * 8 bpc request (possible from a GCI client, which may set 4:2:2 and
+     * 8 bits together) it quietly falls back to RGB while the renderer keeps
+     * drawing 4:2:2 code values. 4:2:2 is a fixed 12-bit container at the
+     * 8-bit pixel clock, so the higher request only lets the format through.
+     * command.pm (drm_max_bpc_for_output) applies the same rule. */
+    if (output_fmt_found && output_fmt_override == 2 && max_bpc_override < 10) {
+        write_log("DRM_OVERRIDE: color_format=2 (YCbCr 4:2:2) needs max_bpc >= 10, requesting 10\n");
+        max_bpc_override = 10;
+    }
+
     if (max_bpc_override > 0) {
         char num[24];
         itoa_simple(max_bpc_override, num);
