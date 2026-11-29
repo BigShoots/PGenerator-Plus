@@ -5655,6 +5655,22 @@ function meterAdaptReferenceXyzToTargetWhite(X,Y,Z){
 // greyscale step, so only the 0% patch is affected (gate is meterReadingTargetsBlack).
 const METER_BLACK_FLOOR_NITS=0.02;
 
+// The floor is only true for panels that can emit no light at all: OLED /
+// QD-OLED / AMOLED, plasma and CRT, or a display-specific CCSS named for one.
+// An LCD, mini-LED or projector black of 0.01-0.02 cd/m^2 is a real
+// measurement; zeroing it reported infinite contrast, dropped the BT.1886
+// black lift and left the 0% RGB balance with no chroma to plot. Same
+// technology rule as meterApplyDisplayTypeSelection's emissive test, without
+// the generic 'custom' upload (unknown technology: keep the reading).
+function meterDisplayIsTrueBlackPanel(){
+ const named=s=>(s.startsWith('ccss_')||s.startsWith('custom_'))&&/(oled|plasma|crt)/.test(s);
+ const typeEl=(typeof document!=='undefined')?document.getElementById('meterDisplayType'):null;
+ const dt=String((typeEl&&typeEl.value)||'').toLowerCase();
+ let ccss='';
+ try{ ccss=String((typeof getCcssOverride==='function'?getCcssOverride():'')||'').toLowerCase(); }catch(e){ ccss=''; }
+ return dt.startsWith('oled')||dt.startsWith('qdoled')||dt==='amoled'||dt==='plasma'||dt==='crt'||named(dt)||named(ccss);
+}
+
 function meterNormalizeMeasuredReading(reading){
  if(!reading||typeof reading!=='object'||reading.synthetic_target) return reading;
  if(reading.raw_X==null&&reading.X!=null) reading.raw_X=Number(reading.X);
@@ -5692,8 +5708,13 @@ function meterNormalizeMeasuredReading(reading){
   // black-floor epsilon (just above the observed ambient, well under the
   // lowest real greyscale step), snap X/Y/Z to 0. raw_* above are preserved
   // for diagnostics, and a genuinely elevated black (>epsilon) is left
-  // untouched. Applies to single/continuous/series reads (all flow here).
-  if(meterReadingTargetsBlack(reading)
+  // untouched. Applies to single/continuous/series reads (all flow here),
+  // on true-black panels only (meterDisplayIsTrueBlackPanel). The decision is
+  // stamped on the reading the first time it is normalized, so re-normalizing
+  // a stored reading later does not depend on whichever display type is
+  // selected by then.
+  if(reading.true_black_panel==null) reading.true_black_panel=meterDisplayIsTrueBlackPanel()?1:0;
+  if(Number(reading.true_black_panel)===1 && meterReadingTargetsBlack(reading)
      && Number.isFinite(corrected.Y) && corrected.Y>=0 && corrected.Y<=METER_BLACK_FLOOR_NITS){
    reading.X=0; reading.Y=0; reading.Z=0;
    corrected.X=0; corrected.Y=0; corrected.Z=0;
