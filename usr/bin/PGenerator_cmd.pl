@@ -63,8 +63,24 @@ do "discovery.pm"     || die "Error";
 #########################################
 #               Variables               #
 #########################################
+# The request is a list of base64 words. Current callers pipe it on stdin
+# behind --pg-cmd-stdin, which works with plain "sudo" (no -E) under both
+# the current sudoers rule and the older SETENV one, so code and sudoers
+# can be updated in any order. PG_CMD in the environment is still read for
+# a caller that sets it; the current sudoers rule no longer lets it through.
+my @pg_cmd_words=();
+if(@ARGV && $ARGV[0] eq "--pg-cmd-stdin") {
+ @ARGV=();
+ local $/;
+ my $request=<STDIN>;
+ @pg_cmd_words=split(" ",defined $request ? $request : "");
+ # Programs the helper starts should not inherit the drained request pipe.
+ open(STDIN,"<","/dev/null");
+} else {
+ @pg_cmd_words=split(" ",defined $ENV{$pg_cmd_env} ? $ENV{$pg_cmd_env} : "");
+}
 $i=0;
-for(split(" ",$ENV{$pg_cmd_env})) { $ARGV[$i++]=decode_base64($_); }
+for(@pg_cmd_words) { $ARGV[$i++]=decode_base64($_); }
 $action=$ARGV[0];
 $0=basename($0)." $action";
 $root_video_pid_file="/tmp/PGenerator_video.pid";
@@ -1099,10 +1115,24 @@ sub set_scaling_governor(@) {
 ###############################################
 #            Set Net To Use Function          #
 ###############################################
+# SET_NET_TO_USE arrives from the network (port 85 / 2100). The values end
+# up in /etc/default/rcPGenerator and the pand defaults file, which init
+# scripts source as root at boot, so every part must be a decimal octet:
+# start, 3 or 4 comma separated subnets, and the network octet.
+sub net_to_use_args_ok(@) {
+ my ($net_start,$net_subclass,$net_to_use)=@_;
+ my $octet=sub { my $v=shift; return (defined $v && $v=~/\A[0-9]{1,3}\z/ && $v<=255) ? 1 : 0; };
+ return 0 if(!$octet->($net_start) || !$octet->($net_to_use) || !defined $net_subclass);
+ my @subclass=split(/,/,$net_subclass,-1);
+ return 0 if(@subclass<3 || @subclass>4 || grep { !$octet->($_) } @subclass);
+ return 1;
+}
+
 sub set_net_to_use(@) {
  my $net_start=$ARGV[1];
  my $net_subclass=$ARGV[2];
  my $net_to_use=$ARGV[3];
+ return print $error_response if(!&net_to_use_args_ok($net_start,$net_subclass,$net_to_use));
  my @subclass=split(",",$net_subclass);
  # change pand default file
  open(DEFAULT_PAND_FILE,">$pand_default_file");
@@ -1113,7 +1143,7 @@ sub set_net_to_use(@) {
  $content=~s/.*AP_NET=.*/AP_NET=\"$net_start.$net_to_use.$subclass[0]\"/;
  $content=~s/.*PAND_NET=.*/PAND_NET=\"$net_start.$net_to_use.$subclass[1]\"/;
  $content=~s/.*USB_NET=.*/USB_NET=\"$net_start.$net_to_use.$subclass[2]\"/;
- $content=~s/.*DIRECT_NET=.*/DIRECT_NET=\"$net_start.$net_to_use.$subclass[3]\"/ if($subclass[3] ne "");
+ $content=~s/.*DIRECT_NET=.*/DIRECT_NET=\"$net_start.$net_to_use.$subclass[3]\"/ if(defined $subclass[3] && $subclass[3] ne "");
  &write_file("$rcPGenerator_default_file.tmp",$rcPGenerator_default_file,$content);
  # reboot
  &reboot();
@@ -1122,35 +1152,49 @@ sub set_net_to_use(@) {
 ###############################################
 #       Open iptables For LS Function         #
 ###############################################
+# Both values come from a LightSpace discovery broadcast (any LAN host can
+# send one) and become iptables arguments run as root. Only a dotted IPv4
+# address and a decimal port 1-65535 are allowed through.
+sub ls_iptables_args_ok(@) {
+ my ($ip_ls,$port_ls)=@_;
+ return 0 if(!defined $ip_ls || !defined $port_ls);
+ return 0 if($ip_ls!~/\A([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\z/);
+ return 0 if(grep { $_>255 } ($1,$2,$3,$4));
+ return 0 if($port_ls!~/\A[0-9]{1,5}\z/ || $port_ls<1 || $port_ls>65535);
+ return 1;
+}
+
 sub open_iptables_for_ls(@) {
  my $ip_ls=$ARGV[1];
  my $port_ls=$ARGV[2];
- my ($found,$ip_is_not_local) = (0,0);
- # validation
- return "" if($ip_ls eq "" || $port_ls eq "");
- open(IP,"$ip route get $ip_ls|");
- while(<IP>) {
-  if(/ via /) {
-   $ip_is_not_local=1;
-   last;
-  }
- }
- close(IP);
- return "" if($ip_is_not_local);
- system("$iptables -C OUTPUT -p tcp -d $ip_ls --dport $port_ls -j ACCEPT 2>/dev/null");
- return if(!$?);
- system("$iptables -I OUTPUT -p tcp -d $ip_ls/32 --dport $port_ls -j ACCEPT");
+ return "" if(!&ls_iptables_args_ok($ip_ls,$port_ls));
+ $port_ls+=0;
+ # argv lists only from here on: nothing is parsed by a shell.
+ return "" if(&pgen_capture($ip,"route","get",$ip_ls)=~/ via /);
+ return if(&pgen_system_quiet($iptables,"-C","OUTPUT","-p","tcp","-d",$ip_ls,"--dport",$port_ls,"-j","ACCEPT")==0);
+ system($iptables,"-I","OUTPUT","-p","tcp","-d","$ip_ls/32","--dport",$port_ls,"-j","ACCEPT");
 }
 
 ###############################################
 #       Set PGenerator Conf Function          #
 ###############################################
+sub pgenerator_conf_pair_ok(@) {
+ my ($key,$value)=@_;
+ return 0 if(!defined $key || $key!~/\A\w+\z/);
+ return 0 if(defined $value && $value=~/[\r\n\x00]/);
+ return 1;
+}
+
 sub set_pgenerator_conf (@) {
  my $var_to_set = $ARGV[1];
  my $value = $ARGV[2];
  my $paired_var = "";
  my $paired_value = "";
  return print $error_response if($var_to_set =~/^(ip_pattern|^port_pattern)$/);
+ # One key=value per line. A CR/LF/NUL in the value (or a key that is not a
+ # plain word) would let a caller append lines of its own, e.g. planting
+ # ota_repo_trusted=1 through an ordinary setting.
+ return print $error_response if(!&pgenerator_conf_pair_ok($var_to_set,$value));
  if($var_to_set eq "dv_metadata") {
   $paired_var = "dv_map_mode";
   $paired_value = "0" if($value eq "2");
@@ -1167,8 +1211,8 @@ sub set_pgenerator_conf (@) {
  my $ok=&locked_file_update($pattern_conf,10,sub {
   my $content="";
   for(split(/^/,shift)) {
-   next if(/^$var_to_set=/);
-   next if($paired_var ne "" && /^$paired_var=/);
+   next if(/^\Q$var_to_set\E=/);
+   next if($paired_var ne "" && /^\Q$paired_var\E=/);
    $content.=$_;
   }
   chomp($content);

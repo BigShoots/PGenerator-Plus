@@ -53,6 +53,21 @@ sub discovery_devicecontrol (@) {
 ###############################################
 #           LightSpace Discovery           #
 ###############################################
+# The reply port is whatever follows the last ':' of the broadcast. The packet
+# is unauthenticated and the value is handed to a root helper, so only a plain
+# TCP port number (1-65535) is returned; anything else gives "".
+sub lightspace_discovery_port (@) {
+ my $message=shift;
+ return "" if(!defined $message);
+ my ($port)=$message=~/:([^:]*)\z/;
+ return "" if(!defined $port);
+ $port=~s/[\s\x00]+\z//;
+ return "" if($port!~/\A[0-9]{1,5}\z/);
+ $port+=0;
+ return "" if($port<1 || $port>65535);
+ return $port;
+}
+
 sub discovery_lightspace (@) {
  my $message = "";
  my $socket_server = IO::Socket::INET -> new (
@@ -65,7 +80,7 @@ sub discovery_lightspace (@) {
  while (1) {
   $socket_server->recv($message, 1024);
   next if(!$message || $message eq "");
-  my ($all_ip,$ls_port)=$message=~/(.*):(.*)/;
+  my $ls_port=&lightspace_discovery_port($message);
   if(!-f $discoverable_disabled_file && $message=~/LS:/ && $ls_port ne "") {
    my $ip_ls=$socket_server->peerhost;
    $socket_server->close();

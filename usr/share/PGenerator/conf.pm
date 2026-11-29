@@ -125,21 +125,23 @@ sub get_pgenerator_conf(@) {
 ###############################################
 #        Get Conf Pattern Function            #
 ###############################################
+# Returns undef when the template name is refused.
 sub get_conf_pattern (@) {
  my $pattern = shift;
- my $type = shift;
+ my $type = shift // "";
  my $str = "";
  my $val = "";
- open(PATTERN,"$pattern_templates/$pattern");
- while(<PATTERN>) {
+ return undef if(!&pattern_template_name_ok($pattern));
+ open(my $pfh,"<","$pattern_templates/$pattern") or return "";
+ while(<$pfh>) {
   $str.=$_;
-  if($_=~/^$type=(.*)/) {
+  if($_=~/^\Q$type\E=(.*)/) {
    chomp($val=$1);
+   close($pfh);
    return $val;
-   last;
   }
  }
- close(PATTERN);
+ close($pfh);
  chomp($str);
  return $str;
 }
@@ -147,23 +149,27 @@ sub get_conf_pattern (@) {
 ###############################################
 #        Set Conf Pattern Function            #
 ###############################################
+# Returns "" when written, otherwise a reason for the client.
 sub set_conf_pattern (@) {
  my $pattern = shift;
- my $type = shift;
+ my $type = shift // "";
  my $val = shift;
+ return "Refused: not a template name" if(!&pattern_template_name_ok($pattern));
  my $pattern_dir=$pattern_templates;
  $pattern_dir="$var_dir/running/tmp" if($type eq "TEMPLATERAMDISK");
  my $str = '';
  $val=~s/\r\n?/\n/g if(defined($val));
  if($type eq "TESTCMD") {
   copy("$pattern_dir/$pattern","$command_file");
-  return;
+  return "";
  }
  if($type !~/^TEMPLATE/) {
-  open(PATTERN,"$pattern_dir/$pattern");
-  while(<PATTERN>) {
-   next if($_=~/^$type=(.*)/ || $_=~/^END=1/);
-   $str.=$_;
+  if(open(my $pfh,"<","$pattern_dir/$pattern")) {
+   while(<$pfh>) {
+    next if($_=~/^\Q$type\E=(.*)/ || $_=~/^END=1/);
+    $str.=$_;
+   }
+   close($pfh);
   }
  }
  # Start Patch for HCFR
@@ -175,13 +181,14 @@ sub set_conf_pattern (@) {
   chomp($val);
  }
  # End Patch for HCFR
- open(PATTERN,">$pattern_dir/$pattern.tmp");
- print PATTERN "$type=" if($type !~/^TEMPLATE/);
- print PATTERN "$val\n";
- print PATTERN "$str";
- print PATTERN "END=1\n" if($type !~/^TEMPLATE/);
- close(PATTERN);
+ open(my $out,">","$pattern_dir/$pattern.tmp") or return "Template not written";
+ print $out "$type=" if($type !~/^TEMPLATE/);
+ print $out "$val\n";
+ print $out "$str";
+ print $out "END=1\n" if($type !~/^TEMPLATE/);
+ close($out);
  rename("$pattern_dir/$pattern.tmp","$pattern_dir/$pattern");
+ return "";
 }
 
 return 1;
