@@ -24,6 +24,9 @@ for my $name (qw(pgenerator_conf_pair_ok set_pgenerator_conf)) {
  ok($sub,"found $name in PGenerator_cmd.pl") or next;
  eval "no strict; $sub"; die $@ if $@;
 }
+# set_pgenerator_conf writes through locked_file_update() from file.pm.
+do "$root/usr/share/PGenerator/file.pm";
+BAIL_OUT("file.pm has no locked_file_update") unless defined &main::locked_file_update;
 our ($pattern_conf,$error_response,$ok_response)=("$tmp/PGenerator.conf","ERR","OK");
 *main::write_file=sub { my ($t,$f,$c)=@_; open(my $h,'>',$f) or die; print $h $c; close $h; return 1; };
 sub conf_text { local $/; open(my $h,'<',$pattern_conf) or return ""; my $c=<$h>; close $h; return $c; }
