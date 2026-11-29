@@ -886,6 +886,21 @@ sub pattern_daemon {
      &close_connection($connection,$close_reason);
      last;
     }
+    #
+    # A web page can make the operator's browser send a text/plain POST to
+    # these ports without any preflight; the body would then be read as
+    # pattern/device commands. Look at the start of each new connection
+    # and drop it when it is an HTTP request other than the served GETs.
+    #
+    if(!$rpc_client{$connection} && !$pattern_http_cleared{$connection} && defined($key) && $key ne "") {
+     my $start=substr(($cmd{$connection} // "").$key,0,8192);
+     if(&pattern_port_http_request($start)) {
+      &log("Pattern port: HTTP request from ".($client_ip{$connection} || "?")." closed");
+      &close_connection($connection,"HTTP request on a pattern port");
+      last;
+     }
+     $pattern_http_cleared{$connection}=1 if(length($start)>=8192 || index($start,$end_cmd_string)>=0 || index($start,$end_cmd_string_calman)>=0);
+    }
     #&stats("bytes",length($key));
     #
     # variables initialization
@@ -2767,6 +2782,32 @@ sub create_socket_daemon (@) {
  return $server;
 }
 
+# True when the first bytes of a port 85/2100 connection are an HTTP request
+# that is not one of the two GET pages served here (image list, image):
+# - any other method a browser can send (POST/HEAD directly, the rest only
+#   after an OPTIONS preflight),
+# - a GET carrying a command terminator (no browser emits those raw bytes),
+# - HTTP header lines inside the first command of a non-GET stream.
+# Calibration software never starts a session this way.
+sub pattern_port_http_request (@) {
+ my $start=shift;
+ return 0 if(!defined $start || $start eq "");
+ return 1 if($start=~/\A[\r\n]*(?:POST|PUT|DELETE|PATCH|OPTIONS|HEAD|CONNECT|TRACE)[ \t]/);
+ my $has_term=(index($start,$end_cmd_string)>=0 || index($start,$end_cmd_string_calman)>=0) ? 1 : 0;
+ if($start=~/\A[\r\n]*GET \//) {
+  return $has_term;
+ }
+ my $first=$start;
+ my $cut=-1;
+ for my $t ($end_cmd_string,$end_cmd_string_calman) {
+  my $i=index($first,$t);
+  $cut=$i if($i>=0 && ($cut<0 || $i<$cut));
+ }
+ $first=substr($first,0,$cut) if($cut>=0);
+ return 1 if($first=~/^(?:Host|Origin|Referer|User-Agent|Content-Type|Content-Length|Sec-Fetch-[A-Za-z-]+):/mi);
+ return 0;
+}
+
 # Client text or a file name placed in the port 85 image list page.
 sub pattern_html_escape (@) {
  my $s=shift;
@@ -2835,6 +2876,7 @@ sub close_connection {
  &release_source_rgb_quant_range("hcfr") if($is_hcfr);
  $calman{$connection}=0;
  $cmd{$connection}="";
+ delete $pattern_http_cleared{$connection};
  delete $client_ip{$connection};
  delete $hcfr_client_quant_range{$connection};
  delete $rpc_client{$connection};
