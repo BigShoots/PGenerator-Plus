@@ -58,6 +58,16 @@ is($res->{status}, 'error', 'empty SSID rejected');
 is($res->{message}, 'SSID required', 'empty SSID keeps SSID required message');
 $res = decode_json(main::webui_wifi_ap_apply('not json'));
 is($res->{status}, 'error', 'garbage body rejected');
+my $u="\x{e9}";                      # 'é'; ap_body's encode chain delivers it as raw UTF-8 bytes (helper utf8::encodes)
+$res = decode_json(main::webui_wifi_ap_apply(ap_body("caf".$u."fe", 'abcdefgh')));
+is($res->{status}, 'ok', 'multi-byte SSID within 32 bytes applies');
+$res = decode_json(main::webui_wifi_ap_apply(ap_body('caf'.chr(195).chr(169).'fe', 'abcdefgh')));
+is($res->{status}, 'ok', 'raw-UTF-8-byte SSID within 32 bytes applies (guard sees 7 bytes)');
+$res = decode_json(main::webui_wifi_ap_apply(ap_body($u x 32, 'abcdefgh')));
+is($res->{status}, 'error', '32-char/64-UTF-8-byte SSID rejected (hostapd caps 32 bytes)');
+$res = decode_json(main::webui_wifi_ap_apply(ap_body('y' x 32, 'a' x 61 . $u)));
+is($res->{status}, 'ok', '63-byte passphrase ending in a multi-byte char applies');
+@sudo = ();   # the 'applies' cases above filled the stub; the next block asserts rejection-only
 $res = decode_json(main::webui_wifi_ap_apply(ap_body('x' x 33, 'abcdefgh')));
 is($res->{status}, 'error', 'SSID over 32 bytes rejected');
 $res = decode_json(main::webui_wifi_ap_apply(ap_body('y' x 32, 'a' x 64)));

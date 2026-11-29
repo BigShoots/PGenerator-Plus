@@ -11633,12 +11633,18 @@ sub webui_wifi_ap_apply (@) {
   return '{"status":"error","message":"SSID required"}';
  }
  # Guards mirrored from webui_wifi_connect(): control bytes cannot reach the
- # hostapd conf, a leading dash cannot be read as an option by the sudo
- # transport, and hostapd itself caps ssid at 32 and wpa_passphrase at 63 bytes.
- if(length($ssid)>32 || length($pass)>63 || $ssid=~/[\x00-\x1f\x7f]/ || $pass=~/[\x00-\x1f\x7f]/ || $ssid=~/^-/ || $pass=~/^-/) {
+ # hostapd conf; the leading-dash rejection is defense in depth (this webui's
+ # sudo transport base64-encodes every argv element, so a dash is never parsed
+ # as an option there, but the root side and any future transport must see
+ # the values option-safe). Bounds: _webui_wifi_connect_fields utf8::encodes
+ # before returning, so $ssid/$pass are raw bytes here and plain length()
+ # already counts bytes; bytes::length() is a deliberate guard against a
+ # future refactor dropping that encode, since hostapd caps ssid at 32 and
+ # wpa_passphrase at 63 BYTES.
+ if(bytes::length($ssid)>32 || bytes::length($pass)>63 || $ssid=~/[\x00-\x1f\x7f]/ || $pass=~/[\x00-\x1f\x7f]/ || $ssid=~/^-/ || $pass=~/^-/) {
   return '{"status":"error","message":"Invalid SSID or password"}';
  }
- if(length($pass)<8) {
+ if(bytes::length($pass)<8) {
   return '{"status":"error","message":"Password must be at least 8 characters"}';
  }
  my $raw=&sudo("WIFI_AP_APPLYCONF","$ssid","$pass");

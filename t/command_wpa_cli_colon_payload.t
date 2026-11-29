@@ -30,6 +30,11 @@ is_deeply([@sudo[0..2]], ['WIFI_AP_APPLYCONF','My:Net','pass123'],
   'SSID with a colon survives the carrier split');
 
 @sudo = ();
+main::wpa_cli('WIFI_AP_APPLYCONF:SSID:colon:word1');
+is_deeply([@sudo[1..2]], ['SSID:colon','word1'],
+  'documented tradeoff: a passphrase with a colon is unsupported on this carrier — the boundary lands on its last colon and the SSID tail becomes the pass');
+
+@sudo = ();
 main::wpa_cli('WIFI_AP_APPLYCONF:plain:pass123');
 is_deeply([@sudo[0..2]], ['WIFI_AP_APPLYCONF','plain','pass123'],
   'colon-free carrier unchanged');
