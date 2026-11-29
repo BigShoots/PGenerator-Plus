@@ -1,10 +1,11 @@
 #!/usr/bin/perl
-# Characterization suite for the RGB balance formulas and the Perceptual
-# noise-floor annotation in webui-app.js (and the chart band/tooltip in
-# webui-workspace.js). The driver (t/js/rgb_balance_formula.js) brace-extracts
-# the functions into a Node vm sandbox with stubs — real execution, no source
-# grep for math, no browser. It prints one JSON line; this wrapper turns each
-# entry into a TAP assertion. PR-16 (RGB balance noise floor) origin.
+# Characterization suite for the RGB balance formulas, the meter-noise basis
+# they carry, and the measured-noise repeat-read store in webui-app.js (plus
+# the live-column/tooltip pins in webui-workspace.js). The driver
+# (t/js/rgb_balance_formula.js) brace-extracts the functions into a Node vm
+# sandbox with stubs — real execution, no source grep for math, no browser.
+# It prints one JSON line; this wrapper turns each entry into a TAP
+# assertion. The noise model itself is covered by t/meter_noise_floor.t.
 use strict;
 use warnings;
 use FindBin qw($Bin);

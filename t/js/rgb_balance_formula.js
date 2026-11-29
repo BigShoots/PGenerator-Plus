@@ -584,6 +584,43 @@ test('plot_key_identity', () => {
 // stubs carry an authored title, as every real page does.
 const AUTHORED_TITLE = 'Perceptual noise floor tooltip: shadow gain applies.';
 function noiseLabelStub() { return { style: {}, title: AUTHORED_TITLE, dataset: {} }; }
+test('balance_results_carry_noise_basis', () => {
+  // The real balance cores attach what the meter-noise conversion needs:
+  // L* views carry each channel's normalized value relative to the SAME white
+  // the plotted value used; the Chromaticity view carries the patch Y. The
+  // band then follows the active view's plotted units (generic model in this
+  // sandbox: no measurement meter is selected).
+  globalThis.__noiseMode = { value: 'auto' };
+  const ire = 10;
+  const rd = neutralWP(ire);
+  setFormula({ value: 'perceptual' });
+  const per = S.rgbBalance(rd, WHITE_REF, 'relative', null);
+  assert(per.noiseBasis && per.noiseBasis.kind === 'lstar', 'perceptual result carries an L* basis');
+  assertClose(per.noiseBasis.whiteY, WHITE_Y, 1e-12, 'basis white is the chart white');
+  assertClose(per.noiseBasis.Y, rd.Y, 1e-12, 'basis Y is the patch Y');
+  per.noiseBasis.lin.forEach((v) => assertClose(v, rd.Y / WHITE_Y, 1e-5, 'neutral channel value is ~Y/Ywhite'));
+  const band = S.meterRgbBalanceNoiseBand(per, rd);
+  const m = { a: 0.005, b: 0.004 }; // generic model
+  const yn = per.noiseBasis.lin[0]; // red channel's own level (10% IRE sits below the CIE knee)
+  const slope = yn <= 0.008856451679 ? 903.2963 : (116 / 3) * Math.pow(yn, -2 / 3);
+  const want = 2 * slope * (m.a + m.b * rd.Y) / WHITE_Y * per.gain;
+  assertClose(band.R, want, 1e-9, 'perceptual band = k * dL*/dYn * sigma/Ywhite * gain');
+  setFormula({ value: 'absolute' });
+  const abs = S.rgbBalance(rd, WHITE_REF, 'relative', null);
+  assertClose(S.meterRgbBalanceNoiseBand(abs, rd).G, want / per.gain, 1e-9, 'absolute view: same band without the shadow gain');
+  setFormula({ value: 'hcfr' });
+  const hc = S.rgbBalance(neutralD65(ire), WHITE_REF, 'relative', null);
+  assert(hc.noiseBasis && hc.noiseBasis.kind === 'pct', 'chromaticity result carries a percent basis');
+  assertClose(S.meterRgbBalanceNoiseBand(hc, rd).B, 2 * (m.a + m.b * rd.Y) / rd.Y * 100, 1e-9, 'chromaticity band = k * sigma/Y * 100');
+  // noChroma (zero light) has no band in any view.
+  const dark = S.rgbBalance({ ire: 0, X: 0, Y: 0, Z: 0 }, WHITE_REF, 'relative', null);
+  assert(S.meterRgbBalanceNoiseBand(dark, { ire: 0 }) === null, 'zero-light patch has no band');
+  globalThis.__noiseMode = { value: 'off' };
+  assert(S.meterRgbBalanceNoiseBand(abs, rd) === null, 'Off: no band');
+  setFormula(null);
+  globalThis.__noiseMode = null;
+});
+
 test('live_deltas_carry_noise_flags', () => {
   // meterRgbDeltasForLive forwards the per-channel bal.noise flags (from
   // meterLiveRgbData) so the live bar renderer can dim noise-level bars.

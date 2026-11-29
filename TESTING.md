@@ -135,18 +135,18 @@ F-07 Encoding: no mojibake from Perl responses (watch Wide-character class bugs)
 F-08 Console-zero rule: after EVERY screen, browser console empty of errors. Release gate.
 F-09 Degrade each polled subsystem (meter, renderer): status cards show explicit error,
      never stale-green/blank. Slow-route half of this verified as needed: see B-01.
-F-10 Noise-floor control cycle (VERIFIED against extracted real handlers in a headless
-    DOM 2026-09-16; re-run on the live page per release): with RGB bal on Perceptual and
-    a greyscale series loaded, walk the full cycle checking field value, preset highlight
-    (accent + aria-pressed), × visibility, and hint visibility after EVERY step:
-    F-10.1 tap preset .5 -> field 0.5, .5 highlighted, x visible, band drawn.
-    F-10.2 tap .5 again -> Off (field empty, highlight and band gone).
-    F-10.3 type 20 + Enter -> field snaps to 10 (display==applied), no preset highlighted.
-    F-10.4 Escape in field -> Off. F-10.5 type garbage + blur -> Off, pref persisted empty.
-    F-10.6 switch RGB bal to Absolute with floor on -> amber hint appears; click hint ->
-    Perceptual restored, floor value kept, hint hidden. F-10.7 on a touch device: all row
-    targets >=44px (pointer:coarse block in webui-theme.css) and the row reflows without
-    clipping at 390px width.
+F-10 Meter noise control (re-run on the live page per release): with a greyscale series
+    loaded, check the RGB balance chart and the status chip after EVERY step:
+    F-10.1 Auto (default) -> thin error bars on the 100% line at every measured step,
+    legend names the connected meter's model, chip shows '<family> model'.
+    F-10.2 switch RGB bal Perceptual / Absolute / Chromaticity -> bars rescale with the
+    view and stay present in all three; tooltip shows 'Meter noise ±x (model: ..., k=2)'.
+    F-10.3 Measured + Continuous read on one patch -> after 4 reads that step's bars
+    switch to 'measured n=3' (never narrower than the model); reading another step and
+    returning starts a new burst. F-10.4 Off -> bars, tooltip line and bar dimming gone.
+    F-10.5 a browser that saved the old flat floor (e.g. 0.5) or 'empirical' reloads as
+    Auto / Measured. F-10.6 on a touch device the select is >=44px (pointer:coarse block
+    in webui-theme.css) and the row reflows without clipping at 390px width.
 
 
 7. SUITE G - UPGRADE & ROLLBACK (every release)
@@ -191,30 +191,27 @@ published payload trees without checking AGENTS.md ignore rules)
   GET /api/meter/stop/status, /api/lg/scan/saved (substring guard).
 - rgb_balance_formula.test.js: characterization suite for the webui RGB balance
   formulas (Perceptual/Absolute/Chromaticity, gain curve, plot-cache key, the
-  selectable meterRgbBalanceNoiseFloor input incl. its html options, the
-  Flat/Empirical noise-floor mode (per-step k·σ from repeat-reading scatter,
-  pre-gain samples, fallback to the flat value), the noise-analysis-context
- fingerprint (formula|grey-ref|gamma|gamut|whitept|tech|ccss — the identity/
- view keys a re-derivation cannot reconcile) plus the ROUND-7 raw-sample
- store: repeat readings are stored as raw XYZ and each sample's pre-gain
- deviation is re-derived under the current common white/black reference at
- judgment time, so ordinary reference drift reconciles instead of wiping
- (run-the-series-twice accumulates) while identical patches never fabricate
- a floor across target/reference edits; the
- sandbox's meterLiveRgbData has a __realCalc branch that runs the REAL
- balance math — stubbed balance math is what hid the round-4/5 fabrications),
-  the
-  Perceptual-only availability gating, the live-bar noise flags, and the
-  within-noise dim + hover-title in the HTML live-RGB columns
-  meterGreyTvColumnHtml. Brace-extracts the live functions from webui-app.js
-  AND webui-workspace.js (no copies, no hard-coded lines) and stubs
-  collaborators. Module-level const/let the extracted functions close over
-  must be RESTATED in the sandbox stubs (record's try/catch silently swallows
-  the ReferenceError otherwise), and STUBS is String.raw — no backticks in
-  its comments. In-repo twin: t/js/rgb_balance_formula.js + t/rgb_balance_
-  formula.t (CI); keep both in step when editing either. Run: node
-  tools-testing/rgb_balance_formula.test.js. If it fails after editing the
-  balance math, the change must be reflected in the tests deliberately.
+  meter-noise basis each balance result carries and the band it yields in each
+  view, the noise-analysis-context fingerprint (formula|grey-ref|gamma|gamut|
+  whitept|tech|ccss) and the raw-sample repeat-read store: readings are stored
+  as raw XYZ and re-derived under the current common white/black reference,
+  so reference drift inside a burst reconciles instead of faking spread; the
+  sandbox's meterLiveRgbData has a __realCalc branch that runs the REAL
+  balance math), the live-bar noise flags, and the within-noise dim +
+  hover-title in the HTML live-RGB columns meterGreyTvColumnHtml.
+  Brace-extracts the live functions from webui-app.js AND webui-workspace.js
+  (no copies, no hard-coded lines) and stubs collaborators; the noise module
+  constants are extracted from the source too, and STUBS is String.raw — no
+  backticks in its comments. In-repo twin: t/js/rgb_balance_formula.js +
+  t/rgb_balance_formula.t (CI); keep both in step when editing either. Run:
+  node tools-testing/rgb_balance_formula.test.js. If it fails after editing
+  the balance math, the change must be reflected in the tests deliberately.
+- t/js/meter_noise_floor.js (+ t/meter_noise_floor.t): the per-meter noise
+  model (meter identity -> family, sigma = a + b*Y, low-light averaging), its
+  conversion to plotted units with concrete numbers, the Measured-mode burst
+  rules (>=4 reads, warm-up dropped, 1.4826*MAD per channel, never below the
+  model), saved-setting migration, and that the chart whiskers and the
+  'within noise' flag use the same per-point half-widths and the axis cap.
 - Baseline to diff against: BASELINE_FINDINGS.md (2026-09-09, read-only pass clean,
   traversal refused with structured errors).
 - OPEN follow-ups: multipart upload tests (C-04); POST-body enum/bit validation
