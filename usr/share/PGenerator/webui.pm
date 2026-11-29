@@ -10904,6 +10904,11 @@ sub webui_apply_config (@) {
   }
   my $mode_idx=$changes{"mode_idx"};
   my $mt=`timeout 3 $modetest -c 2>/dev/null`;
+  my $mode_twin=&pg_mode_userdef_twins($mt)->{$mode_idx};
+  if(defined $mode_twin) {
+   $mode_idx=$mode_twin;
+   $changes{"mode_idx"}="$mode_idx";
+  }
   if($mt=~/^\s*#$mode_idx\s+\S+\s+[\d.]+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)\s+/m) {
    $requested_mode_clock=$1;
   } else {
@@ -11748,7 +11753,8 @@ sub webui_modes_json (@) {
  return ($_modes_cache ne "" ? $_modes_cache : "[]") if(!&webui_hdmi_connected());
   my $output=`timeout 3 $modetest -c 2>/dev/null`;
   return ($_modes_cache ne "" ? $_modes_cache : "[]") if(!defined($output) || $output eq "");
-  my %seen;
+  # A user-defined mode with an EDID twin is listed once, as the twin.
+  my %seen=map { $_ => 1 } keys %{&pg_mode_userdef_twins($output)};
   # Strict parse: the classic modetest column layout
   # (#idx WxH[i] refresh hdisp hss hse htot vdisp vss vse vtot clock flags:...).
   # This is what every CEA/VIC-advertising display produces, so working

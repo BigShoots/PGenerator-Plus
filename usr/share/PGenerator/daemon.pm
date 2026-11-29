@@ -294,12 +294,16 @@ sub calman_find_mode_idx (@) {
  my $best_idx=-1;
  my $best_score=0;
  open(my $mt_fh,"$modetest 2>/dev/null|");
+ my @mt_lines=<$mt_fh>;
+ my $mt_twins=&pg_mode_userdef_twins(join("",@mt_lines));
  my $mt_connected=0;
- while(my $ml=<$mt_fh>) {
+ foreach my $ml (@mt_lines) {
   $mt_connected=1 if($ml =~/\s+connected/);
   next if(!$mt_connected);
   next if($ml !~/^\s*#(\d+)\s+(\d+)x(\d+)(i?)\s+([\d.]+)\s+.*type:\s*(.*)/);
   my ($m_idx,$m_w,$m_h,$m_i,$m_rate,$m_type)=($1,int($2),int($3),$4,$5,$6);
+  # A user-defined twin of an EDID mode sends VIC 0; match the EDID mode.
+  next if(exists $mt_twins->{$m_idx});
   next if($m_h != $req_h);
   my $m_ip=($m_i eq "i") ? "i" : "p";
   next if($m_ip ne $req_ip);
@@ -2307,13 +2311,17 @@ sub pattern_daemon {
        my $best_idx=-1;
        my $best_score=0;
        open(my $mt_fh,"$modetest 2>/dev/null|");
+       my @mt_lines=<$mt_fh>;
+       my $mt_twins=&pg_mode_userdef_twins(join("",@mt_lines));
        my $mt_connected=0;
-       while(my $ml=<$mt_fh>) {
+       foreach my $ml (@mt_lines) {
         $mt_connected=1 if($ml =~/\s+connected/);
         next if(!$mt_connected);
         # Mode line: #idx WxH[i] rate ... flags ...; type: ...
         next if($ml !~/^\s*#(\d+)\s+(\d+)x(\d+)(i?)\s+([\d.]+)\s+.*type:\s*(.*)/);
         my ($m_idx,$m_w,$m_h,$m_i,$m_rate,$m_type)=($1,int($2),int($3),$4,$5,$6);
+        # A user-defined twin of an EDID mode sends VIC 0; match the EDID mode.
+        next if(exists $mt_twins->{$m_idx});
         # Match height
         next if($m_h != $req_h);
         # Match interlaced/progressive

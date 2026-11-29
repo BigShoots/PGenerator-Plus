@@ -1220,8 +1220,13 @@ sub pgenerator_cmd (@) {
    &sudo("SET_CEA_DMT","$2");
   # Start for RPI p4
   } else {
-   &sudo("SET_PGENERATOR_CONF","mode_idx",$2);
-   $pgenerator_conf{"mode_idx"}=$2;
+   my $set_idx=$2;
+   if($set_idx=~/^\d+$/) {
+    my $set_twin=&pg_mode_userdef_twins(scalar(`timeout 3 $modetest 2>/dev/null`))->{$set_idx};
+    $set_idx=$set_twin if(defined $set_twin);
+   }
+   &sudo("SET_PGENERATOR_CONF","mode_idx",$set_idx);
+   $pgenerator_conf{"mode_idx"}=$set_idx;
    unlink("$info_dir/GET_MODES_AVAILABLE.info");
    unlink("$info_dir/GET_MODE.info");
    unlink("$info_dir/GET_HDMI_INFO.info");
@@ -1752,7 +1757,22 @@ sub get_hdmi_info() {
  # Start for RPI p4
  } else {
   open(CMD_MODETEST,"timeout 3 $modetest 2>/dev/null|");
-  while(<CMD_MODETEST>) { 
+  my @modetest_lines=<CMD_MODETEST>;
+  close(CMD_MODETEST);
+  # User-defined modes with an EDID twin are hidden, and a saved mode_idx
+  # pointing at one moves to the twin (see pg_mode_userdef_twins).
+  my $mode_twins=&pg_mode_userdef_twins(join("",@modetest_lines));
+  my ($userdef_twin_idx,$twin_mode)=("","");
+  my @twinned_userdef=sort { $a <=> $b } keys %{$mode_twins};
+  $userdef_twin_idx=$mode_twins->{$twinned_userdef[0]} if(@twinned_userdef);
+  my $conf_mode_idx=$pgenerator_conf{"mode_idx"};
+  if(defined $conf_mode_idx && $conf_mode_idx=~/^\d+$/ && defined $mode_twins->{$conf_mode_idx}) {
+   $conf_mode_idx=$mode_twins->{$conf_mode_idx};
+   &sudo("SET_PGENERATOR_CONF","mode_idx","$conf_mode_idx");
+   $pgenerator_conf{"mode_idx"}="$conf_mode_idx";
+   &log("Display mode: user-defined mode replaced by EDID mode_idx=$conf_mode_idx with identical timing");
+  }
+  foreach (@modetest_lines) { 
    $found=1           if(/\s+connected/);
    next               if(!$found);
    $found_range=1     if(/quant range/);   
@@ -1761,15 +1781,17 @@ sub get_hdmi_info() {
    $output=$1         if($output eq "" && $found_output && /value:(.*)/);
    next               if(!/#(\d+) (\d+)x(\d+)(.*)/);
    next               if($range ne "" && $output ne "");
+   next               if(exists $mode_twins->{$1});
    my @res_field=split(" ","$2x$3$4");
    $hash_mode{"$2"}.=(($res_mode=$1."[$res_field[0] $res_field[1]Hz ".sprintf("%.2f",($res_field[10]/1000))."MHz ".$res_field[12].$res_field[13]=~tr/;,//dr."]"))."\n";
    $selected_mode=$res_mode  if($selected_mode eq "" && $pgenerator_conf{"mode_idx"} ne "" && $1 == $pgenerator_conf{"mode_idx"});
    $userdef_mode=$res_mode   if(/#(\d+).*userdef/);
+   $twin_mode=$res_mode      if($userdef_twin_idx ne "" && $1 == $userdef_twin_idx);
    $preferred_mode=$res_mode if(/#(\d+).*preferred/);
   }
-  close(CMD_MODETEST);
   $preferred_mode=$selected_mode if($selected_mode ne "");
   $preferred_mode=$userdef_mode  if($userdef_mode ne "" && $preferred_mode eq "");
+  $preferred_mode=$twin_mode     if($twin_mode ne "" && $preferred_mode eq "");
   # state 0xa [HDMI CEA (32) RGB full 16:9], 1920x1080 @ 24.00Hz, progressive
   #0 3840x2160 30.00 3840 4016 4104 4400 2160 2168 2178 2250 297000 flags: phsync, pvsync; type: preferred, driver
   # enums: RGB444=0 YCrCb444=1 YCrCb422=2 YCrCb420=3

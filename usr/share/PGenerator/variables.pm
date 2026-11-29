@@ -115,6 +115,33 @@ sub pg_dv_transport_quant_range(@) {
  return (&pg_dv_transport_mode(@_) eq "lldv") ? "1" : "2";
 }
 
+# A video= cmdline mode (type "userdef") can repeat an EDID timing with the
+# opposite sync polarity: the image's 1920x1080M@60 is -hsync/-vsync while
+# CEA 1080p60 is +/+. The kernel matches no VIC for it, sends VIC 0 with a
+# full-range AVI, and Dolby Vision sinks stay in SDR with a green picture.
+# Given modetest output, map each such userdef mode index to the EDID mode
+# with the same resolution, timing, clock and scan type. A userdef mode with
+# no twin (e.g. a display without EDID) is not listed and stays usable.
+sub pg_mode_userdef_twins(@) {
+ my ($text)=@_;
+ my (%edid,%userdef);
+ foreach my $line (split(/\n/,defined($text) ? $text : "")) {
+  next if($line !~/^\s*#(\d+)\s+(\d+x\d+i?)\s+[\d.]+\s+(\d+(?:\s+\d+){7})\s+(\d+)\s+flags:\s*([^;]*);\s*type:\s*(.*)$/);
+  my ($idx,$res,$timing,$clock,$flags,$type)=($1,$2,$3,$4,$5,$6);
+  my $sig=join(" ",$res,split(" ",$timing),$clock,($flags=~/interlace/ ? "i" : "p"));
+  if($type=~/userdef/) {
+   $userdef{$idx}=$sig;
+  } else {
+   $edid{$sig}=$idx if(!defined $edid{$sig});
+  }
+ }
+ my %twin;
+ foreach my $idx (keys %userdef) {
+  $twin{$idx}=$edid{$userdef{$idx}} if(defined $edid{$userdef{$idx}});
+ }
+ return \%twin;
+}
+
 sub pg_dv_transport_max_bpc(@) {
  return "12" if(&pg_dv_transport_mode(@_) eq "lldv");
  foreach my $candidate (@_) {
