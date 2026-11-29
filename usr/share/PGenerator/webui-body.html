@@ -253,8 +253,7 @@ __PG_LOGO_DARK__
 
  <!-- Idle Information Card -->
  <div class="card" id="idleCardPanel" data-desktop-workspace="output" data-desktop-order="35">
-  <h2>Idle Screen</h2>
-  <p class="idle-card-intro">When nothing is using the display, the TV shows a dim card with the signal being sent. It moves every 20 seconds to protect the panel.</p>
+  <h2>Idle Screen <span class="meter-help-tip" tabindex="0" data-no-collapse title="When nothing is using the display, the TV shows a dim card with the signal being sent. It moves every 20 seconds to protect the panel." aria-label="Idle screen help">?</span></h2>
   <div class="idle-card-controls">
    <label class="meter-toggle idle-card-toggle">
     <input type="checkbox" id="idleCardEnabled" onchange="idleCardSave({screensaver_enabled:this.checked?'1':'0'})" checked> Show the card when idle
@@ -271,16 +270,16 @@ __PG_LOGO_DARK__
      <option value="1800">30 minutes</option>
     </select>
    </div>
+   <div class="btn-row idle-card-actions">
+    <button class="btn btn-sm btn-primary" type="button" id="idleCardShowBtn" onclick="idleCardShowNow()">Show now</button>
+    <button class="btn btn-sm btn-secondary" type="button" id="idleCardHideBtn" onclick="idleCardHide()" hidden>Hide card</button>
+    <button class="btn btn-sm btn-secondary" type="button" id="idleCardPreviewBtn" onclick="idleCardTogglePreview()" aria-expanded="false" aria-controls="idleCardStage">Preview</button>
+   </div>
   </div>
+  <div class="idle-card-status" id="idleCardStatus" role="status">Checking the display</div>
   <div class="idle-card-stage" id="idleCardStage" aria-live="polite" hidden>
    <img id="idleCardPreview" alt="" hidden>
    <span class="idle-card-stage-empty" id="idleCardStageEmpty">Loading the card</span>
-  </div>
-  <div class="idle-card-status" id="idleCardStatus" role="status">Checking the display</div>
-  <div class="btn-row idle-card-actions">
-   <button class="btn btn-sm btn-primary" type="button" id="idleCardShowBtn" onclick="idleCardShowNow()">Show now</button>
-   <button class="btn btn-sm btn-secondary" type="button" id="idleCardHideBtn" onclick="idleCardHide()" hidden>Hide card</button>
-   <button class="btn btn-sm btn-secondary" type="button" id="idleCardPreviewBtn" onclick="idleCardTogglePreview()" aria-expanded="false" aria-controls="idleCardStage">Preview</button>
   </div>
   <p class="idle-card-note" id="idleCardPreviewNote" hidden>The preview is brightened for this screen. On the TV the text is dim grey: about 25 nits in HDR, and a quarter of reference white in SDR.</p>
  </div>
