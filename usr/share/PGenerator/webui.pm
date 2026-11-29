@@ -4592,7 +4592,9 @@ sub webui_meter_series_start (@) {
  $pattern_signal_range=$1 if($body=~/"pattern_signal_range"\s*:\s*"?(\d+)"?/);
  my $transport_signal_range="";
  $transport_signal_range=$1 if($body=~/"transport_signal_range"\s*:\s*"?(\d+)"?/);
- my $series_color_format=0;
+ # Left empty when the request omits it, so the conf fallback below (which
+ # tests for "") can fill it in.
+ my $series_color_format="";
  $series_color_format=$1 if($body=~/"color_format"\s*:\s*"?(\d+)"?/);
 my $patch_insert=0;
 $patch_insert=1 if($body=~/"patch_insert"\s*:\s*true/i);
@@ -4736,7 +4738,7 @@ $target_gamut="" unless($target_gamut eq "bt709" || $target_gamut eq "bt2020" ||
   my $_lb_bpc=(defined $pgenerator_conf{"max_bpc"} && $pgenerator_conf{"max_bpc"} ne "") ? int($pgenerator_conf{"max_bpc"}) : 10;
   $_lb_bpc=10 if($_lb_bpc != 8 && $_lb_bpc != 12);
   my $_lb_input_max=($_lb_bpc == 8) ? 255 : (($_lb_bpc == 12) ? 4095 : 1023);
-  my $_lb_cf=$series_color_format ne "" ? int($series_color_format) : (int($pgenerator_conf{"color_format"} || 1));
+  my $_lb_cf=$series_color_format ne "" ? int($series_color_format) : (int($pgenerator_conf{"color_format"} || 0));
   # Default the cache-key range to FULL (2) when the request omits
   # transport_signal_range. The legacy default of 1 (limited) silently
   # bifurcated the cache between limited and full reads, so a full read
@@ -4914,6 +4916,11 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   }
   return $v**$target_gamma_exp_resolved;
  };
+ # Declared ahead of the closure below so it captures this lexical; it is
+ # assigned once the series range is known. Declaring it after the closure
+ # left the closure reading an unrelated (always undef) package variable,
+ # so the Limited YCbCr 109 divisor was never applied.
+ my $greyscale_patch_limited;
  my $lg_autocal_26_target_yn_for_stimulus=sub {
   my ($stimulus)=@_;
   return 0 if(!defined $stimulus);
@@ -4951,15 +4958,15 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   return '{"status":"error","message":"Previous meter series is still stopping"}';
  }
 
- my $series_colorimetry=2;
+ my $series_colorimetry="";
  $series_colorimetry=$1 if($body=~/"colorimetry"\s*:\s*"?(\d+)"?/);
  $series_colorimetry=int($pgenerator_conf{"colorimetry"} || 2) if($series_colorimetry eq "");
- my $series_primaries=0;
+ my $series_primaries="";
  $series_primaries=$1 if($body=~/"primaries"\s*:\s*"?(\d+)"?/);
  $series_primaries=int($pgenerator_conf{"primaries"} || 0) if($series_primaries eq "");
  $series_color_format=int($pgenerator_conf{"color_format"} || 0) if($series_color_format eq "");
  my $patch_limited=(int($signal_range)==1) ? 1 : 0;
- my $greyscale_patch_limited=$patch_limited;
+ $greyscale_patch_limited=$patch_limited;
  if($type eq "greyscale" && $signal_mode eq "sdr" && $pattern_signal_range=~/^[12]$/) {
   $greyscale_patch_limited=(int($pattern_signal_range)==1) ? 1 : 0;
  }
