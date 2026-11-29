@@ -12948,6 +12948,7 @@ function meterSaveColorPrefs(){
    target_gamma:  v('meterTargetGamma'),
     hdr_bt2390:    cb('meterHdrApplyBT2390'),
     gamma_per_channel: cb('meterPerChannelGamma'),
+    gamma_show_above_peak: cb('meterGammaShowAbovePeak'),
     eotf_absolute: cb('meterEotfAbsolute'),
     eotf_per_channel: cb('meterEotfPerChannel'),
     eotf_log: cb('meterEotfLogScale'),
@@ -13008,6 +13009,7 @@ function meterLoadColorPrefs(){
   setVal('meterTargetGamma', p.target_gamma);
   setChk('meterHdrApplyBT2390', p.hdr_bt2390);
   setChk('meterPerChannelGamma', p.gamma_per_channel);
+  setChk('meterGammaShowAbovePeak', p.gamma_show_above_peak);
   setChk('meterEotfAbsolute', p.eotf_absolute);
   setChk('meterEotfPerChannel', p.eotf_per_channel);
   setChk('meterEotfLogScale', p.eotf_log);

@@ -32,7 +32,7 @@ const ws=read('webui-workspace.js'),app=read('webui-app.js'),auto=read('webui-au
  let hdr=true;
  const calls={};
  const record=name=>(...args)=>{(calls[name]=calls[name]||[]).push(args);return name==='drawChartGrid'?{}:undefined;};
- const elements={chartGammaValueLabel:{textContent:''},meterPerChannelGamma:{checked:true}};
+ const elements={chartGammaValueLabel:{textContent:''},meterPerChannelGamma:{checked:true},meterGammaShowAbovePeak:{checked:false},meterGammaShowAbovePeakLabel:{hidden:true}};
  const ctx={Math,Number,Object,Array,isFinite,
   document:{getElementById:id=>elements[id]||null},
   meterLivePlotPublish:()=>{},meterLiveCiePublish:()=>{},meterLiveCieInset:()=>{},
@@ -76,6 +76,24 @@ const ws=read('webui-workspace.js'),app=read('webui-app.js'),auto=read('webui-au
  assert.ok(lines.every(pts=>pts.length>1&&!pts.some(([x])=>clippedX(x))),'no plotted line (measured or per-channel) includes a clipped step');
  assert.ok(calls.drawDashedLine.length>0&&calls.drawDashedLine.every(args=>!args[2].some(([x])=>clippedX(x))),'nor does the dashed target line');
  assert.match(calls.drawGammaLegend[0][3],/panel clip from 80% excluded/,'the legend names the onset');
+ assert.equal(elements.meterGammaShowAbovePeakLabel.hidden,false,'"Show above peak" is offered when the readings roll off into a clip');
+ const avgHidden=calls.drawGammaLegend[0][3].match(/Avg: ([\d.]+)/)[1];
+ // Show above peak: the clipped steps are plotted, the Avg is unchanged.
+ elements.meterGammaShowAbovePeak.checked=true;
+ for(const k of Object.keys(calls)) delete calls[k];
+ ctx.draw([...readings,whiteRd],steps,map);
+ assert.equal(calls.axis[0].length,19,'the measured line now includes 80% to 95%');
+ assert.ok(calls.drawLine.map(args=>args[2]).every(pts=>pts.some(([x])=>clippedX(x))),'measured and per-channel lines reach the clipped steps');
+ assert.ok(calls.drawDashedLine.some(args=>args[2].some(([x])=>clippedX(x))),'and so does the target');
+ assert.match(calls.drawGammaLegend[0][3],/panel clip from 80% shown, not averaged/,'the legend says they are not averaged');
+ assert.equal(calls.drawGammaLegend[0][3].match(/Avg: ([\d.]+)/)[1],avgHidden,'the Avg is the same as with them hidden');
+ elements.meterGammaShowAbovePeak.checked=false;
+ // No roll-off (an SDR view finds no onset): the checkbox is not offered.
+ hdr=false;
+ for(const k of Object.keys(calls)) delete calls[k];
+ ctx.draw([...readings,whiteRd],steps,map);
+ assert.equal(elements.meterGammaShowAbovePeakLabel.hidden,true,'no roll-off: "Show above peak" is hidden');
+ hdr=true;
  // Report table.
  Object.assign(ctx,{meterGreyscaleReportReadings:()=>({visible:[...readings,whiteRd],white:whiteRd,raw:[...readings,whiteRd]}),meterGreyRefMode:()=>'relative',meterDeltaEForm:()=>'de2000',
   meterDeltaEFormLabel:()=>'dE2000',rgbBalance:()=>({R:100,G:100,B:100}),meterColorDeltaE2000:()=>1,meterGrayWorldWeight:()=>0});

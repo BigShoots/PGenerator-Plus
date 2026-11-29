@@ -1448,6 +1448,9 @@ __PG_LOGO_DARK__
       <label style="font-size:.7rem;color:var(--text2);cursor:pointer;user-select:none;margin-left:auto">
        <input type="checkbox" id="meterPerChannelGamma" onchange="if(meterReadings&&meterReadings.length)drawAllCharts(meterReadings);meterSaveColorPrefs()" style="vertical-align:middle"> Per-channel Y
       </label>
+      <label id="meterGammaShowAbovePeakLabel" style="font-size:.7rem;color:var(--text2);cursor:pointer;user-select:none" title="Shown when the readings roll off into the panel's peak. Plots the steps from where the TV stops getting brighter; their gamma falls towards zero, so the Avg still leaves them out." hidden>
+       <input type="checkbox" id="meterGammaShowAbovePeak" onchange="if(meterReadings&&meterReadings.length)drawAllCharts(meterReadings);meterSaveColorPrefs()" style="vertical-align:middle"> Show above peak
+      </label>
      </div>
     <div id="meterGammaValueScroller" class="meter-scroll-sync" style="background:#0d0d15;border-radius:6px">
      <canvas id="chartGammaValue" width="800" height="180" style="width:100%;min-width:100%;height:180px;background:#0d0d15;border-radius:6px"></canvas>

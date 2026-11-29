@@ -14566,6 +14566,10 @@ function meterGammaExcludedAtClip(ire,onset){
 function drawGammaValueChart(gs,allSteps,readingMap){
 	 const ctx=getChartCtx('chartGammaValue');
 	 if(!ctx) return;
+	 // "Show above peak" is offered only when the readings roll off into a
+	 // panel clip; it is shown again below once an onset is found.
+	 const abovePeakLabel=document.getElementById('meterGammaShowAbovePeakLabel');
+	 if(abovePeakLabel) abovePeakLabel.hidden=true;
 	 const lbl=document.getElementById('chartGammaValueLabel');
 	 if(lbl) lbl.textContent=meterChartIsHlg()?'Gamma (HLG-equivalent)':(meterGreyTargetUsesPq()?'Gamma (PQ-equivalent)':'Gamma');
  const targetLabel=meterTargetGammaLabel();
@@ -14589,11 +14593,17 @@ function drawGammaValueChart(gs,allSteps,readingMap){
  const targetMap={};
 	 const clipAware=meterGammaClipAwareView();
 	 const clippedFrom=meterGammaClipOnsetIre(sorted,chartYw,clipAware);
+	 // "Show above peak" plots the clipped steps too (their gamma falls towards
+	 // zero once the panel stops rising); the Avg still leaves them out.
+	 const abovePeakToggle=document.getElementById('meterGammaShowAbovePeak');
+	 if(abovePeakLabel) abovePeakLabel.hidden=clippedFrom==null;
+	 const showAbovePeak=clippedFrom!=null&&!!(abovePeakToggle&&abovePeakToggle.checked);
+	 const plotClip=showAbovePeak?null:clippedFrom;
 	 sorted.forEach((rd,idx)=>{
 	  const y=rd.luminance!=null?rd.luminance:rd.Y;
 	  const topGamma=(Number(rd.ire)||0)>=100;
 	  if(topGamma) return;
-	  const atClip=meterGammaExcludedAtClip(rd.ire,clippedFrom);
+	  const atClip=meterGammaExcludedAtClip(rd.ire,plotClip);
 	  const analysisIre=meterReadingGammaAnalysisIre(rd)||rd.ire;
 	  const prev=topGamma
 	   ? (meterGammaPreviousSeriesReading(rd,xSteps,readingMap)||(!allSteps&&idx>0?sorted[idx-1]:null))
@@ -14616,7 +14626,7 @@ function drawGammaValueChart(gs,allSteps,readingMap){
 	  const prevRd=(readingMap&&prev)?readingMap[prev.ire]:null;
 		  const targetIre=rd?(((typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(rd):null)||step.ire):meterGreyscaleTargetIreForStep(step,readingMap);
 		  if((Number(step.ire)||0)>=100 || (targetIre||0)>=100) return;
-		  if(meterGammaExcludedAtClip(step.ire,clippedFrom)) return;
+		  if(meterGammaExcludedAtClip(step.ire,plotClip)) return;
 		  const targetCode=rd&&rd.r_code!=null?rd.r_code:meterGreyscaleTargetCodeForStep(step,readingMap);
 		  const prevIre=prevRd?(((typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(prevRd):null)||prev.ire):(prev?meterGreyscaleTargetIreForStep(prev,readingMap):null);
 	  const prevCode=prevRd&&prevRd.r_code!=null?prevRd.r_code:(prev?meterGreyscaleTargetCodeForStep(prev,readingMap):null);
@@ -14669,7 +14679,7 @@ function drawGammaValueChart(gs,allSteps,readingMap){
   const rPts=[],gPts=[],bPts=[];
   xSteps.forEach((step,idx)=>{
    const rd=readingMap[step.ire];
-   if(!rd || !rd._gamma_rgb || meterGammaExcludedAtClip(step.ire,clippedFrom)) return;
+   if(!rd || !rd._gamma_rgb || meterGammaExcludedAtClip(step.ire,plotClip)) return;
    const gr=rd._gamma_rgb;
    const x=meterGammaChartX(step,xSteps,idx);
    const toY=(v)=>(v!=null&&isFinite(v))?Math.max(0,Math.min(1,(v-yMin)/(yMax-yMin))):null;
@@ -14685,9 +14695,10 @@ function drawGammaValueChart(gs,allSteps,readingMap){
  }
  meterChartFocusApply(ctx,chart,xSteps,focusSeries,(s,i)=>meterGammaChartX(s,xSteps,i));
  let avgText='';
- if(mPts.length>0){
-  const avg=measuredVals.reduce((s,v)=>s+v,0)/measuredVals.length;
-  avgText='Avg: '+avg.toFixed(2)+(clippedFrom!=null?' (panel clip from '+clippedFrom+'% excluded)':'');
+ const avgVals=Object.keys(gammaMap).filter(ire=>!meterGammaExcludedAtClip(ire,clippedFrom)).map(ire=>gammaMap[ire]).filter(v=>v!=null&&isFinite(v));
+ if(mPts.length>0&&avgVals.length>0){
+  const avg=avgVals.reduce((s,v)=>s+v,0)/avgVals.length;
+  avgText='Avg: '+avg.toFixed(2)+(clippedFrom!=null?' (panel clip from '+clippedFrom+'% '+(showAbovePeak?'shown, not averaged':'excluded')+')':'');
  }
  drawGammaLegend(ctx,chart,targetLabel,avgText);
 }
