@@ -7987,6 +7987,10 @@ function meterRemapRelativeDvChromaticityToSolveGamut(x,y,gamut){
 function meterSaturationSolveGamut(){
  if(meterChartIsDv() && meterDvMapModeValue()==='1') return meterContainerGamut();
  if(meterChartIsDv()) return meterAnalysisGamut();
+ // HLG codes are BT.2020 container RGB. Solving in the analysis gamut wrote
+ // BT.709/P3 coefficients straight into that container (a BT.709 Red 100%
+ // went out as BT.2020 red). The server builder solves in the container too.
+ if(meterChartIsHlg()) return meterContainerGamut();
  return meterStimulusSolveGamut();
 }
 

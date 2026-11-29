@@ -20,7 +20,8 @@ BEGIN {
 use PGMath ();
 use PGIdleCard ();
 use PGCalibrationMath qw(
- calibration_target_context hlg_display_rgb_relative saturation_stimulus_for_gamuts
+ calibration_target_context hlg_display_rgb_relative hlg_inverse_oetf hlg_oetf
+ saturation_stimulus_for_gamuts
  standard_gamut_records
 );
 use PGSignalCode qw(
@@ -6105,6 +6106,11 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	    # (predicted Red 50/75/100 = 0.6720/0.6795/0.6800).
 	    return int($min_code + ($linear ** (1/2.2))*$span_code + .5);
 	   }
+   # HLG codes are scene light through the BT.2100 OETF, as the page and the
+   # ColorChecker builder author them. Target Gamma (a 1/2.4 power) moved the
+   # minor channels of every mid saturation, so the display showed a
+   # different chromaticity from the one the step was solved for.
+   return int($min_code + hlg_oetf($linear)*$span_code + .5) if($signal_mode eq "hlg");
    return int($min_code + $target_linear_to_signal->($linear)*$span_code + .5);
   };
   # Match frontend meterActualSignalPercent()/meterCodeFromSignalPercent().
@@ -6172,9 +6178,11 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   my $sat_white_ref=($series_target_white_y_num>0)?$series_target_white_y_num:((($max_luma+0)>0)?($max_luma+0):10000);
   foreach my $color (["Red",1,0,0],["Green",0,1,0],["Blue",0,0,1],["Cyan",0,1,1],["Magenta",1,0,1],["Yellow",1,1,0]) {
    my ($name,$r_mix,$g_mix,$b_mix)=@$color;
+	    # HLG: the scene light the OETF maps back onto the level code, so a
+	    # 75% sweep sends 75% signal (page: meterSaturationStimulusEncodeLevel).
 	    my $level_linear=($signal_mode eq "hdr10" || ($signal_mode eq "dv" && $dv_map_mode eq "1"))
 	     ? (&webui_pattern_pq_decode_normalized($level_signal)/10000)
-	     : $target_signal_to_linear->($level_signal);
+	     : (($signal_mode eq "hlg") ? hlg_inverse_oetf($level_signal) : $target_signal_to_linear->($level_signal));
     my $mix_X=$AXIS_RGB_TO_XYZ[0][0]*$r_mix+$AXIS_RGB_TO_XYZ[0][1]*$g_mix+$AXIS_RGB_TO_XYZ[0][2]*$b_mix;
     my $mix_Y=$AXIS_RGB_TO_XYZ[1][0]*$r_mix+$AXIS_RGB_TO_XYZ[1][1]*$g_mix+$AXIS_RGB_TO_XYZ[1][2]*$b_mix;
     my $mix_Z=$AXIS_RGB_TO_XYZ[2][0]*$r_mix+$AXIS_RGB_TO_XYZ[2][1]*$g_mix+$AXIS_RGB_TO_XYZ[2][2]*$b_mix;
@@ -6228,10 +6236,9 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	 }
 
 	 # HLG colour and saturation targets: the builders above author codes with
-	 # their own curves (OETF for ColorChecker, Target Gamma for saturations)
-	 # and stamp the scene/authoring luminance as target_Yn. A BT.2100 display
-	 # applies the OOTF on the triplet's scene luminance, so the target is
-	 # re-derived from the codes actually sent. Custom series keep their own.
+	 # the HLG OETF (scene light) and stamp the scene luminance as target_Yn.
+	 # A BT.2100 display applies the OOTF on the triplet's scene luminance, so
+	 # the target is re-derived from the codes actually sent. Custom series keep their own.
 	 if($signal_mode eq "hlg" && !scalar(@custom_series_steps)
 	  && ($type eq "colors" || $type eq "saturations")) {
 	  @steps=&webui_hlg_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$max_luma);

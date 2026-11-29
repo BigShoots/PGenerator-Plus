@@ -25,6 +25,7 @@ our @EXPORT_OK = qw(
  gamut_xy_definition
  hlg_display_rgb_relative
  hlg_inverse_oetf
+ hlg_oetf
  hlg_system_gamma
  named_gamut_matrix
  saturation_stimulus_for_gamuts
@@ -341,6 +342,15 @@ sub hlg_system_gamma {
  $peak=1000 if(!defined($peak) || !looks_like_number($peak) || $peak <= 0);
  return 1.2*(1.111 ** (log($peak/1000)/log(2))) if($peak < 400 || $peak > 2000);
  return 1.2+0.42*log($peak/1000)/log(10);
+}
+
+# OETF: normalised scene light E (0..1) -> non-linear signal E' (0..1).
+# Same curve as the page's hlgOetf; hlg_inverse_oetf is its inverse.
+sub hlg_oetf {
+ my ($linear)=@_;
+ $linear=_clamp_target_unit($linear);
+ return sqrt(3*$linear) if($linear <= 1/12);
+ return 0.17883277*log(12*$linear-0.28466892)+0.55991073;
 }
 
 # Inverse OETF: non-linear signal E' (0..1) -> normalised scene light E.
