@@ -1424,16 +1424,26 @@ sub wpa_cli () {
   # #66's regex capture; the direct webui->sudo leg decodes JSON instead of
   # splitting on colons.
   @info=&_split_ssid_psk($el[1]);
+  return "ERR:SSID and password must not contain control characters" if(&_wifi_has_ctrl(@info));
   return &sudo("$el[0]",$info[0],$info[1]);
  }
  return &sudo("$el[0]","$interface") if($el[0] eq "WIFI_AP_STATUS" || $el[0] eq "WIFI_AP_ENABLE" || $el[0] eq "WIFI_AP_DISABLE");
  if($el[0] eq "WIFI_APPLYCONF") {
   # Last-colon split for the same reason as WIFI_AP_APPLYCONF above.
   @info=&_split_ssid_psk($el[1]);
+  return "ERR:SSID and password must not contain control characters" if(&_wifi_has_ctrl(@info));
   return &sudo("$el[0]",$interface,$info[0],$info[1]);
  }
  sleep(1);
  return "";
+}
+
+# SSIDs and passphrases are single-line text: refuse control bytes at the
+# carrier entry so this leg fails fast with the same reason as the root
+# side (oldman #98) instead of round-tripping through sudo.
+sub _wifi_has_ctrl (@) {
+ foreach my $v (@_) { return 1 if(defined $v && $v=~/[\x00-\x1f\x7f]/); }
+ return 0;
 }
 
 # Split a "ssid:pass" colon carrier at the LAST colon so a colon-bearing

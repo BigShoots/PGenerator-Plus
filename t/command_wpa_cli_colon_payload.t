@@ -68,6 +68,19 @@ main::wpa_cli('WIFI_APPLYCONF:noColonOnly');
 is_deeply([@sudo[0..3]], ['WIFI_APPLYCONF','wlan0','noColonOnly',''],
   'connect route: colon-less payload yields empty psk, never undef');
 
+# --- oldman #98: control bytes fail fast at the carrier, both routes ---
+for my $payload ("good\rctrl_interface_group=0:pass1234", "good:pass\r1234",
+                 "nul\x00ssid:pass1234", "del\x7f:pass1234", "tab\tssid:pass1234",
+                 "good\nlogger_syslog=-1:pass1234") {
+  (my $label=$payload)=~s/([\x00-\x1f\x7f])/sprintf("\\x%02x",ord($1))/ge;
+  for my $route ('WIFI_AP_APPLYCONF', 'WIFI_APPLYCONF') {
+    @sudo = ();
+    is(main::wpa_cli("$route:$payload"), 'ERR:SSID and password must not contain control characters',
+      "$route refuses control bytes: $label");
+    is(scalar(@sudo), 0, "... never reaches sudo: $route $label");
+  }
+}
+
 # --- untouched single-arg routes still take the fast path ---
 @sudo = ();
 main::wpa_cli('WIFI_SCAN');
