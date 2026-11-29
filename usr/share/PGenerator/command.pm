@@ -670,8 +670,12 @@ sub pattern_generator_start(@) {
   return;
  }
  my $ok=eval {
+  my $stuck;
   if(&pattern_generator_is_running()) {
    &log("Renderer: start skipped, a renderer is already running");
+  } elsif(($stuck=&renderer_stuck_in_kernel()) ne "") {
+   # A new renderer would block on the modeset lock the stuck one holds.
+   &log("Renderer: start refused, renderer pid $stuck is stuck in the display driver; reboot to recover");
   } else {
    &pattern_generator_start_unlocked(@args);
   }
@@ -829,23 +833,83 @@ sub pattern_generator_stop {
  die $err if(!$ok);
 }
 
+# How long stop keeps asking with SIGTERM before SIGKILL, and how long it then
+# waits for the kill to land before giving up.
+our $renderer_stop_term_secs=5;
+our $renderer_stop_kill_secs=3;
+
+# Pids of live renderer processes (plain and .dv binary).
+sub renderer_pids () {
+ my @pids=split(/ /,&process_pid("$pattern_generator","get"));
+ push @pids,split(/ /,&process_pid("${pattern_generator}.dv","get")) if(-x "${pattern_generator}.dv");
+ return grep { /^\d+$/ } @pids;
+}
+
 sub pattern_generator_stop_unlocked {
- my $pid = "";
  &video_program_stop("$program_video_to_kill");
  &process_pid("$pattern_generator","kill");
  # Also kill the .dv variant in case we're switching modes
  &process_pid("${pattern_generator}.dv","kill") if(-x "${pattern_generator}.dv");
  usleep(500000);
- while(($pid=&process_pid("$pattern_generator","get"))) {
-  &process_pid("$pattern_generator","kill");
+ # Bounded: this used to re-send SIGTERM forever, so a renderer that ignored
+ # it, or one stuck in uninterruptible kernel sleep (seen after vc4 driver
+ # errors), hung the calling daemon thread and everything queued behind the
+ # renderer lock.
+ my @left;
+ for(my $i=0; $i < $renderer_stop_term_secs*2 && (@left=&renderer_pids()); $i++) {
+  kill('TERM',@left);
   usleep(500000);
  }
- # Ensure .dv variant is also gone
- while(-x "${pattern_generator}.dv" && ($pid=&process_pid("${pattern_generator}.dv","get"))) {
-  &process_pid("${pattern_generator}.dv","kill");
-  usleep(500000);
+ if(@left=&renderer_pids()) {
+  &log("Renderer: pid ".join(",",@left)." still running ${renderer_stop_term_secs}s after SIGTERM; sending SIGKILL");
+  kill('KILL',@left);
+  for(my $i=0; $i < $renderer_stop_kill_secs*10 && (@left=&renderer_pids()); $i++) {
+   usleep(100000);
+  }
+ }
+ if(@left=&renderer_pids()) {
+  my $stuck=&renderer_stuck_in_kernel();
+  &log("Renderer: stop gave up on pid ".join(",",@left)." after SIGKILL".
+       ($stuck ne "" ? "; pid $stuck is stuck in the display driver and only a reboot will clear it" : ""));
  }
  &clean_files();
+}
+
+# Pid of a renderer stuck in uninterruptible sleep inside the DRM driver, ""
+# otherwise. Such a process survives SIGKILL and keeps the modeset lock, so a
+# new renderer would hang behind it. Matched on comm because an exiting
+# process can already have an empty cmdline. The state must hold on two
+# samples so a normal short D-state wait is not mistaken for a stuck one.
+sub renderer_stuck_in_kernel (@) {
+ my ($proc,$settle_us)=@_;
+ $proc="/proc" if(!defined $proc || $proc eq "");
+ $settle_us=500000 if(!defined $settle_us);
+ my $scan=sub {
+  my %hit;
+  opendir(my $dh,$proc) or return %hit;
+  my @pids=grep { /^\d+$/ } readdir($dh);
+  closedir($dh);
+  for my $pid (@pids) {
+   my $comm="";
+   if(open(my $fh,"<","$proc/$pid/comm")) { $comm=<$fh>; close($fh); }
+   next if(!defined $comm || $comm!~/^PGeneratord(?:\.dv)?\s*$/);
+   my $stat="";
+   if(open(my $fh,"<","$proc/$pid/stat")) { $stat=<$fh>; close($fh); }
+   next if(!defined $stat || $stat!~/\)\s+D\s/);
+   my $wchan="";
+   if(open(my $fh,"<","$proc/$pid/wchan")) { $wchan=<$fh>; close($fh); }
+   $hit{$pid}=1 if(defined $wchan && $wchan=~/drm|vc4/);
+  }
+  return %hit;
+ };
+ my %first=$scan->();
+ return "" if(!%first);
+ usleep($settle_us) if($settle_us > 0);
+ my %second=$scan->();
+ for my $pid (sort { $a <=> $b } keys %first) {
+  return $pid if($second{$pid});
+ }
+ return "";
 }
 
 ###############################################

@@ -1175,6 +1175,11 @@ sub webui_complete_renderer_restart (@) {
   &log("WebUI: renderer restart $restart_id is ready");
   return 1;
  }
+ if(&renderer_stuck_in_kernel() ne "") {
+  &webui_renderer_restart_status_write($restart_id,"error","The previous renderer is stuck in the display driver and cannot be stopped. Reboot the device to restore the picture.");
+  &log("WebUI: renderer restart $restart_id failed: a renderer is stuck in the display driver");
+  return 0;
+ }
  &webui_renderer_restart_status_write($restart_id,"error","The renderer did not become ready after restarting.");
  &log("WebUI: renderer restart $restart_id failed readiness verification");
  return 0;
