@@ -1717,9 +1717,14 @@ EOJSON
  if [[ -n "$CCSS_FILE" && -f "$CCSS_FILE" && "$REQUIRE_DEVICE_READY" != "1" ]]; then
   if [[ "${CCSS_FILE,,}" =~ \.ccss$ ]]; then
    # Read the actual DISPLAY_TYPE_REFRESH value line, not the KEYWORD declaration.
-   # If the field is missing, fall back to the CCSS metadata so OLED/Plasma/CRT
-   # profiles don't get treated like generic LCDs (or vice versa). A CCMX uses
-   # the selected instrument base type and has no spectral refresh metadata.
+   # If the field is missing (it is optional; ccxxmake omits it for profiles
+   # made with a spectrometer), fall back to the CCSS metadata so OLED/Plasma/
+   # CRT profiles don't get treated like generic LCDs (or vice versa). Never
+   # select -y p: the i1d3 and Spyder drivers know "p" only from a projector
+   # CCSS installed into Argyll, and spotread exits with its usage text on an
+   # unknown selector. The -X file's TECHNOLOGY drives the refresh mode. A
+   # CCMX uses the selected instrument base type and has no spectral refresh
+   # metadata.
    CCSS_REFRESH=$(grep -iE '^[[:space:]]*DISPLAY_TYPE_REFRESH[[:space:]]' "$CCSS_FILE" 2>/dev/null | head -1)
    if [[ "$CCSS_REFRESH" == *'"NO"'* ]]; then
     DISPLAY_TYPE="l"
@@ -1727,9 +1732,7 @@ EOJSON
     DISPLAY_TYPE="c"
    else
     CCSS_META=$(grep -iE '^[[:space:]]*(DISPLAY|TECHNOLOGY)[[:space:]]' "$CCSS_FILE" 2>/dev/null | tr '\n' ' ')
-    if [[ "$CCSS_META" =~ [Pp]rojector ]]; then
-     DISPLAY_TYPE="p"
-    elif [[ "$CCSS_META" =~ (OLED|Plasma|CRT) ]]; then
+    if [[ "$CCSS_META" =~ (OLED|Plasma|CRT) ]]; then
      DISPLAY_TYPE="c"
     else
      DISPLAY_TYPE="l"

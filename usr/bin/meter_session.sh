@@ -952,7 +952,12 @@ if [[ "$REQUIRE_DEVICE_READY" == "1" && -n "$CCSS_FILE" ]]; then
 fi
 if [[ -n "$CCSS_FILE" && -f "$CCSS_FILE" && "${CCSS_FILE,,}" =~ \.ccss$ && "$REQUIRE_DEVICE_READY" != "1" ]]; then
  # Match the actual DISPLAY_TYPE_REFRESH value, not the KEYWORD line.
- # Fall back to CCSS metadata when the explicit refresh hint is absent.
+ # Fall back to CCSS metadata when the explicit refresh hint is absent (it
+ # is optional; ccxxmake omits it for profiles made with a spectrometer).
+ # Never select -y p here: on the i1d3 and Spyder drivers, the only ones
+ # that take a CCSS, "p" exists only when a projector CCSS has been
+ # installed into Argyll, and spotread exits with its usage text on an
+ # unknown selector. The -X file's own TECHNOLOGY drives the refresh mode.
  CCSS_REFRESH=$(grep -iE '^[[:space:]]*DISPLAY_TYPE_REFRESH[[:space:]]' "$CCSS_FILE" 2>/dev/null | head -1)
  if [[ "$CCSS_REFRESH" == *'"NO"'* ]]; then
   DISPLAY_TYPE="l"
@@ -960,9 +965,7 @@ if [[ -n "$CCSS_FILE" && -f "$CCSS_FILE" && "${CCSS_FILE,,}" =~ \.ccss$ && "$REQ
   DISPLAY_TYPE="c"
  else
   CCSS_META=$(grep -iE '^[[:space:]]*(DISPLAY|TECHNOLOGY)[[:space:]]' "$CCSS_FILE" 2>/dev/null | tr '\n' ' ')
-  if [[ "$CCSS_META" =~ [Pp]rojector ]]; then
-   DISPLAY_TYPE="p"
-  elif [[ "$CCSS_META" =~ (OLED|Plasma|CRT) ]]; then
+  if [[ "$CCSS_META" =~ (OLED|Plasma|CRT) ]]; then
    DISPLAY_TYPE="c"
   else
    DISPLAY_TYPE="l"

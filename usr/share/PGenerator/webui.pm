@@ -698,12 +698,11 @@ sub _resolve_ccss_yflag (@) {
   $txt=<$fh>;
   close($fh);
  }
+ # Same choice as meter_session.sh / meter_series.sh make for a CCSS. A
+ # projector CCSS never maps to "p": colorimeter drivers define that selector
+ # only for a CCSS installed into Argyll, and spotread refuses it otherwise.
  if($txt =~ /^DISPLAY_TYPE_REFRESH\s+"YES"/mi) { return "c"; }
- if($txt =~ /^DISPLAY_TYPE_REFRESH\s+"NO"/mi) {
-  return "p" if($txt =~ /^(?:DISPLAY|TECHNOLOGY)\s+"[^"]*projector/mi);
-  return "l";
- }
- return "p" if($txt =~ /^(?:DISPLAY|TECHNOLOGY)\s+"[^"]*projector/mi);
+ if($txt =~ /^DISPLAY_TYPE_REFRESH\s+"NO"/mi) { return "l"; }
  return "c" if($txt =~ /^(?:DISPLAY|TECHNOLOGY)\s+"[^"]*(?:oled|plasma|crt)/mi);
  return "l";
 }
