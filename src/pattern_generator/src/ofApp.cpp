@@ -57,6 +57,13 @@ inline bool usesDolbyVisionTransport() {
  return ofxRPI4Window::isDoVi || ofxRPI4Window::is_std_DoVi;
 }
 
+// Colorimetry for the Y'CbCr encode (shader and CPU paths). HDR10 and
+// low-latency DV put BT.2020 in the AVI InfoFrame whatever the conf says.
+inline int encodeColorimetry() {
+ return YCbCrEncodeColorimetry(ofxRPI4Window::avi_info.colorimetry,
+	 ofxRPI4Window::isHDR && !ofxRPI4Window::is_std_DoVi);
+}
+
 }
 
 // Pattern-file TEXT/IMAGE fields feed fixed-size buffers and the font/image
@@ -591,7 +598,7 @@ void ofApp::setBackground(int redbg, int greenbg, int bluebg) {
  int maximum=(1 << depth)-1;
  if(ofxRPI4Window::avi_info.output_format != 0 || ofxRPI4Window::is_std_DoVi) {
   YCbCr bg=RGB2YCbCr(RGB(redbg,greenbg,bluebg),depth,
-      ofxRPI4Window::avi_info.colorimetry,ofxRPI4Window::avi_info.rgb_quant_range);
+      encodeColorimetry(),ofxRPI4Window::avi_info.rgb_quant_range);
   if(ofxRPI4Window::avi_info.output_format == 1)
    clearBackground(bg.Cb,bg.Cr,bg.Y,maximum); // YCbCr444 carries luminance last.
   if(ofxRPI4Window::avi_info.output_format == 2)
@@ -837,25 +844,13 @@ void ofApp::shader_begin(int is_image) {
 	int scalar1;
 	int scalar2;
 
-	if (ofxRPI4Window::avi_info.colorimetry == 2) {
-	  ofxRPI4Window::shader.setUniform3f("coeffs_num",0.2126, 0.7152, 0.0722); //BT709
-	  ofxRPI4Window::shader.setUniform3f("coeffs_div",1.8556, 1.5748, 0.5); //BT709
-	}	
-	if (ofxRPI4Window::avi_info.colorimetry == 9) {
-      ofxRPI4Window::shader.setUniform3f("coeffs_num",0.2627, 0.6780, 0.0593); //BT2020
-	  ofxRPI4Window::shader.setUniform3f("coeffs_div", 1.8814, 1.4746, 0.5); //BT2020
-	}
+	// Always upload a matrix: an unset coeffs_num leaves Y at 0. Same
+	// colorimetry and range rules as the CPU path (RGB2YCbCr).
+	YCbCrCoeffs k = YCbCrCoeffsForColorimetry(encodeColorimetry());
+	ofxRPI4Window::shader.setUniform3f("coeffs_num", k.Kr, k.Kg, k.Kb);
+	ofxRPI4Window::shader.setUniform3f("coeffs_div", k.d, k.e, 0.5);
 	int shift = ofxRPI4Window::bit_depth - 8;
-	scalar1 = 256 << shift;
-	scalar2 = 255 << shift;
-	if (ofxRPI4Window::avi_info.rgb_quant_range == 1) {
-		scalar1 = 224 << shift;		
-		scalar2 = 219 << shift;
-	}
-	if (ofxRPI4Window::avi_info.rgb_quant_range == 2) {
-		scalar1 = 256 << shift;
-		scalar2 = 255 << shift;
-	}
+	YCbCrChromaScale(ofxRPI4Window::bit_depth, ofxRPI4Window::avi_info.rgb_quant_range, scalar1, scalar2);
 	int offset = 128 << shift;
 	int normalizer = (256 << shift) - 1;
 	int scale = normalizer;
@@ -924,7 +919,7 @@ void ofApp::YCbCr2RGB(){
 				}
 
 				YCbCr data = YCbCr(Y,Cb,Cr);
-				RGB rgb = YCbCrToRGB(data,bits,ofxRPI4Window::avi_info.colorimetry, ofxRPI4Window::avi_info.rgb_quant_range);
+				RGB rgb = YCbCrToRGB(data,bits,encodeColorimetry(), ofxRPI4Window::avi_info.rgb_quant_range);
 				//Set red 
 				pixels[ index ] = rgb.R;
 				//Set green 

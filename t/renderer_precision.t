@@ -36,6 +36,10 @@ for my $name (qw(setColor normalizeSourceValue normalizeImageSourcePixels setBac
  die "Missing method $name" unless @found;
  push @methods,$found[-1]; # shader_begin also has an inactive historical copy
 }
+# The colorimetry helper the extracted methods call.
+my ($enc)=$source=~/(^inline int encodeColorimetry\(\) \{.*?^\})/ms;
+die "Missing encodeColorimetry" unless $enc;
+unshift @methods,$enc;
 my $header=read_file("$Bin/../src/ofxRPI4Window/src/ofxRPI4Window.h");
 my ($required)=$header=~/(static bool usesColourShader\(\) \{.*?^    \})/ms;
 ok(defined($required),'extract the real shader-selection predicate');
