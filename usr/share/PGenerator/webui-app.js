@@ -5199,10 +5199,20 @@ function meterReadingMatchesStepList(reading,type,steps){
 
 function meterReadingIsBlackStep(reading){
  if(!reading||meterReadingIsSaturationStep(reading)) return false;
- const ire=Number(reading.ire);
- if(Number.isFinite(ire)) return Math.abs(ire)<=0.05;
+ // Same level fallback as the greyscale charts: an empty ire is not 0.
+ const level=[reading.ire,reading.plot_ire,reading.stimulus].find(v=>v!=null&&v!=='');
+ const ire=Number(level);
+ if(level!=null&&Number.isFinite(ire)) return Math.abs(ire)<=0.05;
  const name=String(reading.name||'').trim().toLowerCase();
  return name==='0%'||name==='black';
+}
+
+// Greyscale Delta E summaries (average / maximum) leave out the 0% step: at
+// black the error is meter noise rather than grey balance, and a single 0%
+// read could move a series average from 0.25 to almost 2. deMap maps a
+// chart's level keys to their Delta E.
+function meterGreySummaryDeltas(deMap){
+ return Object.keys(deMap||{}).filter(ire=>!meterReadingIsBlackStep({ire:ire})).map(ire=>deMap[ire]);
 }
 
 function meterReadingsWouldRecoverAsBlackOnly(readings,type,steps){

@@ -30,7 +30,7 @@ const c={console,window:{},config:{},document:{getElementById:id=>elements[id]||
  meterGreyRefModeLabel:()=> 'Absolute Y w/o gamma',meterGreyscaleChartWhiteReference:()=>({Y:100,luminance:100}),
  meterChartBlackLevel:()=>0,meterGreyDeltaResult:rd=>({value:rd.testDelta??.2}),
  meterApplyTopYZoom:(_id,max)=>({max}),meterGreyscaleRotateXLabels:()=>true,
- meterGreyscaleChartPad:()=>({t:20,r:15,b:30,l:55}),drawDashedLine(){},meterDrawDeltaSummary(){},
+ meterGreyscaleChartPad:()=>({t:20,r:15,b:30,l:55}),drawDashedLine(){},meterDrawDeltaSummary(){},meterDrawGreyDeltaSummary(){},
  pgThemeColor:(_key,fallback)=>fallback,meterGreyscaleChartLabel:step=>step.name,
  drawChartGrid(_ctx,o){axisLabels=Array.from({length:o.xSteps+1},(_,i)=>o.xLabel(i));return {
   w:1030,h:190,dw:1000,pad:o.pad,toX:x=>55+x*1000,toY:y=>210-y*190};}
