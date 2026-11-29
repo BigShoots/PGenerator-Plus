@@ -8273,6 +8273,33 @@ function meterGreyChartTargetXYZForReading(reading){
  return {X:wp.X*Y,Y:Y,Z:wp.Z*Y};
 }
 
+// BT.1886 (Annex 1) is applied to each channel, so the black floor adds light
+// only through the channels a patch leaves dark. Lifting a chromatic patch
+// like a grey of the same luminance (meterGreyscaleTargetYFromYn) put a
+// primary well above what its codes produce: Blue 100% on a sweep at white
+// 100 / black 0.05 targeted 4.8 cd/m2 where per-channel BT.1886 gives 3.8.
+// Chromatic steps (other than the HCFR sweep, handled separately) stamp a
+// power-law Yn = signal^2.4, so each channel's signal is recovered from the
+// stamped xyY. Channels are taken relative to the Target White so a patch on
+// the white axis is lifted exactly like the greyscale.
+// Returns the XYZ that black adds on top of the black-0 target, which keeps
+// the target continuous at black 0 and leaves its authored xy and Y there;
+// null when black plays no part (HDR, non-BT.1886, no measured black).
+function meterBt1886ChromaticLiftXYZ(x,y,Yn,white,black){
+ if(meterChartIsHdr()||!(black>0)||!(white>black)) return null;
+ if(meterGreyChartTargetGammaSelection()!=='bt1886') return null;
+ if(!(y>0)||!(Yn>0)) return null;
+ const gamut=meterAnalysisGamut();
+ const wp=meterTargetWhitePoint();
+ const wpRgb=xyzToLinRgb(wp.X/wp.Y,1,wp.Z/wp.Y,gamut.xyzToRgb);
+ const unit=wpRgb.every(v=>v>0)?wpRgb:[1,1,1];
+ const lift=xyzToLinRgb(x/y*Yn,Yn,(1-x-y)/y*Yn,gamut.xyzToRgb).map((v,i)=>{
+  const lin=Math.max(0,Math.min(1,v/unit[i]));
+  return unit[i]*(bt1886Eotf(Math.pow(lin,1/2.4),white,black)-white*lin);
+ });
+ return linRgbToXyz(lift[0],lift[1],lift[2],gamut.rgbToXyz);
+}
+
 // HCFR-style SDR saturation sweeps encode every patch with a fixed gamma of
 // 2.22 whatever Target Gamma is selected, and stamp target_x/y/Yn for that
 // authoring curve only. With 2.4 or BT.1886 selected, the light the display
@@ -8451,11 +8478,16 @@ function meterTargetXYZForReading(reading){
 	  }
   if(tYn<=0&&greyTargetY==null) return {X:0,Y:0,Z:0};
   let relativeTargetY=null;
+  let chromaticLift=null;
   if(greyTargetY==null&&_wrgbStimY==null&&typeof meterGreyscaleTargetYFromYn==='function'){
    let black=0;
    try{ black=(typeof meterBlackReadingY==='function')?meterBlackReadingY():0; }catch(e){}
-   relativeTargetY=meterGreyscaleTargetYFromYn(tYn,refY,black||0);
+   chromaticLift=meterBt1886ChromaticLiftXYZ(tx,ty,tYn,refY,black||0);
+   relativeTargetY=meterGreyscaleTargetYFromYn(tYn,refY,chromaticLift?0:(black||0));
   }
+  const withLift=t=>chromaticLift
+   ?{X:t.X+chromaticLift.X,Y:t.Y+chromaticLift.Y,Z:t.Z+chromaticLift.Z,chromaticLift:chromaticLift}
+   :t;
   // Gamut-clip: for analysis/charting, solve in the selected target gamut so
   // the CIE chart and ΔE targets respect the Target Colorspace dropdown.
   const gamut=meterAnalysisGamut();
@@ -8468,11 +8500,11 @@ function meterTargetXYZForReading(reading){
    if(cs>0&&clipped.Y>0){
     const cx=clipped.X/cs,cy=clipped.Y/cs;
     const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
-    return {X:(cx/cy)*Y,Y:Y,Z:((1-cx-cy)/cy)*Y};
+    return withLift({X:(cx/cy)*Y,Y:Y,Z:((1-cx-cy)/cy)*Y});
    }
   }
 	  const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
-	  return {X:(tx/ty)*Y,Y:Y,Z:((1-tx-ty)/ty)*Y};
+	  return withLift({X:(tx/ty)*Y,Y:Y,Z:((1-tx-ty)/ty)*Y});
 	 }
 	 if(meterActiveSeriesType==='colors' && reading.series_color && reading.sat_pct!=null){
 	  return meterColorCheckerFullSatTargetXYZ(String(reading.series_color));
@@ -9992,7 +10024,7 @@ function meterCieChartCoordFromXy(x,y,Y){
  if(!(x>=0&&y>0)) return null;
  return meterCieReferenceCoordFromXYZ({X:x*Y/y,Y:Y,Z:(1-x-y)*Y/y});
 }
-function meterCieDeclaredMbTargetCoord(reading){
+function meterCieStampedMbTargetCoord(reading){
  const mode=meterChromaticityChartMode();
  if(!meterCieIsConeChartMode(mode)||!reading) return null;
  let source=reading;
@@ -10006,6 +10038,22 @@ function meterCieDeclaredMbTargetCoord(reading){
  if(!Number.isFinite(l)||!Number.isFinite(s)) return null;
  const coord={x:l,y:s,Y:Number.isFinite(lm)?lm:null};
  return meterCieIsOpponentMode(mode)?meterCieOpponentFromMb(coord,/_10$/.test(mode)):coord;
+}
+// The declared MB target follows the BT.1886 chromatic lift so the chart
+// square sits where Delta E is graded. Chart bounds and the hue circle use
+// the stamped coordinate, which is series geometry independent of the display.
+function meterCieDeclaredMbTargetCoord(reading){
+ const declared=meterCieStampedMbTargetCoord(reading);
+ if(!declared) return null;
+ const target=meterTargetXYZForReading(reading);
+ const lift=target&&target.chromaticLift;
+ if(!lift) return declared;
+ const moved=meterCieChartCoordFromXYZ(target);
+ const base=meterCieChartCoordFromXYZ({X:target.X-lift.X,Y:target.Y-lift.Y,Z:target.Z-lift.Z});
+ if(!moved||!base) return declared;
+ declared.x+=moved.x-base.x;
+ declared.y+=moved.y-base.y;
+ return declared;
 }
 function meterCieChartTargetCoord(reading,targetXYZ){
  // A zero-luminance target has no defined chromaticity. Keep the black target
