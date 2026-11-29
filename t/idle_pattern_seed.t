@@ -19,7 +19,7 @@ use strict;
 use warnings;
 use FindBin qw($Bin);
 use File::Temp qw(tempdir);
-use Test::More tests => 48;
+use Test::More tests => 50;
 
 my $dir = "$Bin/../usr/share/PGenerator";
 ok(-f "$dir/pattern.pm", 'pattern.pm is present');
@@ -95,18 +95,23 @@ conf(max_bpc => 10, dv_status => 0, is_std_dovi => 1);
 like(idle_pattern_text(), qr/^RGB=256,256,256$/m, 'is_std_dovi alone is enough to mean DV');
 like(idle_pattern_text(), qr/^BITS=8$/m,          'is_std_dovi alone still forces the 8-bit tunnel');
 like(idle_pattern_text(), qr/^SOURCE_MAX=4095$/m, 'and still declares 12-bit source precision');
-conf(max_bpc => 10, dv_status => 0, is_ll_dovi => 1);
-like(idle_pattern_text(), qr/^BITS=8$/m,          'is_ll_dovi alone forces the 8-bit tunnel too');
+conf(max_bpc => 12, dv_status => 1, is_ll_dovi => 1, is_std_dovi => 0);
+# Low-latency DV is not the tunnel: YCbCr 4:2:2 from the 10-bit surface.
+like(idle_pattern_text(), qr/^BITS=10$/m,          'LLDV seeds a 10-bit idle pattern');
+like(idle_pattern_text(), qr/^RGB=0,0,0$/m,        'with plain black, not the tunnel floor');
+like(idle_pattern_text(), qr/^SOURCE_MAX=1023$/m,  'at 10-bit source precision');
 
 # --- and the same contract at its source, not just in the seeder ---
 # sync_pattern_bits_default() is what every conf-change site calls, and several
 # consumers fall back to $bits_default when a pattern carries no explicit BITS.
 # It must agree with every other "is DV active" test in the tree, so assert it
 # directly rather than only through idle_pattern_text()'s own guard.
-for my $flag (qw(dv_status is_ll_dovi is_std_dovi)) {
+for my $flag (qw(dv_status is_std_dovi)) {
   conf(max_bpc => 12, $flag => 1);
   is($bits_default, 8, "sync_pattern_bits_default pins 8 bpc for DV via $flag");
 }
+conf(max_bpc => 12, dv_status => 1, is_ll_dovi => 1, is_std_dovi => 0);
+is($bits_default, 10, 'LLDV (is_ll_dovi without is_std_dovi) takes 10-bit codes');
 conf(max_bpc => 12);
 is($bits_default, 12, 'and leaves a non-DV 12 bpc link alone');
 

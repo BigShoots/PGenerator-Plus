@@ -10,7 +10,7 @@
 # page 404 must be an HTML page with a link home, and the calibration chip must
 # read unambiguously. A companion sweep covers controls the JS files render at
 # runtime (innerHTML string-built tags), where the static fragment scan cannot
-# see them. Model: t/dv_transport_lldv_retired.t (static fragments).
+# see them. Model: t/dv_transport_lldv.t (static fragments).
 use strict;
 use warnings;
 use FindBin qw($Bin);

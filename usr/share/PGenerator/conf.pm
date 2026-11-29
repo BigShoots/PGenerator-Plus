@@ -102,6 +102,13 @@ sub sync_pattern_bits_default (@) {
  if(int($pgenerator_conf{"dv_status"} || 0) == 1
     || int($pgenerator_conf{"is_ll_dovi"} || 0) == 1
     || int($pgenerator_conf{"is_std_dovi"} || 0) == 1) {
+  # Low-latency DV draws YCbCr 4:2:2 from the 10-bit framebuffer: 8-bit codes
+  # would round every patch to 8 bit (940 -> 943). Only the standard tunnel
+  # needs 8.
+  if(int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 && int($pgenerator_conf{"is_std_dovi"} || 0) != 1) {
+   $bits_default=10;
+   return;
+  }
   $bits_default=8;
   return;
  }

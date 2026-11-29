@@ -75,22 +75,20 @@ sub pg_is_pi4_family(@) {
 #             has no EGL config for that surface and dies at startup, so
 #             pg_dv_transport_mode() below collapses it to standard.
 sub pg_dv_transport_mode(@) {
- # LLDV (Low Latency DoVi, 12-bit YCbCr 4:2:2) is retired here, the choke point
- # every dv_transport helper below derives from -- and, through
- # command.pm's normalize_dv_transport_conf(), the renderer's own config. LLDV as
- # the WebUI configured it (12 bpc) kills the renderer: it fails EGL config
- # selection ("No EGL configs with appropriate attributes") and exits, both when
- # applied and when a persisted LLDV config is read at startup. Measured on an
- # LG C1 against 2.12.2; standard DV runs on the same code and display. Standard
- # DV already carries 12-bit source codes through the RPU tunnel. Collapse any
- # "lldv" -- explicit, persisted, or legacy -- so the DV transport config can
- # never resolve to LLDV. (This does not touch endpoints that carry a raw
- # color_format / dv_interface of their own -- the meter-series API and the LG
- # calibration worker configs -- which a follow-up covers server-side.)
+ # The first transport name among the arguments: "lldv" (Low Latency DoVi,
+ # source-led, 12 bpc YCbCr 4:2:2 with the LL bit in the Dolby VSIF) or
+ # "standard" (sink-led, RGB tunnel). Anything else is skipped, so callers can
+ # pass a request value, then the conf value. LLDV was retired while its 12 bpc
+ # config made the Pi 4 renderer ask for a 16F EGL surface that Mesa does not
+ # offer; the renderer now draws LLDV into the 10-bit surface and lets the HDMI
+ # output carry 12 bpc.
  foreach my $candidate (@_) {
   next if(!defined $candidate || $candidate eq "");
-  return "standard" if(lc($candidate) eq "standard" || lc($candidate) eq "lldv");
+  return "lldv" if(lc($candidate) eq "lldv");
+  return "standard" if(lc($candidate) eq "standard");
  }
+ # No transport named: the persisted one.
+ return "lldv" if(lc($pgenerator_conf{"dv_transport"} || "") eq "lldv");
  return "standard";
 }
 
@@ -108,6 +106,13 @@ sub pg_dv_transport_interface(@) {
 
 sub pg_dv_transport_color_format(@) {
  return (&pg_dv_transport_mode(@_) eq "lldv") ? "2" : "0";
+}
+
+# Standard DV tunnels full-range RGB. LLDV is YCbCr 4:2:2 and is signalled as
+# limited range: with full range in the AVI infoframe an LG sink ignores the
+# low-latency Dolby VSIF and shows a green-tinted SDR picture.
+sub pg_dv_transport_quant_range(@) {
+ return (&pg_dv_transport_mode(@_) eq "lldv") ? "1" : "2";
 }
 
 sub pg_dv_transport_max_bpc(@) {

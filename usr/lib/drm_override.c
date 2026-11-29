@@ -509,8 +509,11 @@ static uint32_t dovi_transport_oui(void) {
     return is_dovi_ll_transport() ? 0x00D046 : 0x000C03;
 }
 
+/* dv_interface as the Pi 4 kernel reads it: 2 packs the low-latency Dolby
+ * VSIF; 1 packs the standard-DV form, and an LLDV (YCbCr 4:2:2) signal with
+ * that VSIF leaves the TV in SDR. */
 static uint8_t dovi_kernel_interface_byte(void) {
-    return is_dovi_ll_transport() ? 0x01 : 0x01;
+    return is_dovi_ll_transport() ? 0x02 : 0x01;
 }
 
 static int normalize_dovi_metadata(uint8_t *metadata, uint32_t length,

@@ -850,6 +850,10 @@ sub idle_pattern_text (@) {
  $dv=1 if(int($pgenerator_conf{"dv_status"} || 0) == 1);
  $dv=1 if(int($pgenerator_conf{"is_ll_dovi"} || 0) == 1);
  $dv=1 if(int($pgenerator_conf{"is_std_dovi"} || 0) == 1);
+ # Low-latency DV is not the tunnel: the renderer draws it with the YCbCr
+ # colour shader from the 10-bit surface, like HDR10 4:2:2, so it seeds the
+ # 10-bit black below.
+ $dv=0 if(int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 && int($pgenerator_conf{"is_std_dovi"} || 0) != 1);
  # DV is always the 8-bit tunnel, whichever flag set $dv. sync_pattern_bits_default()
  # now pins $bits_default to 8 for all three DV flags, so this is belt-and-braces:
  # it also covers a caller that reaches the seeder without a fresh sync, where

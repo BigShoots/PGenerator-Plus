@@ -602,12 +602,13 @@ function applyConfigState(nextConfig){
 	  syncDvOutputEotfState();
 	  const dvTransport=dvTransportDefaults(getVal('dv_transport'));
 	  setVal('dv_transport',dvTransport.dv_transport);
-	  setVal('max_bpc',dvRgbMaxBpc(config.max_bpc||dvTransport.max_bpc));
+	  // LLDV always goes out at 12 bpc; standard DV carries 8 or 10.
+	  setVal('max_bpc',dvTransport.dv_transport==='lldv'?dvTransport.max_bpc:dvRgbMaxBpc(config.max_bpc||dvTransport.max_bpc));
 	  setVal('color_format',dvTransport.color_format);
   setVal('dv_interface',dvTransport.dv_interface);
   setVal('colorimetry','9');
   setVal('primaries','1');
-  setVal('rgb_quant_range','2');
+  setVal('rgb_quant_range',dvTransport.rgb_quant_range);
   applyMeterTargetGammaDefault();
   saveMeterSettings();
  }
@@ -1055,7 +1056,7 @@ document.getElementById('signal_mode').addEventListener('change',function(){
   setVal('colorimetry',autoColorimetry);
   setVal('primaries','1');
   setVal('max_bpc',dvTransport.max_bpc);
-  setVal('rgb_quant_range','2');
+  setVal('rgb_quant_range',dvTransport.rgb_quant_range);
 	 }
 	 if(sm!=='dv') webuiApplyRememberedOutputProfile(sm);
 	 applyMeterTargetGamutDefault(true);
@@ -1315,20 +1316,22 @@ function updateDropdowns(){
  const modeSel=document.getElementById('mode_idx');
 	 if(sm==='dv'){
 	  const transportSel=document.getElementById('dv_transport');
-	  const modes=['standard'];
-	  Array.from(transportSel.options).forEach(function(o){const ok=modes.includes(String(o.value).toLowerCase());o.disabled=!ok;o.style.display=ok?'':'none';});
-	  transportSel.disabled=true;
+	  // Named dvTransports: a "modes" here shadowed the resolution list the
+	  // TMDS filter below reads, so no mode was ever filtered in DV.
+	  const dvTransports=['standard','lldv'];
+	  Array.from(transportSel.options).forEach(function(o){const ok=dvTransports.includes(String(o.value).toLowerCase());o.disabled=!ok;o.style.display=ok?'':'none';});
+	  transportSel.disabled=false;
 	  const dvTransport=dvTransportDefaults(getVal('dv_transport'));
 	  setVal('dv_transport',dvTransport.dv_transport);
 	  setVal('dv_interface',dvTransport.dv_interface);
-  const allowedBpc=['8','10'];
+  const allowedBpc=dvTransport.dv_transport==='lldv'?['12']:['8','10'];
   const targetFmt=dvTransport.color_format;
   Array.from(fmtSel.options).forEach(function(o){o.disabled=o.value!==targetFmt;o.style.display=o.value===targetFmt?'':'none';});
   fmtSel.value=targetFmt;
   Array.from(bpcSel.options).forEach(function(o){o.disabled=!allowedBpc.includes(o.value);o.style.display=allowedBpc.includes(o.value)?'':'none';});
   if(!allowedBpc.includes(bpcSel.value)) bpcSel.value=dvTransport.max_bpc;
   const rngSel=document.getElementById('rgb_quant_range');
-  const targetRange='2';
+  const targetRange=dvTransport.rgb_quant_range;
   Array.from(rngSel.options).forEach(function(o){o.disabled=o.value!==targetRange;o.style.display=o.value===targetRange?'':'none';});
   rngSel.value=targetRange;
   // The platform DV transport uses its configured TMDS bandwidth.
@@ -2240,16 +2243,19 @@ function dvTransportDefault(configKey,capsKey,fallback){
  return fallback;
 }
 function dvTransportMode(value){
- return 'standard';
+ // Same rule as pg_dv_transport_mode() in variables.pm.
+ return String(value||'').toLowerCase()==='lldv' ? 'lldv' : 'standard';
 }
 function dvRgbMaxBpc(value){
  return String(value||'').trim()==='10' ? '10' : '8';
 }
 function dvTransportDefaults(mode){
- // Low Latency DV is retired (see pg_dv_transport_mode in variables.pm): it
- // kills the Pi renderer at EGL config selection, so DV is always standard here,
- // and dvTransportMode() already forces the select to the standard value.
- return {dv_transport:'standard',is_ll_dovi:'0',is_std_dovi:'1',dv_interface:'0',color_format:'0',max_bpc:'8'};
+ if(dvTransportMode(mode)==='lldv'){
+  // Low-latency (source-led) DV: PQ YCbCr 4:2:2, 12 bpc link, limited range,
+  // LL bit in the Dolby VSIF (see pg_dv_transport_* in variables.pm).
+  return {dv_transport:'lldv',is_ll_dovi:'1',is_std_dovi:'0',dv_interface:'1',color_format:'2',max_bpc:'12',rgb_quant_range:'1'};
+ }
+ return {dv_transport:'standard',is_ll_dovi:'0',is_std_dovi:'1',dv_interface:'0',color_format:'0',max_bpc:'8',rgb_quant_range:'2'};
 }
 
 function resetDefaults(){
@@ -2314,8 +2320,8 @@ async function applySettings(){
 	   dv_transport:dvTransport.dv_transport,
 	   is_ll_dovi:dvTransport.is_ll_dovi,is_std_dovi:dvTransport.is_std_dovi,
    dv_status:'1',primaries:'1',color_format:dvTransport.color_format,colorimetry:'9',
-   max_bpc:dvRgbMaxBpc(getVal('max_bpc')),
-   rgb_quant_range:'2',eotf:'2',
+   max_bpc:(dvTransport.dv_transport==='lldv'?dvTransport.max_bpc:dvRgbMaxBpc(getVal('max_bpc'))),
+   rgb_quant_range:dvTransport.rgb_quant_range,eotf:'2',
    dv_interface:dvTransport.dv_interface,
    dv_map_mode:getVal('dv_map_mode'),
    max_luma:meterHdrMetadataFieldValue('max_luma','dv'),
@@ -12164,10 +12170,24 @@ function meterChartSignalMode(){
  const report=meterSnapshotReportContext();
  if(report&&report.signal_mode) return report.signal_mode;
  const liveSel=(document.getElementById('signal_mode')||{}).value;
- if(liveSel) return liveSel;
- if(config&&config.dv_status==='1') return 'dv';
- if(config&&config.is_hdr==='1') return (config.eotf==='3')?'hlg':'hdr10';
- return 'sdr';
+ let mode=liveSel;
+ if(!mode){
+  if(config&&config.dv_status==='1') mode='dv';
+  else if(config&&config.is_hdr==='1') mode=(config.eotf==='3')?'hlg':'hdr10';
+  else mode='sdr';
+ }
+ // Low-latency DV is source-led PQ BT.2020 YCbCr from the 10-bit surface:
+ // patterns and targets are HDR10's, not the standard-DV tunnel's
+ // (webui_pattern_signal_mode on the server does the same).
+ if(mode==='dv'&&meterLldvTransportActive()) return 'hdr10';
+ return mode;
+}
+
+function meterLldvTransportActive(){
+ const el=document.getElementById('dv_transport');
+ const live=el&&el.value?String(el.value):'';
+ const conf=(typeof config!=='undefined'&&config)?String(config.dv_transport||''):'';
+ return dvTransportMode(live||conf)==='lldv';
 }
 
 function meterActiveChartSignalMode(){

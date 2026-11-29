@@ -10872,8 +10872,16 @@ sub webui_apply_config (@) {
    $changes{"max_bpc"}=&pg_dv_transport_max_bpc($requested_dv_transport, $changes{"max_bpc"} || $pgenerator_conf{"max_bpc"});
    $changes{"color_format"}=&pg_dv_transport_color_format($requested_dv_transport);
    $changes{"colorimetry"}="9";
-   $changes{"rgb_quant_range"}="2";
+   $changes{"rgb_quant_range"}=&pg_dv_transport_quant_range($requested_dv_transport);
   }
+ }
+ # Leaving low-latency DV: its 12 bpc stays in the conf (and in a form that
+ # still shows it). Outside DV the Pi 4 renderer has no 12 bpc surface (it
+ # asks for a 16F EGL config Mesa does not offer), so fall back to 10.
+ if(defined $changes{"signal_mode"} && lc($changes{"signal_mode"}) ne "dv"
+    && &webui_lldv_transport_active()) {
+  my $bpc=defined $changes{"max_bpc"} ? $changes{"max_bpc"} : ($pgenerator_conf{"max_bpc"} // "");
+  $changes{"max_bpc"}="10" if("$bpc" eq "12");
  }
  my %effective=%pgenerator_conf;
  foreach my $k (keys %changes) {
@@ -10915,7 +10923,9 @@ sub webui_apply_config (@) {
    $dv_map_mode="2" if($dv_metadata eq "4");
   }
   $changes{"dv_transport"}=$dv_transport;
-  $changes{"max_bpc"}=&pg_dv_transport_max_bpc($changes{"max_bpc"} || $effective{"max_bpc"} || $pgenerator_conf{"max_bpc"});
+  # The transport goes first: without it the helper saw only a bpc number and
+  # resolved standard DV, so an LLDV apply lost its 12 bpc here.
+  $changes{"max_bpc"}=&pg_dv_transport_max_bpc($dv_transport, $changes{"max_bpc"} || $effective{"max_bpc"} || $pgenerator_conf{"max_bpc"});
   $changes{"is_ll_dovi"}=&pg_dv_transport_ll_flag($dv_transport);
   $changes{"is_std_dovi"}=&pg_dv_transport_std_flag($dv_transport);
   $changes{"dv_status"}="1";
@@ -10923,7 +10933,7 @@ sub webui_apply_config (@) {
   $changes{"colorimetry"}="9";
   $changes{"eotf"}="2";
   $changes{"primaries"}="2";
-  $changes{"rgb_quant_range"}="2";
+  $changes{"rgb_quant_range"}=&pg_dv_transport_quant_range($dv_transport);
  $changes{"dv_profile"}="1";
  $changes{"dv_color_space"}="0";
   $changes{"dv_interface"}=&pg_dv_transport_interface($dv_transport);
@@ -11870,7 +11880,7 @@ sub webui_capabilities_json (@) {
 	 my $dv_transport_color_format=&pg_dv_transport_color_format();
 	 my $dv_transport_max_bpc=&pg_dv_transport_max_bpc();
 	 my $dv_transport_mode=&pg_dv_transport_mode();
-	 my $dv_transport_modes='"standard"';  # LLDV retired -- see pg_dv_transport_mode()
+	 my $dv_transport_modes='"standard","lldv"';
 
 		 return "{\"dc_30bit\":".($dc_30?"true":"false")
 		  .",\"dc_36bit\":".($dc_36?"true":"false")
@@ -12775,14 +12785,27 @@ sub webui_pattern_signal_mode (@) {
  $signal_mode=~s/[^a-z0-9]//g;
  if($signal_mode eq "") {
   if(int($pgenerator_conf{"dv_status"} || 0) == 1 || int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 || int($pgenerator_conf{"is_std_dovi"} || 0) == 1) {
-   return "dv";
-  }
-  if(int($pgenerator_conf{"is_hdr"} || 0) == 1) {
+   $signal_mode="dv";
+  } elsif(int($pgenerator_conf{"is_hdr"} || 0) == 1) {
    return (int($pgenerator_conf{"eotf"} || 0) == 3) ? "hlg" : "hdr10";
+  } else {
+   return "sdr";
   }
-  return "sdr";
  }
+ # Low-latency DV is source-led: the Pi sends plain PQ BT.2020 YCbCr from the
+ # 10-bit surface and the Dolby VSIF only tells the TV so. Its patterns and
+ # targets are HDR10's, not the standard-DV RGB tunnel's 12-bit codes (which
+ # the LLDV colour shader would clamp to white).
+ return "hdr10" if($signal_mode eq "dv" && &webui_lldv_transport_active());
  return $signal_mode;
+}
+
+# The output is low-latency Dolby Vision (DV on, LL transport, not standard).
+sub webui_lldv_transport_active (@) {
+ my $dv=(int($pgenerator_conf{"dv_status"} || 0) == 1 || int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 || int($pgenerator_conf{"is_std_dovi"} || 0) == 1) ? 1 : 0;
+ return 0 if(!$dv);
+ return 0 if(int($pgenerator_conf{"is_std_dovi"} || 0) == 1 && int($pgenerator_conf{"is_ll_dovi"} || 0) != 1);
+ return (int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 || &pg_dv_transport_mode() eq "lldv") ? 1 : 0;
 }
 
 sub webui_pattern_max_luma (@) {
@@ -13653,6 +13676,8 @@ sub webui_pattern_effective_bits (@) {
  # Dolby Vision patterns are RGB tunnel codes; the link may be 8 or 10 bpc,
  # but the renderer still emits the 8-bit tunnel pattern payload.
  return 10 if(($signal_mode eq "hdr10" || $signal_mode eq "hlg") && $link_bits >= 10);
+ # LLDV (12 bpc link, 10-bit surface) draws 10-bit codes like HDR10.
+ return 10 if($signal_mode eq "dv" && &webui_lldv_transport_active());
  return 8 if($signal_mode eq "dv");
  return 8 if($bits != 10 && $bits != 12);
  return $bits == 12 ? 10 : $bits;

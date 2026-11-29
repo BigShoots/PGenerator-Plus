@@ -1670,12 +1670,16 @@ void ofxRPI4Window::setup(const ofGLESWindowSettings & settings)
 					shader_init = 1;
 				HDRWindowSetup();
 			} else if ((bit_depth >=8) && (bit_depth <= 12)  && (avi_info.max_bpc == 12)) {
-				ofLog() << "DRM: setting up Low Latency DoVi(12 bit) window/surface"; 
+				// LLDV is 12 bpc YCbCr 4:2:2 on the wire. The Pi 4 Mesa has no EGL
+				// config for a 16F surface (the renderer exited with "No EGL configs
+				// with appropriate attributes"), so render into the 10-bit surface
+				// and let the HDMI output carry the 12 bpc link.
+				ofLog() << "DRM: setting up Low Latency DoVi(12 bpc output, 10 bit surface)"; 
 
-				FindModifiers(DRM_FORMAT_ABGR16161616F, HDRplaneId);
+				FindModifiers(DRM_FORMAT_ABGR2101010, HDRplaneId);
 				if (!shader_init && (avi_info.output_format != 0 || (avi_info.output_format == 0 && avi_info.rgb_quant_range == 2)))
 					shader_init = 1;
-				Bit10_16WindowSetup();
+				HDRWindowSetup();
 			} else {
 				ofLog() << "DRM: setting up Low Latency DoVi(8 bit) window/surface"; 
 
@@ -3082,11 +3086,12 @@ void ofxRPI4Window::update()
 						shader_init = 1;
 					HDRWindowSetup();
 				} else if ((bit_depth >=8) && (bit_depth <= 12)  && (avi_info.max_bpc == 12)) {
-					ofLog() << "DRM: updating Low Latency DoVi(12 bit) window/surface";
-					FindModifiers(DRM_FORMAT_ABGR16161616F, HDRplaneId);
+					// 10-bit surface for the 12 bpc LLDV link, see setup().
+					ofLog() << "DRM: updating Low Latency DoVi(12 bpc output, 10 bit surface)";
+					FindModifiers(DRM_FORMAT_ABGR2101010, HDRplaneId);
 					if (!ofxRPI4Window::shader_init && (avi_info.output_format != 0 || (avi_info.output_format == 0 && avi_info.rgb_quant_range == 2)))
 						shader_init = 1;
-					Bit10_16WindowSetup();
+					HDRWindowSetup();
 				} else {
 					ofLog() << "DRM: updating Low Latency Dovi(8 bit) window/surface";
 					FindModifiers(DRM_FORMAT_ARGB8888, SDRplaneId);
@@ -3895,7 +3900,9 @@ void ofxRPI4Window::updateDoVi_Infoframe(int enable, int dv_interface)
 		struct dovi_output_metadata dovi = {};
 		dovi.oui = ofxRPI4Window::is_std_DoVi ? 0x000C03 : 0x00D046;
 		dovi.dv_status = enable; //set to 1 to enable dovi infoframe 
-		dovi.dv_interface = ofxRPI4Window::is_std_DoVi ? 0 : (dv_interface ? 1 : 0);
+		// The Pi 4 kernel packs the low-latency Dolby VSIF for 2; 1 packs the
+		// standard-DV form, which the TV ignores on a 4:2:2 signal.
+		dovi.dv_interface = ofxRPI4Window::is_std_DoVi ? 0 : (dv_interface ? 2 : 0);
 		dovi.backlight_metadata = 0;
 		dovi.backlight_max_luminance = 0;
 		dovi.aux_runmode = (uint8_t)ofClamp(ofxRPI4Window::dv_map_mode, 0, 255);
