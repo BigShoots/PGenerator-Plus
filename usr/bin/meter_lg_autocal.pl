@@ -16331,7 +16331,10 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 				#
 				# The re-upload above is still required: the revert only restored
 				# $current_dpg in memory, so without it the TV keeps the overshoot.
-				my $_tl_restore=$is_white ? luminance($last_reading) : target_luminance_for_step($white_ref,$rs,"2.2","hdr10",undef);
+				# White is graded against its own Y, and the reading charted below is
+				# $best_reading, so take the target from that reading rather than from
+				# the discarded last measurement.
+				my $_tl_restore=$is_white ? luminance(ref($best_reading) eq "HASH" ? $best_reading : $last_reading) : target_luminance_for_step($white_ref,$rs,"2.2","hdr10",undef);
 				$_tl_restore=$white_ref if(!(defined($_tl_restore) && $_tl_restore+0 > 0));
 				my $_restored_de=$best_de+0;
 				my $_restored_ok=0;
@@ -17834,14 +17837,18 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
    # uses its own measured Y; body uses the 2.2 curve via white_ref + black_y).
    my $_is_legal_peak_restore=lg_autocal_sdr26_dpg_is_peak_ire($_anchor_ire) ? 1 : 0;
    my $_sdr26_tg_restore=defined($config->{"target_gamma"}) ? $config->{"target_gamma"} : "bt1886";
+   # The legal peak is graded against its own Y; use the reading that is
+   # charted and returned below ($best_reading), not the discarded last one.
    my $_tl_restore=$_is_legal_peak_restore
-    ? luminance($last_reading)
+    ? luminance(ref($best_reading) eq "HASH" ? $best_reading : $last_reading)
     : lg_autocal_26_sdr26_dpg_compute_target($white_ref,$rs,$black_y,$_sdr26_tg_restore);
    $_tl_restore=$white_ref if(!(defined($_tl_restore) && $_tl_restore+0 > 0));
    my $_restored_de=$best_de+0;
    my $_restored_ok=0;
    if(ref($best_reading) eq "HASH") {
     my $arr={ %{$best_reading} };
+    # Hand the restored reading back to the caller as this anchor's result.
+    $last_reading=$arr;
     annotate_reading_target($arr,($_is_legal_peak_restore ? $_tl_restore : $white_ref),$_tl_restore,$target_x,$target_y);
     $state->{"readings"}=merge_reading($state->{"readings"},$arr) if(ref($state) eq "HASH");
     $_restored_ok=1;
