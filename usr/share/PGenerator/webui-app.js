@@ -13844,8 +13844,11 @@ function syncTopStatusStack(){
  const meter=document.getElementById('meterStatusWrap');
  const display=document.getElementById('lgTopStatusWrap');
  const companion=document.getElementById('iccCompanionTopStatusWrap');
- const visible=!!((meter&&meter.style.display!=='none')||(display&&display.style.display!=='none')||(companion&&companion.style.display!=='none'));
- stack.classList.toggle('active',visible);
+ const shown=[meter,display,companion].filter(el=>el&&el.style.display!=='none').length;
+ stack.classList.toggle('active',shown>0);
+ // The stack's compact spacing is for two or three lines; a lone line must
+ // sit on the status bar's own baseline like the statuses beside it.
+ stack.classList.toggle('multi',shown>1);
 }
 
 function meterSyncBusyStatusDot(){
@@ -13913,7 +13916,7 @@ async function meterCheckStatus(){
    document.getElementById('meterStatusWrap').style.display='';
    document.getElementById('meterDot').style.background='var(--orange)';
    document.getElementById('meterStatusText').textContent=meterLastKnownName+' (busy)';
-   document.getElementById('meterStatusText').style.color='var(--text)';
+   document.getElementById('meterStatusText').style.color='';
    syncTopStatusStack();
   }
   return;
@@ -13933,7 +13936,7 @@ async function meterCheckStatus(){
   document.getElementById('meterStatusWrap').style.display='';
   document.getElementById('meterDot').style.background='var(--green)';
   document.getElementById('meterStatusText').textContent=meterLastKnownName;
-  document.getElementById('meterStatusText').style.color='var(--text)';
+  document.getElementById('meterStatusText').style.color='';
   document.getElementById('meterResetRow').style.display='none';
   meterUpdateCardMode();
   meterUpdateSeriesTabUi();
@@ -13947,7 +13950,7 @@ async function meterCheckStatus(){
    document.getElementById('meterStatusWrap').style.display='';
    document.getElementById('meterDot').style.background=busy?'var(--orange)':'var(--green)';
    document.getElementById('meterStatusText').textContent=busy?(meterLastKnownName+' (initializing)'):meterLastKnownName;
-   document.getElementById('meterStatusText').style.color='var(--text)';
+   document.getElementById('meterStatusText').style.color='';
    meterUpdateCardMode();
    meterUpdateSeriesTabUi();
    meterUpdateReadButtons();

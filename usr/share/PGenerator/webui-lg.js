@@ -100,7 +100,7 @@ function renderLgTopStatus(r){
  const powerKey=power.toLowerCase();
  dot.style.background=/^(off|standby)$/.test(powerKey)?'var(--orange)':'var(--green)';
  text.textContent=label;
- text.style.color='var(--text)';
+ text.style.color='';
  wrap.title='Display: '+label+(power?(' | Power: '+power):'');
  wrap.style.display='flex';
  if(typeof syncTopStatusStack==='function') syncTopStatusStack();

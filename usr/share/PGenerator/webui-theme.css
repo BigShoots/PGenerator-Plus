@@ -266,6 +266,10 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .status-bar > span{min-width:0;flex:0 0 auto}
 .status-bar .status-stack{display:none;flex:0 1 auto;width:max-content;max-width:min(360px,42vw);flex-direction:column;align-items:stretch;justify-content:center;gap:1px;line-height:1.1;margin-top:-2px}
 .status-bar .status-stack.active{display:flex}
+/* Compact line-height and the -2px lift centre a two/three-line stack; a
+   single line uses the bar's own line box so it lines up with the other
+   statuses. */
+.status-bar .status-stack:not(.multi){line-height:inherit;margin-top:0}
 .status-bar .status-stack > .status-line{display:flex;align-items:center;justify-content:flex-start;gap:4px;width:100%;min-width:0;max-width:100%;white-space:nowrap}
 .status-bar .status-stack .status-line-sub{font-size:inherit;opacity:1}
 .status-bar .status-stack .status-label{display:inline-block;flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
