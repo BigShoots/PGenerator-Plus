@@ -4639,6 +4639,13 @@ sub webui_meter_series_start (@) {
  return $automation_guard if($automation_guard ne "");
  my $replayed=PGAutomation::worker_replay_json($body,$_meter_series_file);
  return $replayed if($replayed ne "");
+ # Reject an unknown signal_mode before touching any meter/pattern state:
+ # the read-only fallback in webui_pattern_signal_mode would otherwise run
+ # the series in a mode the caller never asked for.
+ my $rejected_signal_mode=&webui_pattern_signal_mode_rejected($body);
+ if($rejected_signal_mode ne "") {
+  return '{"status":"error","message":"Unknown signal_mode: '.$rejected_signal_mode.'","signal_mode":"'.$rejected_signal_mode.'"}';
+ }
  # A cooperatively-cancelled series may still be finishing its current USB
  # transaction after the Stop API has returned. Never start a second owner of
  # the meter during that short drain window.
@@ -12809,11 +12816,34 @@ sub webui_pattern_scale_triplet (@) {
  return &webui_pattern_scale_value($r,$input_max,$target_bits).",".&webui_pattern_scale_value($g,$input_max,$target_bits).",".&webui_pattern_scale_value($b,$input_max,$target_bits);
 }
 
-sub webui_pattern_signal_mode (@) {
+# Signal modes the code policy understands ("hdr" is the hdr10 alias).
+sub webui_signal_mode_known (@) {
+ my $signal_mode=shift;
+ return (defined($signal_mode) && $signal_mode=~/^(?:sdr|hdr10|hdr|dv|hlg)\z/) ? 1 : 0;
+}
+
+# The request's signal_mode reduced to [a-z0-9] ("" when absent).
+sub webui_pattern_signal_mode_token (@) {
  my $body="".shift;
  my ($signal_mode)=$body=~/"signal_mode"\s*:\s*"([^"]+)"/;
  $signal_mode=lc($signal_mode || "");
  $signal_mode=~s/[^a-z0-9]//g;
+ return $signal_mode;
+}
+
+# The stripped residue of a requested signal_mode that is not a known mode,
+# or "" when the request names a known mode or none at all. Write paths use
+# it to answer an error instead of silently running on the default.
+sub webui_pattern_signal_mode_rejected (@) {
+ my $signal_mode=&webui_pattern_signal_mode_token(shift);
+ return ($signal_mode ne "" && !&webui_signal_mode_known($signal_mode)) ? $signal_mode : "";
+}
+
+sub webui_pattern_signal_mode (@) {
+ my $signal_mode=&webui_pattern_signal_mode_token(shift);
+ # Unknown residue ("sdr junk" -> "sdrjunk") would make the code policy
+ # undefined downstream; resolve it like an absent mode instead.
+ $signal_mode="" if(!&webui_signal_mode_known($signal_mode));
  if($signal_mode eq "") {
   if(int($pgenerator_conf{"dv_status"} || 0) == 1 || int($pgenerator_conf{"is_ll_dovi"} || 0) == 1 || int($pgenerator_conf{"is_std_dovi"} || 0) == 1) {
    $signal_mode="dv";
