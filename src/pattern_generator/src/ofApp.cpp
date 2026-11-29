@@ -608,6 +608,7 @@ void ofApp::image() {
   arr_posx[i][to_draw]=(ofGetWindowWidth()-arr_dim1[i][to_draw])/2;
   arr_posy[i][to_draw]=(ofGetWindowHeight()-arr_dim2[i][to_draw])/2;
  }
+ if(ofxRPI4Window::is_std_DoVi) ofApp::dovi_image_background();
  /* Start Patch RPI P4 */
  if (ofxRPI4Window::avi_info.max_bpc == 10 && ofxRPI4Window::isHDR) {
   if (previous_image != arr_image[i][to_draw] || loop_count < 2) { //needs to load each new image twice to allow time to load shader
@@ -1302,6 +1303,32 @@ void ofApp::setDoViBackground(int redbg, int greenbg, int bluebg) {
 	ofDrawRectangle(0,0,ofGetWindowWidth(),ofGetWindowHeight());
 
 	ofApp::shader_end(0);
+}
+
+/*
+ * Standard DV draws into fbo8, which nothing clears between frames. Solid
+ * patterns repaint it with setDoViBackground (pattern shader), but an IMAGE
+ * pattern runs the image shader instead (colorspace_on=0), so setBackground
+ * painted nothing and a moving image (the idle screensaver hopping every
+ * 20 s) left every earlier copy behind. A neutral BG packs to the same tunnel
+ * bytes on even and odd pixels (Cb = Cr = 2048), so a plain clear to
+ * (Cb>>4, Y>>4, (Y&15)|((Cb&15)<<4)) is exact: tunnel black 256 is
+ * (128,16,0). A coloured BG keeps the old behaviour. BG=-1 keeps the frame.
+ */
+void ofApp::dovi_image_background() {
+	if (ofxRPI4Window::shader_init || ofxRPI4Window::bit_depth != 8) return;
+	if (arr_redbg[i][to_draw] == -1) return;
+	const int r=arr_redbg[i][to_draw], g=arr_greenbg[i][to_draw], b=arr_bluebg[i][to_draw];
+	if (r != g || g != b) return;
+	int smax=arr_source_max[i][to_draw];
+	int y=static_cast<int>(ofClamp(r,0,4095));
+	if (smax == 1023) y=static_cast<int>(ofClamp(r,0,1023)) << 2;
+	else if (smax != 4095) y=static_cast<int>(ofClamp(r,0,255)) << 4;
+	const int c=2048;
+	fbo8.begin();
+	ofClear(static_cast<float>(c >> 4), static_cast<float>(y >> 4),
+	        static_cast<float>((y & 15) | ((c & 15) << 4)), 255.0f);
+	fbo8.end();
 }
 
 /*

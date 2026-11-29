@@ -144,6 +144,7 @@ class ofApp : public ofBaseApp{
   int normalizeSourceValue(int value, int source_range_mode);
   void normalizeImageSourcePixels(int source_range_mode);
   void setDoViBackground(int redbg, int greenbg, int bluebg);
+  void dovi_image_background();
   void shader_begin(int is_image);
   void shader_end(int is_image);
   void YCbCr2RGB();
