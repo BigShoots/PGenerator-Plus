@@ -59,9 +59,9 @@ ok(!main::webui_root_argv_arg_ok("esc\x1b[0m"),'escape refused');
 ok(main::webui_root_argv_arg_ok(undef),'undef coerces to empty and passes');
 
 # ---- real series handler: hostile payload through the full parse path ----
-# signal_mode is deliberately NOT hostile here: webui_pattern_signal_mode
-# strips it to [a-z0-9] but an unknown residue (e.g. "sdrmkmark") makes
-# webui_signal_code_policy die pre-existing to this change. The remaining
+# signal_mode is deliberately NOT hostile here: an unknown residue (e.g.
+# "sdrmkmark") is rejected with a JSON error before launch (issue #96,
+# pinned in t/webui_signal_mode_validation.t). The remaining
 # fields exercise the quote/$ paths that used to reach the shell string.
 my $hostile=PGAutomation::encode_json({
  type=>'greyscale',points=>21,
