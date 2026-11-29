@@ -856,6 +856,10 @@ $WEBUI_HEADER_READ_TIMEOUT=2;
 # Total budget for reading a request BODY, which is legitimately large and
 # slow: 3D LUT and 1D DPG uploads post multi-hundred-KB JSON.
 $WEBUI_BODY_READ_TIMEOUT=60;
+# Largest request body accepted. Big uploads (backups, diagnostic media) are
+# sent in sub-MB chunks; the largest single bodies are a 3D LUT import and a
+# base64 4K video frame, both well under this.
+$WEBUI_MAX_BODY_BYTES=64*1024*1024;
 # fds of accepted client sockets, handed from the accept thread to the workers.
 $_webui_worker_queue=undef;
 # Dedicated fast lane. Keeping idle sockets off the workers is not enough on
@@ -1482,6 +1486,36 @@ sub webui_http_worker (@) {
  }
 }
 
+# Read the request body announced by Content-Length. $body is whatever the
+# header read already pulled in past the blank line. Returns ($body, $reject):
+# $reject is "" when the body is complete (or there is none), otherwise the
+# HTTP status to answer with instead of dispatching:
+#  - 413 when the announced length exceeds $WEBUI_MAX_BODY_BYTES, decided
+#    before reading so a bogus length cannot make a worker buffer it;
+#  - 400 when the peer closed, errored or ran out the body deadline before
+#    sending everything. Handlers parse key=value / JSON bodies and would
+#    otherwise act on whichever fields happened to arrive.
+sub webui_read_request_body (@) {
+ my ($client,$rsel,$req,$body)=@_;
+ $body="" if(!defined $body);
+ my ($cl)=$req=~/^Content-Length:[ \t]*(\d+)\s*$/mi;
+ return ("","") if(!defined $cl);
+ return ("","413 Payload Too Large") if(length($cl) > 15 || $cl > $WEBUI_MAX_BODY_BYTES);
+ my $body_deadline=Time::HiRes::time() + $WEBUI_BODY_READ_TIMEOUT;
+ while(length($body) < $cl) {
+  my $remaining=$body_deadline - Time::HiRes::time();
+  last if($remaining <= 0);
+  last if(!$rsel->can_read($remaining));
+  my $chunk="";
+  my $n=sysread($client,$chunk,$cl-length($body));
+  if(!defined($n)) { next if($!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR}); last; }
+  last if($n <= 0);
+  $body.=$chunk;
+ }
+ return ($body,"400 Bad Request") if(length($body) < $cl);
+ return ($body,"");
+}
+
 ###############################################
 #          WebUI Request Handler              #
 ###############################################
@@ -1531,22 +1565,17 @@ sub webui_handle_request (@) {
     $req.=$chunk;
    }
 
-   # Read body if Content-Length present
-   if($req=~/Content-Length:\s*(\d+)/i) {
-    my $cl=$1;
-    my $body_deadline=Time::HiRes::time() + $WEBUI_BODY_READ_TIMEOUT;
-    while(length($body) < $cl) {
-     my $remaining=$body_deadline - Time::HiRes::time();
-     last if($remaining <= 0);
-     last if(!$rsel->can_read($remaining));
-     my $chunk="";
-     my $n=sysread($client,$chunk,$cl-length($body));
-     if(!defined($n)) { next if($!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR}); last; }
-     last if($n <= 0);
-     $body.=$chunk;
-    }
-   } else {
-    $body="";
+   my $body_reject;
+   ($body,$body_reject)=&webui_read_request_body($client,$rsel,$req,$body);
+   if($body_reject ne "") {
+    my $msg='{"status":"error","message":"'.($body_reject=~/^413/ ? "Request body too large" : "Incomplete request body").'"}';
+    eval {
+     $client->blocking(1);
+     print $client "HTTP/1.1 $body_reject\r\nContent-Type: application/json\r\nContent-Length: ".length($msg)."\r\nConnection: close\r\n\r\n$msg";
+    };
+    my ($rline)=$req=~/^(\S+\s+\S+)/;
+    &log("WebUI: rejected ".(defined $rline ? $rline : "request").": $body_reject");
+    return;
    }
    # Responses are written with buffered print(); put the handle back into
    # blocking mode so a large body cannot come back as a short write.
