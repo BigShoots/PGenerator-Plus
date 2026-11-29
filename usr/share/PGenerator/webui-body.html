@@ -271,7 +271,7 @@ __PG_LOGO_DARK__
     </select>
    </div>
   </div>
-  <div class="idle-card-stage" id="idleCardStage" aria-live="polite">
+  <div class="idle-card-stage" id="idleCardStage" aria-live="polite" hidden>
    <img id="idleCardPreview" alt="" hidden>
    <span class="idle-card-stage-empty" id="idleCardStageEmpty">Loading the card</span>
   </div>
@@ -279,8 +279,9 @@ __PG_LOGO_DARK__
   <div class="btn-row idle-card-actions">
    <button class="btn btn-sm btn-primary" type="button" id="idleCardShowBtn" onclick="idleCardShowNow()">Show now</button>
    <button class="btn btn-sm btn-secondary" type="button" id="idleCardHideBtn" onclick="idleCardHide()" hidden>Hide card</button>
+   <button class="btn btn-sm btn-secondary" type="button" id="idleCardPreviewBtn" onclick="idleCardTogglePreview()" aria-expanded="false" aria-controls="idleCardStage">Preview</button>
   </div>
-  <p class="idle-card-note">The preview is brightened for this screen. On the TV the text is dim grey: about 25 nits in HDR, and a quarter of reference white in SDR.</p>
+  <p class="idle-card-note" id="idleCardPreviewNote" hidden>The preview is brightened for this screen. On the TV the text is dim grey: about 25 nits in HDR, and a quarter of reference white in SDR.</p>
  </div>
 
  <!-- Apply Settings Bar -->
