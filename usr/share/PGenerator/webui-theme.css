@@ -414,15 +414,16 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 .noise-floor-preset{appearance:none;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.74rem;line-height:1;min-height:28px;min-width:28px;padding:4px 8px;cursor:pointer;outline:none;transition:border .2s,box-shadow .2s}
 .noise-floor-preset:hover{border-color:var(--accent)}
 .noise-floor-preset:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
-#meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,750px),1fr));gap:12px 14px;align-items:stretch}
+#meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));column-gap:14px;row-gap:0;align-items:stretch}
 /* Two labelled groups: Patterns & Measurement (what is shown and how it is
-   read) and Targets (what readings are judged against). The two panes mirror
-   each other: a field row, a divider, then a two-line section, at equal pane
-   height. They sit side by side only when the Targets field row fits on one
-   line (750px), otherwise they stack. No overflow clipping on the groups: the
-   gear popovers are absolutely positioned inside them. */
-#meterSettingsGrid > #customCcssPanel{grid-column:1/-1}
-#meterSettingsGrid .meter-settings-group{display:flex;flex-direction:column;min-width:0;padding:10px 12px 12px;border-radius:8px;background:var(--surface-inset)}
+   read) and Targets (what readings are judged against). Each pane is a
+   subgrid spanning three shared rows (title, field row, two-line section),
+   so the panes keep equal heights and their dividers line up even when one
+   side's field row wraps. They sit side by side whenever each pane gets
+   420px (desktop and tablet) and stack below that. No overflow clipping on
+   the groups: the gear popovers are absolutely positioned inside them. */
+#meterSettingsGrid > #customCcssPanel{grid-column:1/-1;margin-bottom:12px}
+#meterSettingsGrid .meter-settings-group{display:grid;grid-row:span 3;grid-template-rows:subgrid;align-content:start;min-width:0;margin-bottom:12px;padding:10px 12px 12px;border-radius:8px;background:var(--surface-inset)}
 #meterSettingsGrid .meter-settings-group-title{font-size:.65rem;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
 #meterSettingsGrid .meter-settings-group-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start}
 /* Second section, identical in both panes: two 30px lines under a divider.
@@ -442,6 +443,9 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 #meterSettingsGrid .meter-settings-d65-field{flex-direction:column;align-items:flex-start;gap:3px;flex:0 0 auto}
 #meterSettingsGrid .meter-settings-field-caption{font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;min-height:18px;display:flex;align-items:center;white-space:nowrap}
 #meterSettingsGrid .meter-settings-d65-control{display:inline-flex;align-items:center;gap:6px;height:29px;white-space:nowrap}
+/* White Point sits in the right-hand pane, so its popover opens leftwards
+   from the gear instead of running off the edge of the card. */
+#meterSettingsGrid .meter-settings-d65-field .meter-xyz-gear-popover{left:auto;right:0}
 /* A gear only appears once its toggle is on; keep its slot reserved while it
    is hidden so turning a toggle on never shifts the controls beside it. */
 #meterSettingsGrid .meter-settings-group .meter-pattern-insert-wrap.is-hidden{display:inline-block;visibility:hidden}
