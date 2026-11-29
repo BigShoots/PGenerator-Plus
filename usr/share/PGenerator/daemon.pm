@@ -28,6 +28,13 @@ sub fork_pattern_daemon (@) {
  if(fork() == 0 ){
   $SIG{PIPE}='IGNORE';
   open(STDERR,">>/tmp/pg_stderr.log");
+  # &log echoes every line to stdout as well as the log file. Without this
+  # the daemon keeps writing to whatever stdout its starter had: the boot
+  # log, or the watchdog log the restart was appended to. When that file is
+  # trimmed by rename (tail > tmp && mv) the daemon keeps filling the old,
+  # now-deleted inode in /tmp for as long as it runs, using space nothing
+  # shows. Anything printed before this fork still reaches the caller.
+  open(STDOUT,">","/dev/null");
   &pattern_generator_start();
   threads->create(\&device_info)->detach();
   threads->create(\&discovery_devicecontrol)->detach();

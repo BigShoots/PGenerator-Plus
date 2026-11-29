@@ -35,6 +35,11 @@
 # lock-order inversion cannot form. glibc reads this variable once at process
 # start, before any Perl code runs, so it must already be in the environment:
 # re-exec this interpreter exactly once with it set. Harmless on newer glibc.
+# Caveat: the init script starts perl with a file capability, which puts the
+# process in secure-execution mode, and glibc 2.21 ignores MALLOC_* variables
+# there; this setting only takes effect on starts without the capability. The
+# fork wedge actually observed in the field is a different one (perl's
+# descriptor table vs fork) and is prevented below by perlio_fd_table_presize.
 # Skipped under `perl -c` ($^C): a syntax check must never start the daemon.
 BEGIN {
  if(!$^C && !defined($ENV{"MALLOC_ARENA_MAX"})) {
@@ -85,6 +90,13 @@ do "lg.pm"            || die "Error";
 do "webui.pm"         || die "Error";
 do "bash.pm"          || die "Error";
 do "serial.pm"        || die "Error";
+
+#############################################
+#        Perl descriptor table              #
+#############################################
+# Must run before the first thread is created (command.pm,
+# perlio_fd_table_presize explains the fork deadlock it prevents).
+$perlio_fd_table_reaches=&perlio_fd_table_presize();
 
 #############################################
 #                Get Conf                   #

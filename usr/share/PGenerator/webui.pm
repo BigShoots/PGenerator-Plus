@@ -855,6 +855,10 @@ $WEBUI_HEADER_READ_TIMEOUT=2;
 # Total budget for reading a request BODY, which is legitimately large and
 # slow: 3D LUT and 1D DPG uploads post multi-hundred-KB JSON.
 $WEBUI_BODY_READ_TIMEOUT=60;
+# Largest request body accepted. Big uploads (backups, diagnostic media) are
+# sent in sub-MB chunks; the largest single bodies are a 3D LUT import and a
+# base64 4K video frame, both well under this.
+$WEBUI_MAX_BODY_BYTES=64*1024*1024;
 # fds of accepted client sockets, handed from the accept thread to the workers.
 $_webui_worker_queue=undef;
 # Dedicated fast lane. Keeping idle sockets off the workers is not enough on
@@ -1174,6 +1178,11 @@ sub webui_complete_renderer_restart (@) {
   &log("WebUI: renderer restart $restart_id is ready");
   return 1;
  }
+ if(&renderer_stuck_in_kernel() ne "") {
+  &webui_renderer_restart_status_write($restart_id,"error","The previous renderer is stuck in the display driver and cannot be stopped. Reboot the device to restore the picture.");
+  &log("WebUI: renderer restart $restart_id failed: a renderer is stuck in the display driver");
+  return 0;
+ }
  &webui_renderer_restart_status_write($restart_id,"error","The renderer did not become ready after restarting.");
  &log("WebUI: renderer restart $restart_id failed readiness verification");
  return 0;
@@ -1269,10 +1278,13 @@ sub webui_http (@) {
  # malloc arena creation (see the MALLOC_ARENA_MAX notes in PGeneratord.pl and
  # etc/init.d/PGenerator). $0 assignment in daemon.pm rewrites the process
  # title over /proc/PID/environ, so the environment cannot be read back from
- # outside afterwards -- this line is the only field-visible proof that the
- # mitigation is active in a running daemon.
+ # outside afterwards. The variable being set does not prove glibc honoured
+ # it (a file-capability start ignores it); perlio_fd_table is the descriptor
+ # perl's refcount table was grown to before any thread started (-1 means the
+ # presize failed and the fork wedge guard is NOT in place).
  my $arena=defined($ENV{"MALLOC_ARENA_MAX"}) ? $ENV{"MALLOC_ARENA_MAX"} : "unset";
- &log("WebUI: request lanes started ($WEBUI_WORKER_POOL_SIZE serialized + $WEBUI_FAST_WORKER_COUNT fast + $WEBUI_COMPUTE_WORKER_COUNT compute + $WEBUI_TV_WORKER_COUNT tv + $WEBUI_METER_WORKER_COUNT meter + $WEBUI_RENDERER_WORKER_COUNT renderer, malloc_arena_max=$arena)");
+ my $fd_table=defined($perlio_fd_table_reaches) ? $perlio_fd_table_reaches : -1;
+ &log("WebUI: request lanes started ($WEBUI_WORKER_POOL_SIZE serialized + $WEBUI_FAST_WORKER_COUNT fast + $WEBUI_COMPUTE_WORKER_COUNT compute + $WEBUI_TV_WORKER_COUNT tv + $WEBUI_METER_WORKER_COUNT meter + $WEBUI_RENDERER_WORKER_COUNT renderer, malloc_arena_max=$arena, perlio_fd_table=$fd_table)");
 
  # A worker is committed only once a COMPLETE request header has arrived.
  #
@@ -1473,6 +1485,36 @@ sub webui_http_worker (@) {
  }
 }
 
+# Read the request body announced by Content-Length. $body is whatever the
+# header read already pulled in past the blank line. Returns ($body, $reject):
+# $reject is "" when the body is complete (or there is none), otherwise the
+# HTTP status to answer with instead of dispatching:
+#  - 413 when the announced length exceeds $WEBUI_MAX_BODY_BYTES, decided
+#    before reading so a bogus length cannot make a worker buffer it;
+#  - 400 when the peer closed, errored or ran out the body deadline before
+#    sending everything. Handlers parse key=value / JSON bodies and would
+#    otherwise act on whichever fields happened to arrive.
+sub webui_read_request_body (@) {
+ my ($client,$rsel,$req,$body)=@_;
+ $body="" if(!defined $body);
+ my ($cl)=$req=~/^Content-Length:[ \t]*(\d+)\s*$/mi;
+ return ("","") if(!defined $cl);
+ return ("","413 Payload Too Large") if(length($cl) > 15 || $cl > $WEBUI_MAX_BODY_BYTES);
+ my $body_deadline=Time::HiRes::time() + $WEBUI_BODY_READ_TIMEOUT;
+ while(length($body) < $cl) {
+  my $remaining=$body_deadline - Time::HiRes::time();
+  last if($remaining <= 0);
+  last if(!$rsel->can_read($remaining));
+  my $chunk="";
+  my $n=sysread($client,$chunk,$cl-length($body));
+  if(!defined($n)) { next if($!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR}); last; }
+  last if($n <= 0);
+  $body.=$chunk;
+ }
+ return ($body,"400 Bad Request") if(length($body) < $cl);
+ return ($body,"");
+}
+
 ###############################################
 #          WebUI Request Handler              #
 ###############################################
@@ -1522,22 +1564,17 @@ sub webui_handle_request (@) {
     $req.=$chunk;
    }
 
-   # Read body if Content-Length present
-   if($req=~/Content-Length:\s*(\d+)/i) {
-    my $cl=$1;
-    my $body_deadline=Time::HiRes::time() + $WEBUI_BODY_READ_TIMEOUT;
-    while(length($body) < $cl) {
-     my $remaining=$body_deadline - Time::HiRes::time();
-     last if($remaining <= 0);
-     last if(!$rsel->can_read($remaining));
-     my $chunk="";
-     my $n=sysread($client,$chunk,$cl-length($body));
-     if(!defined($n)) { next if($!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR}); last; }
-     last if($n <= 0);
-     $body.=$chunk;
-    }
-   } else {
-    $body="";
+   my $body_reject;
+   ($body,$body_reject)=&webui_read_request_body($client,$rsel,$req,$body);
+   if($body_reject ne "") {
+    my $msg='{"status":"error","message":"'.($body_reject=~/^413/ ? "Request body too large" : "Incomplete request body").'"}';
+    eval {
+     $client->blocking(1);
+     print $client "HTTP/1.1 $body_reject\r\nContent-Type: application/json\r\nContent-Length: ".length($msg)."\r\nConnection: close\r\n\r\n$msg";
+    };
+    my ($rline)=$req=~/^(\S+\s+\S+)/;
+    &log("WebUI: rejected ".(defined $rline ? $rline : "request").": $body_reject");
+    return;
    }
    # Responses are written with buffered print(); put the handle back into
    # blocking mode so a large body cannot come back as a short write.
@@ -1710,14 +1747,20 @@ sub webui_handle_request (@) {
          # second worker wait; last writer wins with the freshest conf.
          # The lock is released automatically when the worker exits.
          &log("WebUI: apply worker started (pid $$)");
-         my $pg_apply_lock;
+         # This fork copied every daemon thread's descriptors, including
+         # renderer locks other threads hold right now; drop them before
+         # taking any lock or this worker would wait on itself.
+         &pgen_drop_inherited_locks();
          # The daemon runs as the pgenerator user: /var/lock is not
-         # writable, so the lock lives in the daemon's own state dir.
-         if(open($pg_apply_lock,'>',"$var_dir/running/webui-apply.lock")) {
-          flock($pg_apply_lock,2);
+         # writable, so the lock lives in the daemon's own state dir, in
+         # locks/ which clean_files() (run by every renderer stop) leaves
+         # alone. Bounded wait: a wedged earlier worker must not pile up
+         # workers forever; the renderer lock still serialises the start.
+         my $pg_apply_lock=&pgen_lock_acquire("webui-apply.lock",300);
+         if($pg_apply_lock) {
           &log("WebUI: apply worker holds the restart lock (pid $$)");
          } else {
-          &log("WebUI: apply worker could not open the restart lock: $!");
+          &log("WebUI: apply worker proceeding without the restart lock (pid $$)");
          }
          # Stop first: a signal-mode change requires a full renderer
          # restart (is_hdr/eotf are baked in at renderer startup),

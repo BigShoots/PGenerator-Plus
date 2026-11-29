@@ -160,7 +160,8 @@ my $cmd = "$Bin/../usr/share/PGenerator/command.pm";
 open(my $cf, '<', $cmd) or die "read $cmd: $!";
 my $src = do { local $/; <$cf> };
 close $cf;
-my ($body) = $src =~ /(sub pattern_generator_start\(\@\)\s*\{.*?\n\})/s;
+# pattern_generator_start() is the locking wrapper; the start body is here.
+my ($body) = $src =~ /(sub pattern_generator_start_unlocked\(\@\)\s*\{.*?\n\})/s;
 ok($body, 'found the pattern_generator_start body');
 $body //= '';
 ok(index($body, '&seed_idle_pattern_file();') >= 0,

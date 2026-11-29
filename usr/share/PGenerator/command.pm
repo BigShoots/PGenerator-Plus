@@ -594,9 +594,148 @@ sub apply_hdr_metadata_helper (@) {
 }
 
 ###############################################
+#        Renderer Start/Stop Serialisation    #
+###############################################
+# Lock files must not live where clean_files() deletes: once a held lock file
+# is unlinked, the next opener creates a new inode and "acquires" it while the
+# first holder still runs, so two renderer starts overlap on one CRTC (the vc4
+# driver has oopsed on exactly that). remove_files() only unlinks plain files,
+# so a subdirectory of $var_dir survives every clean.
+our $renderer_lock_timeout=120;
+sub pgen_lock_path (@) {
+ my $name=shift;
+ my $dir="$var_dir/locks";
+ mkdir($dir) if(!-d $dir);
+ return "$dir/$name";
+}
+
+# Exclusive flock on locks/$name, polled so a wedged holder cannot block the
+# caller forever. Returns the handle (closing it releases the lock), or undef
+# after $timeout seconds or when the file cannot be opened. In list context
+# the second value says why it failed: "timeout" or "open".
+sub pgen_lock_acquire (@) {
+ my ($name,$timeout)=@_;
+ require Fcntl;
+ my $path=&pgen_lock_path($name);
+ my $fh;
+ if(!open($fh,'>>',$path)) {
+  &log("Lock: cannot open $path: $!");
+  return wantarray ? (undef,"open") : undef;
+ }
+ my $deadline=time()+$timeout;
+ while(!flock($fh,Fcntl::LOCK_EX()|Fcntl::LOCK_NB())) {
+  if(time() >= $deadline) {
+   close($fh);
+   return wantarray ? (undef,"timeout") : undef;
+  }
+  select(undef,undef,undef,0.1);
+ }
+ return wantarray ? ($fh,"") : $fh;
+}
+
+# Identifies the current holder context. Lexical state is copied into every
+# new ithread and into forked children; a copy that does not match the
+# context that took the lock is not a lock this context owns.
+sub pgen_lock_owner_id () {
+ my $tid=defined(&threads::tid) ? threads->tid() : 0;
+ return "$$/$tid";
+}
+
+# The renderer lock is re-entrant within one thread (stop -> video_program_stop
+# -> start, start -> get_pattern -> load_new_pattern_file -> start) and
+# exclusive across threads and processes (each acquire is its own open file
+# description, which is what flock arbitrates).
+my $renderer_lock_fh;
+my $renderer_lock_depth=0;
+my $renderer_lock_owner="";
+sub renderer_lock () {
+ my $me=&pgen_lock_owner_id();
+ if($renderer_lock_owner ne $me) {
+  # Inherited copy (new thread or fork): dropping our duplicate descriptor
+  # does not release the original holder's lock.
+  undef $renderer_lock_fh;
+  $renderer_lock_depth=0;
+  $renderer_lock_owner=$me;
+ }
+ if($renderer_lock_depth > 0) {
+  $renderer_lock_depth++;
+  return 1;
+ }
+ my ($fh,$why)=&pgen_lock_acquire("renderer.lock",$renderer_lock_timeout);
+ if(!$fh && $why eq "open") {
+  # An unusable lock directory (wrong owner, read-only, full) must not
+  # turn into "the renderer can never start again": fall back to the old
+  # unserialised behaviour and say so.
+  &log("Renderer: lock file unavailable; continuing without start/stop serialisation");
+  $renderer_lock_depth=1;
+  return 1;
+ }
+ return 0 if(!$fh);
+ $renderer_lock_fh=$fh;
+ $renderer_lock_depth=1;
+ return 1;
+}
+
+sub renderer_unlock () {
+ return if($renderer_lock_owner ne &pgen_lock_owner_id() || $renderer_lock_depth <= 0);
+ return if(--$renderer_lock_depth > 0);
+ close($renderer_lock_fh) if($renderer_lock_fh);
+ undef $renderer_lock_fh;
+}
+
+# A child forked from a threaded daemon inherits every descriptor of every
+# thread, including locks other threads hold. flock locks belong to the open
+# file description, so such a child keeps them held after their owner closes,
+# and blocks on them itself. Long-lived non-exec children call this first.
+sub pgen_drop_inherited_locks () {
+ require POSIX;
+ (my $dir=&pgen_lock_path(""))=~s{/+$}{};
+ $dir=~s{/+}{/}g;
+ if(opendir(my $fds,"/proc/self/fd")) {
+  my @fds=grep { /^\d+$/ && $_ > 2 } readdir($fds);
+  closedir($fds);
+  for my $fd (@fds) {
+   my $target=readlink("/proc/self/fd/$fd");
+   next if(!defined $target);
+   $target=~s{/+}{/}g;
+   POSIX::close($fd) if(index($target,"$dir/") == 0);
+  }
+ }
+ undef $renderer_lock_fh;
+ $renderer_lock_depth=0;
+ $renderer_lock_owner=&pgen_lock_owner_id();
+}
+
+###############################################
 #       Pattern Generator Start Function      #
 ###############################################
+# Serialised entry point: only one renderer start or stop runs at a time, and
+# a start that finds a renderer already running (another caller won the race
+# while this one waited) does nothing instead of spawning a second one.
 sub pattern_generator_start(@) {
+ my @args=@_;
+ if(!&renderer_lock()) {
+  &log("Renderer: start refused, another start/stop still holds the renderer lock after ${renderer_lock_timeout}s");
+  return;
+ }
+ my $ok=eval {
+  my $stuck;
+  if(&pattern_generator_is_running()) {
+   &log("Renderer: start skipped, a renderer is already running");
+  } elsif(($stuck=&renderer_stuck_in_kernel()) ne "") {
+   # A new renderer would block on the modeset lock the stuck one holds.
+   &log("Renderer: start refused, renderer pid $stuck is stuck in the display driver; reboot to recover");
+  } else {
+   &pattern_generator_start_unlocked(@args);
+  }
+  1;
+ };
+ my $err=$@;
+ &renderer_unlock();
+ die $err if(!$ok);
+}
+
+sub pattern_generator_start_unlocked(@) {
  my $no_clean_files = shift;
  my $use_drm_override=1;
  my $has_dovi_metadata=1;
@@ -732,22 +871,94 @@ sub pattern_generator_start(@) {
 #      Pattern Generator Stop Function        #
 ###############################################
 sub pattern_generator_stop {
- my $pid = "";
+ # Wait for a start in flight: killing a renderer during its DRM init is the
+ # window the start lock protects. A holder that never lets go must not wedge
+ # stop as well, so on timeout stop proceeds (killing is safe to overlap).
+ my $locked=&renderer_lock();
+ &log("Renderer: stop proceeding without the renderer lock (held for over ${renderer_lock_timeout}s)") if(!$locked);
+ my $ok=eval { &pattern_generator_stop_unlocked(); 1; };
+ my $err=$@;
+ &renderer_unlock() if($locked);
+ die $err if(!$ok);
+}
+
+# How long stop keeps asking with SIGTERM before SIGKILL, and how long it then
+# waits for the kill to land before giving up.
+our $renderer_stop_term_secs=5;
+our $renderer_stop_kill_secs=3;
+
+# Pids of live renderer processes (plain and .dv binary).
+sub renderer_pids () {
+ my @pids=split(/ /,&process_pid("$pattern_generator","get"));
+ push @pids,split(/ /,&process_pid("${pattern_generator}.dv","get")) if(-x "${pattern_generator}.dv");
+ return grep { /^\d+$/ } @pids;
+}
+
+sub pattern_generator_stop_unlocked {
  &video_program_stop("$program_video_to_kill");
  &process_pid("$pattern_generator","kill");
  # Also kill the .dv variant in case we're switching modes
  &process_pid("${pattern_generator}.dv","kill") if(-x "${pattern_generator}.dv");
  usleep(500000);
- while(($pid=&process_pid("$pattern_generator","get"))) {
-  &process_pid("$pattern_generator","kill");
+ # Bounded: this used to re-send SIGTERM forever, so a renderer that ignored
+ # it, or one stuck in uninterruptible kernel sleep (seen after vc4 driver
+ # errors), hung the calling daemon thread and everything queued behind the
+ # renderer lock.
+ my @left;
+ for(my $i=0; $i < $renderer_stop_term_secs*2 && (@left=&renderer_pids()); $i++) {
+  kill('TERM',@left);
   usleep(500000);
  }
- # Ensure .dv variant is also gone
- while(-x "${pattern_generator}.dv" && ($pid=&process_pid("${pattern_generator}.dv","get"))) {
-  &process_pid("${pattern_generator}.dv","kill");
-  usleep(500000);
+ if(@left=&renderer_pids()) {
+  &log("Renderer: pid ".join(",",@left)." still running ${renderer_stop_term_secs}s after SIGTERM; sending SIGKILL");
+  kill('KILL',@left);
+  for(my $i=0; $i < $renderer_stop_kill_secs*10 && (@left=&renderer_pids()); $i++) {
+   usleep(100000);
+  }
+ }
+ if(@left=&renderer_pids()) {
+  my $stuck=&renderer_stuck_in_kernel();
+  &log("Renderer: stop gave up on pid ".join(",",@left)." after SIGKILL".
+       ($stuck ne "" ? "; pid $stuck is stuck in the display driver and only a reboot will clear it" : ""));
  }
  &clean_files();
+}
+
+# Pid of a renderer stuck in uninterruptible sleep inside the DRM driver, ""
+# otherwise. Such a process survives SIGKILL and keeps the modeset lock, so a
+# new renderer would hang behind it. Matched on comm because an exiting
+# process can already have an empty cmdline. The state must hold on two
+# samples so a normal short D-state wait is not mistaken for a stuck one.
+sub renderer_stuck_in_kernel (@) {
+ my ($proc,$settle_us)=@_;
+ $proc="/proc" if(!defined $proc || $proc eq "");
+ $settle_us=500000 if(!defined $settle_us);
+ my $scan=sub {
+  my %hit;
+  opendir(my $dh,$proc) or return %hit;
+  my @pids=grep { /^\d+$/ } readdir($dh);
+  closedir($dh);
+  for my $pid (@pids) {
+   my $comm="";
+   if(open(my $fh,"<","$proc/$pid/comm")) { $comm=<$fh>; close($fh); }
+   next if(!defined $comm || $comm!~/^PGeneratord(?:\.dv)?\s*$/);
+   my $stat="";
+   if(open(my $fh,"<","$proc/$pid/stat")) { $stat=<$fh>; close($fh); }
+   next if(!defined $stat || $stat!~/\)\s+D\s/);
+   my $wchan="";
+   if(open(my $fh,"<","$proc/$pid/wchan")) { $wchan=<$fh>; close($fh); }
+   $hit{$pid}=1 if(defined $wchan && $wchan=~/drm|vc4/);
+  }
+  return %hit;
+ };
+ my %first=$scan->();
+ return "" if(!%first);
+ usleep($settle_us) if($settle_us > 0);
+ my %second=$scan->();
+ for my $pid (sort { $a <=> $b } keys %first) {
+  return $pid if($second{$pid});
+ }
+ return "";
 }
 
 ###############################################
@@ -760,6 +971,54 @@ sub video_program_stop {
   &process_pid("$program","kill");
   &pattern_generator_start(1) if(!&pattern_generator_is_running());
  }
+}
+
+###############################################
+#      Perl descriptor-count table presize    #
+###############################################
+# Perl keeps one process-wide table of per-descriptor reference counts. When a
+# handle lands on a descriptor past the end of that table, perl realloc()s it
+# while holding its PerlIO mutex. fork() runs the registered atfork prepare
+# handlers: glibc's malloc handler locks the arenas, perl's handler locks the
+# PerlIO mutex. If one daemon thread forks (every backtick/system()) while
+# another is growing the table, each holds what the other wants and the daemon
+# stops answering for good, /api/ping included. Restricting malloc to one
+# arena does not help (the main arena is enough to deadlock), and on the
+# device MALLOC_ARENA_MAX is not even honoured: perl is started with a file
+# capability, so glibc runs it in secure-execution mode and skips the MALLOC_*
+# environment.
+#
+# Growing the table once, before any thread exists, to cover every descriptor
+# the process may open removes the only allocation perl makes under that
+# mutex (the table never shrinks). A descriptor near the soft limit is
+# registered through a perl handle and closed again; nothing stays open and no
+# descriptor in use is touched (F_DUPFD picks a free one). Returns the
+# descriptor the table now reaches, or -1.
+our $perlio_fd_table_reaches=-1;
+sub perlio_fd_table_presize (@) {
+ my $limit=shift;
+ require POSIX;
+ require Fcntl;
+ $limit=eval { POSIX::sysconf(POSIX::_SC_OPEN_MAX()) } if(!defined $limit);
+ return -1 if(!defined $limit || $limit !~ /^\d+$/ || $limit < 1);
+ # A table for 2^20 descriptors is already 4 MiB; do not go further.
+ $limit=1048576 if($limit > 1048576);
+ open(my $src,'<','/dev/null') or return -1;
+ my $reached=-1;
+ for(my $want=$limit-1; $want >= 0 && $want > $limit-65; $want--) {
+  my $fd=fcntl($src,Fcntl::F_DUPFD(),$want);
+  next if(!defined $fd);
+  $fd=int($fd);
+  if(open(my $h,'<&=',$fd)) {
+   $reached=$fd;
+   close($h);
+  } else {
+   POSIX::close($fd);
+  }
+  last;
+ }
+ close($src);
+ return $reached;
 }
 
 sub pattern_generator_is_running () {
