@@ -906,26 +906,29 @@ sub pattern_daemon {
     # GET /frames/index.html HTTP/1.1
     #
     if($key =~/GET \/(.*)\/index.html /) {
-     my (@dir_parts,$html_image_list_disabled,$dir_el)=(split("/",uri_unescape($1)),0,"");
+     my $list_rel=uri_unescape($1);
+     # Only folders that really sit inside $var_dir are listed.
+     my $list_dir=&path_inside($var_dir,$list_rel);
+     my (@dir_parts,$html_image_list_disabled,$dir_el)=(split("/",$list_rel),0,"");
      for(@dir_parts) {
        $dir_el.="$_/";
        $html_image_list_disabled=1 if(-f "$var_dir/$dir_el/HTMLIMAGELIST.disabled");
      }
-     if($html_image_list_disabled) {
+     if($html_image_list_disabled || $list_dir eq "" || !-d $list_dir) {
       &send_key_to_client($connection,"HTTP/1.0 404 Not Found\r\n");
       &close_connection($connection);
       last;
      }
-     $prefix=$1;
+     $prefix=&pattern_html_escape($1);
      $content_type="text/html";
-     opendir(DIR,"$var_dir/".uri_unescape($1)."/");
+     opendir(DIR,$list_dir);
      @list_images=readdir(DIR);
      closedir(DIR);
      $img_content="<body style='background-color:#adadad;'>\n";
      $img_content.="<center>\n";
      for(@list_images) {
       if(/(\.jpg|\.png)/) {
-       $file_path="/$prefix/$_-".time();
+       $file_path="/$prefix/".&pattern_html_escape($_)."-".time();
        $img_content.="<a target=new href=\"$file_path\">";
        $img_content.="<img style='border:1px solid black' src=\"$file_path\" width=$img_width height=$img_height>";
        $img_content.="</a>";
@@ -945,13 +948,28 @@ sub pattern_daemon {
     #
     if($key =~/GET \/(.*)\/(.*)\.(jpg|png)-.* /) {
      $img_content="";
-     $img_file=uri_unescape("$var_dir/$1/$2.$3");
      $img_extension=$3;
-     $img_file="$convert -resize $img_width"."x$img_height '$img_file' $img_extension:-|" if($key=~/\&preview=1/);
-     $img_file="$convert -resize $1 '$img_file' $img_extension:-|"                        if($key=~/\&resize=(\d+x\d+)/);
-     open(IMG,$img_file);
-     $img_content.=$_ while(<IMG>);
-     close(IMG);
+     # The path is client text: it must name an existing file inside
+     # $var_dir, and convert is run from an argv list (it used to be a
+     # quoted shell string, which a "'" in the URL escaped).
+     $img_file=&path_inside($var_dir,uri_unescape("$1/$2.$3"));
+     if($img_file eq "" || !-f $img_file) {
+      &send_key_to_client($connection,"HTTP/1.0 404 Not Found\r\n");
+      &close_connection($connection);
+      last;
+     }
+     my $img_size="";
+     $img_size=$img_width."x".$img_height if($key=~/\&preview=1/);
+     $img_size=$1                         if($key=~/\&resize=(\d+x\d+)/);
+     my $img_fh;
+     my $img_opened=($img_size ne "") ? open($img_fh,"-|",$convert,"-resize",$img_size,$img_file,"$img_extension:-")
+                                      : open($img_fh,"<",$img_file);
+     if($img_opened) {
+      binmode($img_fh);
+      local $/;
+      $img_content=<$img_fh> // "";
+      close($img_fh);
+     }
      $content_type="image/$img_extension";
      if($key=~/\&inline=1/) {
       $img_content='<img src="data:'.$content_type.';base64,'.encode_base64($img_content,"").'" />';
@@ -1006,6 +1024,16 @@ sub pattern_daemon {
       &send_key_to_client($connection,&error());
       last;
      }
+     # Uploads land as one plain file name in a known target folder.
+     my $dir_file=&get_destination($f_where);
+     my $safe_name=&safe_file_name($f_name);
+     if($dir_file eq "" || $safe_name eq "") {
+      &log("Upload refused: target or file name not accepted");
+      unlink($f_tmp_name) if($uploading_file && $f_tmp_name ne "");
+      $uploading_file=0;
+      &send_key_to_client($connection,&error());
+      last;
+     }
      $f_content=~s/.*;base64,//g;
      if(!$uploading_file) {
       $f_tmp_name="$upload_tmp_dir/UPLOAD_FILE.".time().".".$$;
@@ -1015,19 +1043,25 @@ sub pattern_daemon {
      $f_perc=int((100*$f_start)/$f_size)."%";
      if($f_status eq "END_UPLOAD") {
       $uploading_file=0;
-      my $dir_file=&get_destination($f_where);
-      if($f_where eq "PLUGINS") { $response_to_send=&sudo("SET_PLUGIN",$f_tmp_name,$f_name,$f_where,"install.sh") if($f_where eq "PLUGINS"); }
-      else                      {                     
-       # Check uploadef file type
-       open(CMD,"$file_command $f_tmp_name|");
-       my $file_type=<CMD>;
-       close(CMD);
-       # Add support to extract Zip archive data
+      if($f_where eq "PLUGINS") { $response_to_send=&sudo("SET_PLUGIN",$f_tmp_name,$safe_name,$f_where,"install.sh"); }
+      else                      {
+       # Check uploaded file type
+       my $file_type="";
+       if(open(my $type_fh,"-|",$file_command,$f_tmp_name)) {
+        $file_type=<$type_fh> // "";
+        close($type_fh);
+       }
+       # ZIP archives are unpacked through a staging folder so entries
+       # cannot leave $dir_file or plant symlinks.
        if($file_type =~/Zip archive data/) {
-        system("$unzip -o -d $dir_file $f_tmp_name 1>/dev/null");
+        $response_to_send=$error_response if(!&upload_extract_zip($f_tmp_name,$dir_file));
         unlink($f_tmp_name);
-       } else {
-        rename($f_tmp_name,"$dir_file/$f_name");
+       } elsif(!rename($f_tmp_name,"$dir_file/$safe_name")) {
+        require File::Copy;
+        if(!File::Copy::move($f_tmp_name,"$dir_file/$safe_name")) {
+         unlink($f_tmp_name);
+         $response_to_send=$error_response;
+        }
        }
       }
       $f_perc="100%";
@@ -2501,6 +2535,10 @@ sub pattern_daemon {
     if($key=~/$get_file_list_command:(.*)/) {
      my $f_where=$1;
      my $dir_file=&get_destination($f_where);
+     if($dir_file eq "") {
+      &send_key_to_client($connection,&error());
+      last;
+     }
      $response="$ok_response:".&get_file_list($dir_file);
      &send_key_to_client($connection,$response);
      last;
@@ -2512,8 +2550,13 @@ sub pattern_daemon {
      my $response_to_send=$ok_response;
      ($f_where,$f_name)=split(":",$1);
      my $dir_file=&get_destination($f_where);
-     $response_to_send=&sudo("SET_PLUGIN","$dir_file/$f_name",$plugin_archive_file,$f_where,"uninstall.sh") if($f_where eq "PLUGINS");
-     unlink("$dir_file/$f_name");
+     my $safe_name=&safe_file_name($f_name);
+     if($dir_file eq "" || $safe_name eq "") {
+      &send_key_to_client($connection,&error());
+      last;
+     }
+     $response_to_send=&sudo("SET_PLUGIN","$dir_file/$safe_name",$plugin_archive_file,$f_where,"uninstall.sh") if($f_where eq "PLUGINS");
+     unlink("$dir_file/$safe_name");
      &send_key_to_client($connection,$response_to_send);
      last;
     }
@@ -2527,8 +2570,8 @@ sub pattern_daemon {
      $log_string="Received video request command";
      $log_string.=" ($key)" if($key ne "");
      &log($log_string);
-     &play_video($program,$video,$duration);
-     &send_key_to_client($connection,$ok_response);
+     my $video_result=&play_video($program,$video,$duration) // "";
+     &send_key_to_client($connection,$video_result eq "Video request refused" ? "$error_response:Refused" : $ok_response);
      last;
     }
     #
@@ -2536,8 +2579,7 @@ sub pattern_daemon {
     # SAVEIMAGES:NOME:
     #
     if($key=~/$save_images_command:(.*):/) {
-     &save_images_pattern($1,"$pattern_frames/");
-     &send_key_to_client($connection,$ok_response);
+     &send_key_to_client($connection,&save_images_pattern($1,"$pattern_frames/") ? $ok_response : &error());
      last;
     }
     #
@@ -2613,7 +2655,8 @@ sub pattern_daemon {
     # GETCONF:CALIBRATION:DIMENSIONS
     #
     if($key=~/$get_conf_command:(.*):(.*)/) {
-     $response="$ok_response:".&get_conf_pattern($1,$2);
+     my $conf_val=&get_conf_pattern($1,$2);
+     $response=defined($conf_val) ? "$ok_response:$conf_val" : &error();
      &send_key_to_client($connection,$response);
      last;
     }
@@ -2624,8 +2667,8 @@ sub pattern_daemon {
     if($key=~/$set_conf_command:(.*):(.*):(.*)/sm) {
      @el=split(":",$key,4); 
       &legacy_external_mark_hcfr($connection) if($el[1] eq "HCFR");
-     &set_conf_pattern($el[1],$el[2],$el[3]);
-     &send_key_to_client($connection,$ok_response);
+     my $conf_why=&set_conf_pattern($el[1],$el[2],$el[3]) // "";
+     &send_key_to_client($connection,$conf_why eq "" ? $ok_response : "$error_response:$conf_why");
      last;
     }
     #
@@ -2644,8 +2687,8 @@ sub pattern_daemon {
      $log_string="Received rgb triplet request command";
      $log_string.=" ($key)" if($key ne "");
      &log($log_string);
-     &execute_functions($draw,$dim,$res,$functions.'.'.server);
-     &send_key_to_client($connection,$ok_response);
+     my $fn_why=&execute_functions($draw,$dim,$res,$functions.'.'.server) // "";
+     &send_key_to_client($connection,$fn_why eq "" ? $ok_response : &error());
      last;
     }
     #
@@ -2722,6 +2765,18 @@ sub create_socket_daemon (@) {
 
  $text="Pattern Generator";
  return $server;
+}
+
+# Client text or a file name placed in the port 85 image list page.
+sub pattern_html_escape (@) {
+ my $s=shift;
+ $s="" if(!defined $s);
+ $s=~s/&/&amp;/g;
+ $s=~s/</&lt;/g;
+ $s=~s/>/&gt;/g;
+ $s=~s/"/&quot;/g;
+ $s=~s/'/&#39;/g;
+ return $s;
 }
 
 ###############################################

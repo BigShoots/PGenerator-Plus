@@ -154,11 +154,20 @@ sub execute_functions (@) {
  my $dim=shift;
  my $res=shift;
  my $functions=shift;
- open(FUNCTIONS,"$functions");
- while(<FUNCTIONS>) {
+ # The name arrives from a port 85 client and every line of the file is
+ # evaluated as Perl. Only a bare word plus ".server" in the daemon's own
+ # directory is accepted, opened read-only (a two-argument open would run
+ # a "cmd|" name through the shell).
+ if(!defined $functions || $functions!~/\A\w+\.server\z/) {
+  &log("Pattern: FUNCTIONS file name refused");
+  return "refused";
+ }
+ open(my $fh,"<",$functions) or return "";
+ while(<$fh>) {
   eval $_;
  }
- close(FUNCTIONS);
+ close($fh);
+ return "";
 }
 
 ###############################################
@@ -170,22 +179,27 @@ sub play_video(@) {
  my ($duration,$repeat) = split("-",shift);
  my $width = int(shift || 0);
  my $height = int(shift || 0);
- my $play_as_root=($program =~ /(^|\/)(?:omxplayer(?:\.bin)?|pg_diag_video_player)$/) ? 1 : 0;
  my $response="OK";
- $repeat=0 if($repeat != 1);
+ $repeat=(defined $repeat && $repeat eq "1") ? 1 : 0;
+ # Player, file and duration can come from a port 85 client. Only the two
+ # players the root helper knows are started, and only through that helper
+ # (which applies its own file/duration rules). Anything else used to be
+ # pasted into a shell loop, i.e. arbitrary command execution.
+ if(!defined $program || $program!~/\A(?:[\w.\/-]*\/)?(?:omxplayer(?:\.bin)?|pg_diag_video_player)\z/
+    || !defined $video || $video eq "" || $video=~/(?:\A\/|\.\.|[\r\n\x00])/
+    || $video!~/\A[A-Za-z0-9 _.\-\/()]+\z/
+    || !defined $duration || $duration!~/\A\d+[smhd]?\z/) {
+  &log("Video: request refused (player, file or duration not accepted)");
+  return "Video request refused";
+ }
  &pattern_generator_stop();
  #system("$timeout --foreground -k $duration $duration $program '$video_dir/$video' &>/dev/null");
  &create_pattern_file("$draw_default","$w_s,$h_s",$res_default,"$rgb_default","$bg_default","$position_default","","","","play_video");
  $program_video_to_kill=$program;
- if($play_as_root) {
-  $response=&sudo("PLAY_VIDEO","$program","$video","$duration","$repeat","$width","$height");
-  chomp($response);
-  $response=~s/^ERR://;
-  $response="Video playback failed to start" if($response eq "");
- } else {
-  # timeout exit with 124 and kill process exit with 143
-  system("while [ true ]; do $timeout --foreground -k $duration $duration $program '$video_dir/$video' &>/dev/null;if [ \$? == 143 ] || [ $repeat == 0 ];then exit 0;fi; done &");
- }
+ $response=&sudo("PLAY_VIDEO","$program","$video","$duration","$repeat","$width","$height");
+ chomp($response);
+ $response=~s/^ERR://;
+ $response="Video playback failed to start" if($response eq "");
  return $response;
  #&pattern_generator_start();
 }
@@ -257,7 +271,8 @@ sub get_pattern_image (@) {
   ($preview="preview-".$_)=~s/\.png$/.jpg/;
   $preview=~s/\%//g;
   $size_str=$img_width."x".$img_height;
-  system("$convert -resize $size_str $pattern_frames/$_ $var_dir/running/$preview") if(!-f "$var_dir/running/$preview");
+  # argv form: the frame file name carries the template's FRAME_NAME text.
+  system($convert,"-resize",$size_str,"$pattern_frames/$_","$var_dir/running/$preview") if(!-f "$var_dir/running/$preview");
   return "<img src=http://\$ip_device:\$port_device/running/$preview-".time().">";
  }
  return $ok_response;
@@ -321,12 +336,34 @@ sub get_patternimages_list (@) {
 sub save_images_pattern (@) {
  my $file = shift;
  my $images = shift;
+ return 0 if(!&pattern_template_name_ok($file) || $file=~/\//);
  open(FILE,">$pattern_frames/pattern.info");
  print FILE $file;
  close(FILE);
- open(FILE,">$var_dir/running/$file.save");
+ open(FILE,">","$var_dir/running/$file.save");
  close(FILE);
  &create_return_file();
+ return 1;
+}
+
+###############################################
+#        Client Supplied Template Names       #
+###############################################
+# Template names reach this module from port 85 clients (TESTTEMPLATE,
+# GETCONF, SETCONF, SAVEIMAGES). They are relative names under the template
+# folder: not empty, no leading "/", no "." or ".." component, no control
+# characters. Opens that use them take three arguments so "|" or ">" in a
+# name is just a character.
+sub pattern_template_name_ok (@) {
+ my $name=shift;
+ my $ok=(defined $name && $name ne "" && $name!~/[\x00-\x1f\x7f]/ && $name!~/\A\//
+         && !grep { $_ eq "." || $_ eq ".." || $_ eq "" } split(/\//,$name,-1)) ? 1 : 0;
+ if(!$ok) {
+  my $shown=defined $name ? substr($name,0,60) : "";
+  $shown=~s/[\x00-\x1f\x7f]/?/g;
+  &log("Pattern: template name \"$shown\" refused");
+ }
+ return $ok;
 }
 
 ###############################################
@@ -436,32 +473,30 @@ sub get_pattern (@) {
  # Read Pattern
  #
  $pattern_dir = "$var_dir/running/tmp" if($type eq "$test_template_ramdisk_command");
+ return &error() if(!&pattern_template_name_ok($pattern));
  my $file_pattern="$pattern_dir/$pattern";
  return &error() if(!-f $file_pattern);
- open($pattern,"$pattern_dir/$pattern");
- $first_row=<$pattern>;
- $first_row=<$pattern> if($first_row =~/^PERMANENT=/);
+ my $pfh;
+ open($pfh,"<",$file_pattern) or return &error();
+ $first_row=<$pfh> // "";
+ $first_row=<$pfh> // "" if($first_row =~/^PERMANENT=/);
  chomp($first_row);
  #
- # EVAL Pattern
+ # EVAL Pattern: refused. Any port 85 client can write a template
+ # (SETCONF ...:TEMPLATE), so evaluating its body ran client code in the
+ # daemon. Single EVAL= lines were already refused below.
  #
  if($first_row eq "EVALPATTERN=") {
-  while(<$pattern>) {
-   $rules.=$_;
-  }
-  eval $rules;
-  return &error() if($@ ne "");
-  $file_pattern="$var_dir/running/$pattern.tmp";
-  open(TMP,">$file_pattern");
-  print TMP $str;
-  close(TMP);
-  $str="";
+  close($pfh);
+  &log("Pattern: template $pattern refused (EVALPATTERN is not supported)");
+  return &error("eval denied");
  }
  #
  # Classic Pattern
  #
- open($pattern,"$file_pattern");
- while(<$pattern>) {
+ close($pfh);
+ open($pfh,"<",$file_pattern) or return &error();
+ while(<$pfh>) {
   $scaling_disabled=1 if(/^# SCALING=DISABLED/ || $scaling_done);
   next if($_=~/^(#|\n|\r)/);
   if($_=~/^VAR=(.*)=(.*)/) {
@@ -469,7 +504,14 @@ sub get_pattern (@) {
    next;
   }
   foreach $key (keys %var) {
-   $_=~s/$key/$var{$key}/g;
+   # VAR keys are regexes from the template; an invalid one used to die
+   # here and take the whole daemon down.
+   my $re=eval { qr/$key/ };
+   if(!defined $re) {
+    delete $var{$key};
+    next;
+   }
+   $_=~s/$re/$var{$key}/g;
   }
   #
   # FRAME
@@ -529,9 +571,13 @@ sub get_pattern (@) {
   } 
   if($_=~/^DIM=NATIVE/) {
    if($draw_type eq "IMAGE") {
-    open(IDENTIFY,"$identify '$image'|");
-    $dim=(<IDENTIFY>)=~s/ /,/r;
-    close(DENTIFY);
+    # argv form, existing files only: the image name comes from the
+    # template and identify also treats "fmt:" prefixes specially.
+    my $image_path=(defined $image && $image=~m{\A/}) ? $image : "./".($image // "");
+    if(-f $image_path && open(my $idfh,"-|","identify","-ping","-format","%w %h",$image_path)) {
+     $dim=((<$idfh>) // "")=~s/ /,/r;
+     close($idfh);
+    }
     $_="DIM=$dim\n" if($dim ne "");
    }
   }
