@@ -266,6 +266,10 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .status-bar > span{min-width:0;flex:0 0 auto}
 .status-bar .status-stack{display:none;flex:0 1 auto;width:max-content;max-width:min(360px,42vw);flex-direction:column;align-items:stretch;justify-content:center;gap:1px;line-height:1.1;margin-top:-2px}
 .status-bar .status-stack.active{display:flex}
+/* Compact line-height and the -2px lift centre a two/three-line stack; a
+   single line uses the bar's own line box so it lines up with the other
+   statuses. */
+.status-bar .status-stack:not(.multi){line-height:inherit;margin-top:0}
 .status-bar .status-stack > .status-line{display:flex;align-items:center;justify-content:flex-start;gap:4px;width:100%;min-width:0;max-width:100%;white-space:nowrap}
 .status-bar .status-stack .status-line-sub{font-size:inherit;opacity:1}
 .status-bar .status-stack .status-label{display:inline-block;flex:0 1 auto;min-width:0;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
@@ -344,6 +348,20 @@ body.layout-desktop .meter-ccss-profile-control-row > #meterCcssProfile{width:10
 .field select,.field input{background:#0d0d15;border:1px solid var(--border);color:var(--text);
 padding:6px 10px;border-radius:6px;font-size:.82rem;outline:none;transition:border .2s}
 .field select:focus,.field input:focus{border-color:var(--accent)}
+/* One checkbox look across the UI. Native boxes rendered differently per
+   control (13px system-blue where no accent-color was set, a grey-filled
+   dark-scheme square when unchecked), so the same panel mixed three styles.
+   Unchecked matches the field inputs (dark field, 1px border); checked is
+   the accent with a white tick. Placed after `.field input` (same
+   specificity) so its background shorthand and padding cannot leak onto
+   checkboxes; per-control rules later in the file still set size/margin. */
+input[type="checkbox"]{-webkit-appearance:none;appearance:none;box-sizing:border-box;width:16px;height:16px;flex:0 0 auto;border:1px solid var(--text2);border-radius:4px;padding:0;background:#0d0d15 center/12px 12px no-repeat;cursor:pointer;vertical-align:middle;transition:background-color .15s,border-color .15s}
+input[type="checkbox"]:hover{border-color:var(--accent)}
+input[type="checkbox"]:checked{background-color:var(--accent);border-color:var(--accent);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+input[type="checkbox"]:indeterminate{background-color:var(--accent);border-color:var(--accent);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' stroke='%23fff' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")}
+input[type="checkbox"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type="checkbox"]:disabled{opacity:.5;cursor:not-allowed}
+.pg-switch input[type="checkbox"]{width:0;height:0;border:0}
 /* Out-of-range numeric metadata values get a red border so a typo is visible
    before Apply (the native validationMessage only surfaces on submit). */
 .field input[type=number]:out-of-range{border-color:var(--red)}
@@ -366,10 +384,8 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
    rather than a padding override because the compact padding lives in each
    element's inline style; min-height wins the box regardless. Scoped to the
    labeled row so no other compact control changes.
-   NOTE: the inactive hint is never dimmed via a parent opacity — opacity
-   inherits multiplicatively (a child cannot exceed its parent's 0.45), so
-   meterUpdateNoiseFloorControlAvailability dims the input/presets directly
-   and keeps #meterNoiseFloorControl itself at full opacity. */
+   The row is not dimmed when the floor is inactive (non-Perceptual
+   formula); the inline 'Perceptual only' hint and the hover title say so. */
 @media(pointer:coarse){
  #meterNoiseFloorControl .noise-floor-preset,
  #meterNoiseFloorControl #meterRgbBalanceNoiseFloorClear,
@@ -392,11 +408,52 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
    borderColor='' on inactive buttons (and on all of them at first load),
    which deletes the inline longhands — with no author rule to fall back to,
    the UA's button{color:ButtonText} wins and the row renders near-white on
-   the dark theme. An author class rule restores the tokens on reset. */
-.noise-floor-preset{appearance:none;background:var(--surface-inset,rgba(255,255,255,.06));border:1px solid var(--border);border-radius:4px;color:var(--text2);font-size:.62rem;line-height:1;padding:3px 5px;cursor:pointer}
-#meterSettingsGrid{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start}
+   the dark theme. An author class rule restores the tokens on reset. The
+   tokens match .inline-select so the presets read as the same family of
+   controls as the input and selects beside them. */
+.noise-floor-preset{appearance:none;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.74rem;line-height:1;min-height:28px;min-width:28px;padding:4px 8px;cursor:pointer;outline:none;transition:border .2s,box-shadow .2s}
+.noise-floor-preset:hover{border-color:var(--accent)}
+.noise-floor-preset:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
+#meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,750px),1fr));gap:12px 14px;align-items:stretch}
+/* Two labelled groups: Patterns & Measurement (what is shown and how it is
+   read) and Targets (what readings are judged against). The two panes mirror
+   each other: a field row, a divider, then a two-line section, at equal pane
+   height. They sit side by side only when the Targets field row fits on one
+   line (750px), otherwise they stack. No overflow clipping on the groups: the
+   gear popovers are absolutely positioned inside them. */
+#meterSettingsGrid > #customCcssPanel{grid-column:1/-1}
+#meterSettingsGrid .meter-settings-group{display:flex;flex-direction:column;min-width:0;padding:10px 12px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-inset)}
+#meterSettingsGrid .meter-settings-group-title{font-size:.65rem;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
+#meterSettingsGrid .meter-settings-group-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start}
+/* Second section, identical in both panes: two 30px lines under a divider.
+   Patterns: Pattern Insertion + Stabilization, then Series Complete Beep.
+   Targets: Target White, then Target Black. */
+#meterSettingsGrid .meter-settings-group-toggles,
+#meterSettingsGrid .meter-settings-target-levels{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+#meterSettingsGrid .meter-settings-group-toggles{display:grid;grid-template-columns:repeat(2,max-content);grid-auto-rows:30px;column-gap:28px;row-gap:6px;align-items:center}
+#meterSettingsGrid .meter-settings-group-toggles .meter-note-toggle,
+#meterSettingsGrid .meter-settings-group-toggles .meter-toggle{min-height:24px}
+#meterSettingsGrid .meter-settings-target-levels{display:grid;grid-auto-rows:30px;row-gap:6px;align-items:center}
+#meterSettingsGrid .meter-settings-target-levels .meter-target-white-row,
+#meterSettingsGrid .meter-settings-target-levels .meter-target-black-row{margin-top:0}
+/* Custom D65 is a field in the Targets row: caption above, toggle and gear on
+   the same 29px control line as the selects beside it. JS sets display:flex/none
+   on the wrapper. */
+#meterSettingsGrid .meter-settings-d65-field{flex-direction:column;align-items:flex-start;gap:3px;flex:0 0 auto}
+#meterSettingsGrid .meter-settings-field-caption{font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;min-height:18px;display:flex;align-items:center;white-space:nowrap}
+#meterSettingsGrid .meter-settings-d65-control{display:inline-flex;align-items:center;gap:6px;height:29px;white-space:nowrap}
+/* A gear only appears once its toggle is on; keep its slot reserved while it
+   is hidden so turning a toggle on never shifts the controls beside it. */
+#meterSettingsGrid .meter-settings-group .meter-pattern-insert-wrap.is-hidden{display:inline-block;visibility:hidden}
+#meterSettingsGrid .meter-settings-group .meter-xyz-gear-wrap.is-hidden{display:inline-flex;visibility:hidden}
+/* Gear popovers used to inherit the .field input/select/label look from the
+   old wrapper; give them the same field styling explicitly. */
+#meterSettingsGrid :is(.meter-pattern-insert-popover,.meter-xyz-gear-popover) label{font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.5px}
+#meterSettingsGrid :is(.meter-pattern-insert-popover,.meter-xyz-gear-popover) :is(input:not([type=checkbox]),select){background-color:#0d0d15;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:6px;font-size:.82rem;outline:none;transition:border .2s}
+#meterSettingsGrid :is(.meter-pattern-insert-popover,.meter-xyz-gear-popover) select{-webkit-appearance:none;appearance:none;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='%23888'%3E%3Cpath d='M5 7L0 2h10z'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;padding-right:24px}
+#meterSettingsGrid :is(.meter-pattern-insert-popover,.meter-xyz-gear-popover) :is(input:not([type=checkbox]),select):focus{border-color:var(--accent)}
 #meterSettingsGrid .field{flex:0 0 auto;min-width:0}
-#meterSettingsGrid > .field > label:first-child{min-height:18px;display:flex;align-items:center}
+#meterSettingsGrid .meter-settings-group-fields > .field > label:first-child{min-height:18px;display:flex;align-items:center}
 #meterSettingsGrid .field label{white-space:nowrap}
 #meterSettingsGrid .field label.meter-toggle,
 #meterSettingsGrid .field label.meter-note-toggle,
@@ -404,11 +461,10 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 #meterSettingsGrid .field > select{width:100%}
 #meterSettingsGrid .field > input[type="text"],
 #meterSettingsGrid .field > input[type="number"]{width:100%;min-height:34px}
-#meterSettingsGrid .field-display{width:170px;max-width:100%}
 #meterSettingsGrid .field-gamut{width:148px;max-width:100%}
 #meterSettingsGrid .field-gamut > select{width:148px;max-width:100%}
-#meterSettingsGrid .field-display .field-whitepoint{display:none;margin-top:2px;width:100%}
-#meterSettingsGrid .field-display .field-whitepoint.visible{display:block}
+#meterSettingsGrid .field-whitepoint{display:none;margin-top:2px;width:100%}
+#meterSettingsGrid .field-whitepoint.visible{display:block}
 #meterSettingsGrid .field-gamma{width:140px}
 #meterSettingsGrid .field-chromaticity{width:140px}
 #meterSettingsGrid .meter-target-white-row,#meterSettingsGrid .meter-target-black-row{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-top:4px;width:min(420px,calc(100vw - 70px));max-width:none}
@@ -416,10 +472,14 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 #meterSettingsGrid .meter-target-white-row input[type=number],#meterSettingsGrid .meter-target-black-row input[type=number]{width:62px;min-width:62px;padding-left:7px;padding-right:7px}
 #meterSettingsGrid .meter-target-white-row input[type=number].meter-input-disabled,#meterSettingsGrid .meter-target-black-row input[type=number].meter-input-disabled{opacity:.45;background:var(--bg2,#1b1b26);cursor:not-allowed}
 #meterSettingsGrid .meter-target-measure-btn{padding:3px 6px;line-height:1.15;font-size:.68rem;white-space:nowrap}
-#meterSettingsGrid .meter-target-use-measured{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:.64rem}
+#meterSettingsGrid .meter-target-use-measured{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;cursor:pointer}
 #meterSettingsGrid #meterHdrDiffuseWhite.meter-input-disabled{opacity:.45;background:var(--bg2,#1b1b26)!important;cursor:not-allowed}
 #meterSettingsGrid #meterHdrDiffuseWhite{width:84px}
 #meterSettingsGrid .field-hdr{width:auto}
+/* BT.2390 sits beside the Diffuse White row: centre box and text on the same
+   29px line as the selects and use the same caption style as that row's AUTO
+   label. */
+#meterSettingsGrid #meterHdrConfig label.meter-toggle{align-items:center;height:29px;min-height:29px;font-size:.68rem;color:var(--text2);text-transform:uppercase !important;letter-spacing:.5px !important;line-height:1}
 #meterSettingsGrid .field-delay{width:auto}
 #meterSettingsGrid .field-patch{width:150px}
 #meterSettingsGrid .field-refresh{width:170px}
@@ -493,10 +553,6 @@ body.layout-tablet .meter-live-primary-values{flex-wrap:nowrap!important;overflo
 .meter-xyz-gear-popover .meter-xyz-action-row.visible{display:flex;padding-left:0;margin-top:6px}
 .meter-xyz-action-row{display:none;gap:8px;flex-wrap:wrap;padding-left:22px}
 .meter-xyz-action-row.visible{display:flex}
-#meterSettingsGrid .field-display .meter-toggle-row{gap:2px 10px;margin-top:4px}
-#meterSettingsGrid .field-display .meter-note-toggle,
-#meterSettingsGrid .field-display .meter-toggle{min-height:24px}
-#meterSettingsGrid .field-display .meter-xyz-toggle-block{gap:4px}
 .meter-help-tip{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;border:1px solid var(--border);color:var(--text2);font-size:.65rem;cursor:help;user-select:none}
 .custom-ccss-panel{display:none;margin-top:6px;padding:10px 12px;background:#1a1a2e;border-radius:8px;border:1px solid #333;overflow:hidden}
 .custom-ccss-panel-row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
@@ -716,7 +772,9 @@ body.is-custom-series-patch-dragging{cursor:grabbing!important;user-select:none!
 /* Empty 3D LUT tab: leftover greyscale/ColorChecker charts must stay dead even
    if a later JS path tries to re-open #meterCharts (tone-map restore, status poll). */
 #meterCharts[data-3dlut-empty="1"]{display:none !important}
-#meterCard.meter-patterns-only #meterSettingsGrid .field-display,
+#meterCard.meter-patterns-only #meterSettingsGrid #customCcssPanel,
+#meterCard.meter-patterns-only #meterSettingsGrid .meter-settings-group-target,
+#meterCard.meter-patterns-only #meterSettingsGrid .meter-settings-group-patterns .meter-settings-group-toggles,
 #meterCard.meter-patterns-only #meterSettingsGrid .meter-target-white-row,
 #meterCard.meter-patterns-only #meterSettingsGrid .meter-target-black-row,
 #meterCard.meter-patterns-only #meterSettingsGrid .field-gamut,

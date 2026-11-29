@@ -694,12 +694,12 @@ test('noise_floor_applies_only_to_perceptual', () => {
 // stubs carry an authored title, as every real page does.
 const AUTHORED_TITLE = 'Perceptual noise floor tooltip: shadow gain applies.';
 function noiseLabelStub() { return { style: {}, title: AUTHORED_TITLE, dataset: {} }; }
-test('noise_floor_control_availability_dims_label', () => {
- // meterUpdateNoiseFloorControlAvailability toggles opacity/title and must
- // never throw when the input does not exist yet. Dimming targets the INPUT
- // and presets, never the label: the inactive hint lives inside the label and
- // opacity inherits multiplicatively, so a label-level 0.45 would dim the
- // affordance that explains the dim (PR-16 review finding).
+test('noise_floor_control_availability_title_without_dimming', () => {
+ // meterUpdateNoiseFloorControlAvailability swaps the title and must never
+ // throw when the input does not exist yet. The row keeps the normal theme
+ // look in every formula: Perceptual is not the default, so dimming it while
+ // inert left the controls looking disabled for most operators. The title
+ // (and the inline hint) carry the inactive state instead.
  globalThis.__noiseFloor = null;
  S.meterUpdateNoiseFloorControlAvailability(); // element missing = no-op
  globalThis.__noiseFloor = { value: '0.3', style: {} };
@@ -711,8 +711,8 @@ test('noise_floor_control_availability_dims_label', () => {
  assert(/shadow gain/.test(globalThis.__noiseLabel.title), 'perceptual: tooltip explains the annotation');
  setFormula({ value: 'absolute' });
  S.meterUpdateNoiseFloorControlAvailability();
- assert(globalThis.__noiseLabel.style.opacity === '', 'absolute: label must NEVER dim (hint lives inside it and cannot undo an inherited dim)');
- assert(globalThis.__noiseFloor.style.opacity === '0.45', 'absolute: input itself must dim');
+ assert(globalThis.__noiseLabel.style.opacity === '', 'absolute: label is not dimmed');
+ assert(globalThis.__noiseFloor.style.opacity === '', 'absolute: input keeps the theme look, not a disabled dim');
  assert(/Perceptual/.test(globalThis.__noiseLabel.title), 'absolute: tooltip must say how to activate');
  globalThis.__noiseFloor = null;
 });
@@ -1072,11 +1072,10 @@ test('active_preset_is_highlighted_and_aria_pressed', () => {
   globalThis.__noiseFloor = null;
 });
 
-test('inactive_formula_dims_input_and_presets_not_the_hint', () => {
-  // PR-16 review: the amber hint lives inside the control label; dimming the
-  // label dimmed the hint below legibility exactly when it is the only
-  // on-screen explanation. The dim must land on the input and the preset
-  // buttons; the hint and its container stay full opacity.
+test('inactive_formula_keeps_row_styled_and_shows_the_hint', () => {
+  // An inactive floor (non-Perceptual formula) is explained by the amber
+  // hint, not by greying the controls: the input, presets and label keep
+  // the theme look, and the hint is visible at full opacity.
   const hint = { style: {} };
   globalThis.__noiseHint = hint;
   const b2 = fakePresetBtn('0.2');
@@ -1085,15 +1084,16 @@ test('inactive_formula_dims_input_and_presets_not_the_hint', () => {
   globalThis.__noiseFloor = { value: '0.5', style: {} };
   setFormula({ value: 'absolute' });
   S.meterUpdateNoiseFloorControlAvailability();
-  assert(globalThis.__noiseFloor.style.opacity === '0.45', 'inactive: input dims');
-  assert(b2.style.opacity === '0.45', 'inactive: presets dim');
+  assert(globalThis.__noiseFloor.style.opacity === '', 'inactive: input is not dimmed');
+  assert(b2.style.opacity === '', 'inactive: presets are not dimmed');
   assert(globalThis.__noiseLabel.style.opacity === '', 'inactive: container label stays bright');
   assert(hint.style.opacity === undefined, 'inactive: hint carries no dim of its own');
   assert(hint.style.display === '', 'inactive: hint visible');
-  // Back to Perceptual: everything restores.
+  // Perceptual: still undimmed, and the hint goes away.
   setFormula({ value: 'perceptual' });
   S.meterUpdateNoiseFloorControlAvailability();
-  assert(globalThis.__noiseFloor.style.opacity === '' && b2.style.opacity === '', 'active: input and presets restored');
+  assert(globalThis.__noiseFloor.style.opacity === '' && b2.style.opacity === '', 'active: input and presets undimmed');
+  assert(hint.style.display === 'none', 'active: hint hidden');
   globalThis.__noiseHint = null;
   globalThis.__presetBtns = null;
   globalThis.__noiseFloor = null;

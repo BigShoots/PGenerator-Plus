@@ -10464,12 +10464,12 @@ function meterUpdateNoiseFloorControlAvailability(){
  const applied=meterRgbBalanceNoiseFloor();
  const label=input.closest('label');
  const target=label||input;
- // Dim the editable members individually, never #meterNoiseFloorControl
- // itself: the inactive hint is a sibling inside that row, and opacity
- // inherits multiplicatively — dimming the row would dim the affordance
- // that explains the dim below legibility. The label keeps the title.
+ // The row keeps the normal theme look whether or not the floor applies.
+ // Perceptual is not the default formula, so dimming it while inert left
+ // the controls looking disabled for most operators; the hover title below
+ // and the inline 'Perceptual only' hint say when the floor is inactive.
  target.style.opacity='';
- input.style.opacity=applies?'':'0.45';
+ input.style.opacity='';
  // The authored active-state tooltip lives in webui-body.html; cache it on
  // first run so the long sentence exists in exactly one place and a second
  // JS copy can never drift from it.
@@ -10481,14 +10481,12 @@ function meterUpdateNoiseFloorControlAvailability(){
  // every activation source, not the typed field (the round-4 lesson applied
  // to this sibling): Empirical mode with an EMPTY field annotates from
  // scatter alone, and a field-only gate hid the only one-tap Off — the
- // operator had to discover the mode select to stop the annotation. Dim it
- // with the rest of the row when the floor is inert — a lone bright control
- // in a dimmed row reads as live.
+ // operator had to discover the mode select to stop the annotation.
  const empiricalMode=(meterRgbBalanceNoiseFloorMode()==='empirical');
  const clear=document.getElementById('meterRgbBalanceNoiseFloorClear');
  if(clear&&clear.style){
   clear.style.display=(applied>0||empiricalMode)?'':'none';
-  clear.style.opacity=applies?'':'0.45';
+  clear.style.opacity='';
   // In Empirical mode the button does more than empty the field (see
   // meterOnRgbBalanceNoiseFloorClear), so the hover text must describe the
   // actual action. Cache the authored HTML title once — one source of truth,
@@ -10510,14 +10508,14 @@ function meterUpdateNoiseFloorControlAvailability(){
   const btn=btns[i];
   const v=Number(btn.dataset&&btn.dataset.value);
   const on=applied>0&&Number.isFinite(v)&&Math.abs(v-applied)<1e-9;
-  btn.style.opacity=applies?'':'0.45';
+  btn.style.opacity='';
   btn.style.borderColor=on?'var(--accent,#5b7fff)':'';
   btn.style.color=on?'var(--accent,#5b7fff)':'';
   btn.setAttribute('aria-pressed',on?'true':'false');
  }
- // Floor set but formula not Perceptual: the dimming says "inactive" but only
- // the hover title says why, and touch screens never hover. Show an inline
- // hint that doubles as a one-tap switch to the formula that uses the floor.
+ // Floor set but formula not Perceptual: only the hover title would say the
+ // floor is inactive, and touch screens never hover. Show an inline hint
+ // that doubles as a one-tap switch to the formula that uses the floor.
  const hint=document.getElementById('meterRgbBalanceNoiseFloorHint');
  // Gate on Active(), not the flat field: empirical mode with an EMPTY
  // typed field is a legitimate way to turn annotation on, and under a
@@ -13865,8 +13863,11 @@ function syncTopStatusStack(){
  const meter=document.getElementById('meterStatusWrap');
  const display=document.getElementById('lgTopStatusWrap');
  const companion=document.getElementById('iccCompanionTopStatusWrap');
- const visible=!!((meter&&meter.style.display!=='none')||(display&&display.style.display!=='none')||(companion&&companion.style.display!=='none'));
- stack.classList.toggle('active',visible);
+ const shown=[meter,display,companion].filter(el=>el&&el.style.display!=='none').length;
+ stack.classList.toggle('active',shown>0);
+ // The stack's compact spacing is for two or three lines; a lone line must
+ // sit on the status bar's own baseline like the statuses beside it.
+ stack.classList.toggle('multi',shown>1);
 }
 
 function meterSyncBusyStatusDot(){
@@ -13934,7 +13935,7 @@ async function meterCheckStatus(){
    document.getElementById('meterStatusWrap').style.display='';
    document.getElementById('meterDot').style.background='var(--orange)';
    document.getElementById('meterStatusText').textContent=meterLastKnownName+' (busy)';
-   document.getElementById('meterStatusText').style.color='var(--text)';
+   document.getElementById('meterStatusText').style.color='';
    syncTopStatusStack();
   }
   return;
@@ -13954,7 +13955,7 @@ async function meterCheckStatus(){
   document.getElementById('meterStatusWrap').style.display='';
   document.getElementById('meterDot').style.background='var(--green)';
   document.getElementById('meterStatusText').textContent=meterLastKnownName;
-  document.getElementById('meterStatusText').style.color='var(--text)';
+  document.getElementById('meterStatusText').style.color='';
   document.getElementById('meterResetRow').style.display='none';
   meterUpdateCardMode();
   meterUpdateSeriesTabUi();
@@ -13968,7 +13969,7 @@ async function meterCheckStatus(){
    document.getElementById('meterStatusWrap').style.display='';
    document.getElementById('meterDot').style.background=busy?'var(--orange)':'var(--green)';
    document.getElementById('meterStatusText').textContent=busy?(meterLastKnownName+' (initializing)'):meterLastKnownName;
-   document.getElementById('meterStatusText').style.color='var(--text)';
+   document.getElementById('meterStatusText').style.color='';
    meterUpdateCardMode();
    meterUpdateSeriesTabUi();
    meterUpdateReadButtons();

@@ -46,7 +46,7 @@ __PG_LOGO_DARK__
    <span id="meterDisplayStatusStack" class="status-stack" title="Meter, display and PGenerator+ Patch Companion">
     <span id="meterStatusWrap" class="status-line" style="display:none" title="Colorimeter"><span class="status-dot" id="meterDot" style="background:var(--text2)"></span><span class="status-label" id="meterStatusText" style="color:var(--text2)">Meter</span></span>
     <span id="lgTopStatusWrap" class="status-line status-line-sub" style="display:none" title="Display"><span class="status-dot" id="lgTopDot" style="background:var(--text2)"></span><span class="status-label" id="lgTopStatusText" style="color:var(--text2)">Display</span></span>
-    <span id="iccCompanionTopStatusWrap" class="status-line status-line-sub" style="display:none" title="PGenerator+ Patch Companion connected"><span class="status-dot" id="iccCompanionTopDot" style="background:var(--green)"></span><span class="status-label" id="iccCompanionTopStatusText" style="color:var(--text)">PGenerator+ Patch Companion</span></span>
+    <span id="iccCompanionTopStatusWrap" class="status-line status-line-sub" style="display:none" title="PGenerator+ Patch Companion connected"><span class="status-dot" id="iccCompanionTopDot" style="background:var(--green)"></span><span class="status-label" id="iccCompanionTopStatusText">PGenerator+ Patch Companion</span></span>
    </span>
    <span id="hdmiWarnBadge" onclick="hdmiShowOverlay()" title="HDMI cable is on the wrong port">&#9888; Wrong HDMI Port</span>
    <span id="meterUsbWarnBadge" title="USB link unstable">&#9888; USB Unstable</span>
@@ -425,7 +425,6 @@ __PG_LOGO_DARK__
    <button class="btn btn-sm btn-secondary" id="meterSimToggleBtn" style="white-space:nowrap" onclick="meterToggleSimulatedMeter()">Use Simulated Meter</button>
   </div>
   <div class="grid" id="meterSettingsGrid" style="margin-bottom:10px">
-  <div class="field field-display">
       <div id="customCcssPanel" class="custom-ccss-panel">
        <div class="custom-ccss-panel-row">
         <div class="custom-ccss-panel-copy">
@@ -435,7 +434,80 @@ __PG_LOGO_DARK__
         <button id="customCcssPanelBtn" class="btn btn-sm btn-secondary custom-ccss-panel-btn" onclick="meterOpenCustomCcssEditor()">Open Editor</button>
        </div>
     </div>
-	    <div class="meter-toggle-row">
+   <!-- Settings are grouped by what they act on: what is shown and how it is
+        read (patterns & measurement) versus what readings are judged against
+        (targets). Meter Delay and Refresh Rate start here and are moved into the
+        meter profile gear by meterRelocateProfileControls(). -->
+   <section class="meter-settings-group meter-settings-group-patterns" aria-labelledby="meterSettingsPatternsTitle">
+    <div class="meter-settings-group-title" id="meterSettingsPatternsTitle">Patterns &amp; Measurement</div>
+    <div class="meter-settings-group-fields">
+  <div class="field field-patch">
+    <label for="meterPatchSize">Patch Size <span class="meter-help-tip" aria-hidden="true" title="Controls the measurement pattern area. Window options set the patch percentage; APL options add a background to maintain the stated average picture level." aria-label="Patch size help">?</span></label>
+    <select id="meterPatchSize">
+     <option value="2">2% Window</option>
+     <option value="5">5% Window</option>
+     <option value="10" selected>10% Window</option>
+     <option value="18">18% Window</option>
+     <option value="25">25% Window</option>
+     <option value="50">50% Window</option>
+     <option value="75">75% Window</option>
+     <option value="100">100% Full Field</option>
+     <option disabled>─── APL ───</option>
+     <option value="apl_5">5% APL (window on black)</option>
+     <option value="apl_10">10% APL (window on black)</option>
+     <option value="apl_18">18% APL (window on grey)</option>
+     <option value="apl_25">25% APL (window on grey)</option>
+     <option value="apl_50">50% APL (window on grey)</option>
+    </select>
+   </div>
+  	   <div class="field field-delay">
+	    <label>Pattern Delay <span class="meter-help-tip" title="Wait time after each new pattern appears, before the separate Meter Delay begins. Increase it when the display needs more time to settle after a patch change." aria-label="Pattern delay help">?</span></label>
+	    <div class="meter-inline-value">
+	     <input id="meterPatternDelay" type="text" value="0" inputmode="decimal" pattern="[0-9]*\.?[0-9]*" autocomplete="off" spellcheck="false" title="Applied after each pattern is displayed and before meter delay" aria-label="Pattern Delay in seconds" oninput="meterSecondsSyncInput(this)" onblur="this.value=meterDelayFormatSeconds(meterDelayParseSeconds(this.value,0))">
+	     <span class="meter-inline-unit">sec</span>
+	    </div>
+	   </div>
+   <div class="field field-chromaticity">
+    <label for="meterChromaticityChart">Observer <span class="meter-help-tip" aria-hidden="true" title="Selects the observer ArgyllCMS uses for new measurements and the coordinate view used by the chart. Existing readings made with another observer are not converted.&#10;&#10;CIE 1931 xy (2&deg;): Standard display-calibration view. Works with any supported meter and may use a CCMX.&#10;CIE 1976 u&#8242;v&#8242; (2&deg;): A more uniform coordinate view of the same CIE 1931 measurements. It has the same meter requirements.&#10;CIE 1964 xy (10&deg;): Intended for a larger visual field. Requires a selected spectrophotometer.&#10;CIE 1976 u&#8242;v&#8242; (10&deg;): A more uniform coordinate view of CIE 1964 measurements. It requires a selected spectrophotometer.&#10;CIE 170-2 xF yF (2&deg; and 10&deg;): Modern physiologically based observers for observer-metamerism analysis. Requires a selected spectrophotometer.&#10;MacLeod-Boynton (2&deg; and 10&deg;): Cone-response views derived from CIE 170-2 measurements. They require a selected spectrophotometer.&#10;Cone-Opponent Polar (2&deg;): Polar cone-response view dedicated to the MacLeod-Boynton Hue Circle series. It requires a selected spectrophotometer.&#10;&#10;A colorimeter and CCMX contain only tristimulus or 3x3 matrix data and cannot supply the spectra needed for these alternate observers. ArgyllCMS can derive alternate observers from certain CCSS-capable colorimeters, but PGenerator enables them only with a spectrophotometer selected to prevent unsupported meter modes. Gamut specifications and target-only presets use a stable reference projection when source spectra are unavailable." aria-label="Observer help">?</span></label>
+    <select id="meterChromaticityChart" onchange="meterOnChromaticityChartChange()">
+     <option value="cie1931_2" selected>CIE 1931 xy (2&deg;)</option>
+     <option value="cie1964_10">CIE 1964 xy (10&deg;)</option>
+     <option value="cie1976_2">CIE 1976 u&#8242;v&#8242; (2&deg;)</option>
+     <option value="cie1976_10">CIE 1976 u&#8242;v&#8242; (10&deg;)</option>
+     <option value="cie2015_2">CIE 170-2 xF yF (2&deg;)</option>
+     <option value="cie2015_10">CIE 170-2 xF yF (10&deg;)</option>
+     <option value="ciemb_2">MacLeod-Boynton lMB sMB (2&deg;)</option>
+     <option value="ciemb_10">MacLeod-Boynton lMB sMB (10&deg;)</option>
+     <option value="cieopp_2">Cone-Opponent Polar (2&deg;)</option>
+    </select>
+   </div>
+  	   <div class="field field-delay">
+	    <label>Meter Delay</label>
+	    <div class="meter-inline-value">
+	     <input id="meterDelay" type="text" value="1.0" inputmode="decimal" pattern="[0-9]*\.?[0-9]*" autocomplete="off" spellcheck="false" title="Applied before each meter reading" aria-label="Meter Delay in seconds" oninput="meterDelaySyncInput(this)" onblur="this.value=meterDelayFormatSeconds(meterDelayParseSeconds(this.value,1.0))">
+	     <span class="meter-inline-unit">sec</span>
+	    </div>
+	   </div>
+  <div class="field field-refresh">
+    <label for="meterRefreshRate">Refresh Rate</label>
+    <select id="meterRefreshRate">
+     <option value="auto">Auto (meter detects)</option>
+     <option value="" selected>Match Display Setting</option>
+     <option value="23.976">23.976 Hz</option>
+     <option value="24">24 Hz</option>
+     <option value="25">25 Hz</option>
+     <option value="29.97">29.97 Hz</option>
+     <option value="30">30 Hz</option>
+     <option value="50">50 Hz</option>
+     <option value="59.94">59.94 Hz</option>
+     <option value="60">60 Hz</option>
+     <option value="100">100 Hz</option>
+     <option value="120">120 Hz</option>
+    </select>
+    <div id="meterRefreshCapabilityNote" style="display:none;font-size:.64rem;color:var(--text2);margin-top:4px">Automatic (SpyderX native); manual refresh override is not supported.</div>
+   </div>
+    </div>
+    <div class="meter-settings-group-toggles meter-toggle-row">
 	     <div class="meter-pattern-insert-block">
 	      <div class="meter-pattern-insert-header">
 	       <label class="meter-note-toggle" title="Insert neutral patches between measurement patterns to stabilize display response">
@@ -458,23 +530,6 @@ __PG_LOGO_DARK__
 	       </span>
 	      </div>
 	     </div>
-	      <div class="meter-xyz-toggle-block">
-        <div class="meter-xyz-toggle-row" id="meterCustomD65ToggleWrap">
-         <label class="meter-toggle meter-field-label"><input type="checkbox" id="meterCustomD65Enabled"> Custom D65 <span class="meter-help-tip" title="Use a measured or entered whitepoint for D65 target colorspaces only." aria-label="Custom D65 help">?</span></label>
-          <span class="meter-xyz-gear-wrap is-hidden">
-           <button type="button" id="meterCustomD65Gear" class="meter-xyz-gear" aria-label="Custom D65 options" aria-expanded="false" title="Custom D65 options">&#9881;</button>
-          <div class="meter-xyz-gear-popover" id="meterCustomD65GearPopover" role="dialog" aria-label="Custom D65 options">
-           <div class="field-whitepoint" id="meterTargetWhitePointField">
-            <label class="meter-field-label">Target White x / y <span class="meter-help-tip" title="Custom values update the CIE target, greyscale target white, and color analysis for D65 target colorspaces." aria-label="Target white point help">?</span></label>
-            <div class="meter-whitepoint-row">
-             <input type="number" id="meterTargetWhiteX" aria-label="Target white point x" min="0.001" max="0.999" step="0.0001" placeholder="0.3127">
-             <input type="number" id="meterTargetWhiteY" aria-label="Target white point y" min="0.001" max="0.999" step="0.0001" placeholder="0.3290">
-             <button class="btn btn-sm btn-secondary" type="button" onclick="meterUseMeasuredWhiteTarget()">Use measured values</button>
-            </div>
-           </div>
-          </div>
-         </span>
-        </div>
         <div class="meter-xyz-toggle-row" id="meterStabilizationToggleWrap">
          <label class="meter-toggle meter-field-label" title="Keep a neutral patch on the selected patch generator while calibration is idle">
           <input type="checkbox" id="meterStabilizationEnabled" disabled> Stabilization Pattern
@@ -515,23 +570,11 @@ __PG_LOGO_DARK__
           <input type="checkbox" id="meterSeriesBeepEnabled" onchange="meterSeriesBeepToggleChanged()"> Series Complete Beep
          </label>
         </div>
-        <div class="meter-target-white-row">
-         <label class="meter-target-inline-label" for="meterTargetWhite">Target White <span class="meter-help-tip" aria-hidden="true" title="Sets the white-peak luminance used to anchor the top of the target EOTF curve. Use measured follows the series white reading; Measure displays white and stores a fixed value." aria-label="Target white luminance help">?</span></label>
-         <input type="number" id="meterTargetWhite" min="0" step="0.01" inputmode="decimal" title="White-peak luminance (cd/m^2) used as the top of the target EOTF curve. Disabled when 'Use measured' is checked." onchange="meterSetTargetLevels()" onkeydown="if(event.key==='Enter')this.blur()" disabled>
-         <span class="meter-inline-unit">cd/m&sup2;</span>
-         <button class="btn btn-sm btn-secondary meter-target-measure-btn" id="meterTargetWhiteMeasure" type="button" onclick="meterMeasureTargetLevel('white')" title="Display white, take one meter reading, and use its luminance as the fixed Target White">Measure</button>
-         <label class="meter-toggle-label meter-target-use-measured"><input type="checkbox" id="meterTargetWhiteUseMeasured" onchange="meterSetTargetLevels()" checked> Use measured</label>
-        </div>
-        <div class="meter-target-black-row">
-         <label class="meter-target-inline-label" for="meterTargetBlack">Target Black <span class="meter-help-tip" aria-hidden="true" title="Sets the black-floor luminance used to anchor the bottom of the target EOTF curve. Use measured follows the series black reading; Measure displays black and stores a fixed value." aria-label="Target black luminance help">?</span></label>
-         <input type="number" id="meterTargetBlack" min="0" step="0.001" inputmode="decimal" title="Black-floor luminance (cd/m^2) used as the bottom of the target EOTF curve. Disabled when 'Use measured' is checked." onchange="meterSetTargetLevels()" onkeydown="if(event.key==='Enter')this.blur()" disabled>
-         <span class="meter-inline-unit">cd/m&sup2;</span>
-         <button class="btn btn-sm btn-secondary meter-target-measure-btn" id="meterTargetBlackMeasure" type="button" onclick="meterMeasureTargetLevel('black')" title="Display black, take one meter reading, and use its luminance as the fixed Target Black">Measure</button>
-         <label class="meter-toggle-label meter-target-use-measured"><input type="checkbox" id="meterTargetBlackUseMeasured" onchange="meterSetTargetLevels()" checked> Use measured</label>
-        </div>
-       </div>
-     </div>
     </div>
+   </section>
+   <section class="meter-settings-group meter-settings-group-target" aria-labelledby="meterSettingsTargetTitle">
+    <div class="meter-settings-group-title" id="meterSettingsTargetTitle">Targets</div>
+    <div class="meter-settings-group-fields">
    <div class="field field-gamut">
     <label for="meterTargetGamut">Target Colorspace <span class="meter-help-tip" aria-hidden="true" title="Affects meter target math and chart references. Dolby Vision patterns still use BT.2020 container signalling; this setting changes the analysis target, not the DV transport primaries." aria-label="Target colorspace help">?</span></label>
     <select id="meterTargetGamut">
@@ -552,46 +595,25 @@ __PG_LOGO_DARK__
      <option value="srgb">sRGB</option>
      </select>
     </div>
-   <div class="field field-chromaticity">
-    <label for="meterChromaticityChart">Observer <span class="meter-help-tip" aria-hidden="true" title="Selects the observer ArgyllCMS uses for new measurements and the coordinate view used by the chart. Existing readings made with another observer are not converted.&#10;&#10;CIE 1931 xy (2&deg;): Standard display-calibration view. Works with any supported meter and may use a CCMX.&#10;CIE 1976 u&#8242;v&#8242; (2&deg;): A more uniform coordinate view of the same CIE 1931 measurements. It has the same meter requirements.&#10;CIE 1964 xy (10&deg;): Intended for a larger visual field. Requires a selected spectrophotometer.&#10;CIE 1976 u&#8242;v&#8242; (10&deg;): A more uniform coordinate view of CIE 1964 measurements. It requires a selected spectrophotometer.&#10;CIE 170-2 xF yF (2&deg; and 10&deg;): Modern physiologically based observers for observer-metamerism analysis. Requires a selected spectrophotometer.&#10;MacLeod-Boynton (2&deg; and 10&deg;): Cone-response views derived from CIE 170-2 measurements. They require a selected spectrophotometer.&#10;Cone-Opponent Polar (2&deg;): Polar cone-response view dedicated to the MacLeod-Boynton Hue Circle series. It requires a selected spectrophotometer.&#10;&#10;A colorimeter and CCMX contain only tristimulus or 3x3 matrix data and cannot supply the spectra needed for these alternate observers. ArgyllCMS can derive alternate observers from certain CCSS-capable colorimeters, but PGenerator enables them only with a spectrophotometer selected to prevent unsupported meter modes. Gamut specifications and target-only presets use a stable reference projection when source spectra are unavailable." aria-label="Observer help">?</span></label>
-    <select id="meterChromaticityChart" onchange="meterOnChromaticityChartChange()">
-     <option value="cie1931_2" selected>CIE 1931 xy (2&deg;)</option>
-     <option value="cie1964_10">CIE 1964 xy (10&deg;)</option>
-     <option value="cie1976_2">CIE 1976 u&#8242;v&#8242; (2&deg;)</option>
-     <option value="cie1976_10">CIE 1976 u&#8242;v&#8242; (10&deg;)</option>
-     <option value="cie2015_2">CIE 170-2 xF yF (2&deg;)</option>
-     <option value="cie2015_10">CIE 170-2 xF yF (10&deg;)</option>
-     <option value="ciemb_2">MacLeod-Boynton lMB sMB (2&deg;)</option>
-     <option value="ciemb_10">MacLeod-Boynton lMB sMB (10&deg;)</option>
-     <option value="cieopp_2">Cone-Opponent Polar (2&deg;)</option>
-    </select>
+  <div class="meter-xyz-toggle-row meter-settings-d65-field" id="meterCustomD65ToggleWrap">
+   <span class="meter-settings-field-caption" aria-hidden="true">White Point</span>
+   <div class="meter-settings-d65-control">
+         <label class="meter-toggle meter-field-label"><input type="checkbox" id="meterCustomD65Enabled"> Custom D65 <span class="meter-help-tip" title="Use a measured or entered whitepoint for D65 target colorspaces only." aria-label="Custom D65 help">?</span></label>
+          <span class="meter-xyz-gear-wrap is-hidden">
+           <button type="button" id="meterCustomD65Gear" class="meter-xyz-gear" aria-label="Custom D65 options" aria-expanded="false" title="Custom D65 options">&#9881;</button>
+          <div class="meter-xyz-gear-popover" id="meterCustomD65GearPopover" role="dialog" aria-label="Custom D65 options">
+           <div class="field-whitepoint" id="meterTargetWhitePointField">
+            <label class="meter-field-label">Target White x / y <span class="meter-help-tip" title="Custom values update the CIE target, greyscale target white, and color analysis for D65 target colorspaces." aria-label="Target white point help">?</span></label>
+            <div class="meter-whitepoint-row">
+             <input type="number" id="meterTargetWhiteX" aria-label="Target white point x" min="0.001" max="0.999" step="0.0001" placeholder="0.3127">
+             <input type="number" id="meterTargetWhiteY" aria-label="Target white point y" min="0.001" max="0.999" step="0.0001" placeholder="0.3290">
+             <button class="btn btn-sm btn-secondary" type="button" onclick="meterUseMeasuredWhiteTarget()">Use measured values</button>
+            </div>
+           </div>
+          </div>
+         </span>
    </div>
-  	   <div class="field field-delay">
-	    <label>Pattern Delay <span class="meter-help-tip" title="Wait time after each new pattern appears, before the separate Meter Delay begins. Increase it when the display needs more time to settle after a patch change." aria-label="Pattern delay help">?</span></label>
-	    <div class="meter-inline-value">
-	     <input id="meterPatternDelay" type="text" value="0" inputmode="decimal" pattern="[0-9]*\.?[0-9]*" autocomplete="off" spellcheck="false" title="Applied after each pattern is displayed and before meter delay" aria-label="Pattern Delay in seconds" oninput="meterSecondsSyncInput(this)" onblur="this.value=meterDelayFormatSeconds(meterDelayParseSeconds(this.value,0))">
-	     <span class="meter-inline-unit">sec</span>
-	    </div>
-	   </div>
-  <div class="field field-patch">
-    <label for="meterPatchSize">Patch Size <span class="meter-help-tip" aria-hidden="true" title="Controls the measurement pattern area. Window options set the patch percentage; APL options add a background to maintain the stated average picture level." aria-label="Patch size help">?</span></label>
-    <select id="meterPatchSize">
-     <option value="2">2% Window</option>
-     <option value="5">5% Window</option>
-     <option value="10" selected>10% Window</option>
-     <option value="18">18% Window</option>
-     <option value="25">25% Window</option>
-     <option value="50">50% Window</option>
-     <option value="75">75% Window</option>
-     <option value="100">100% Full Field</option>
-     <option disabled>─── APL ───</option>
-     <option value="apl_5">5% APL (window on black)</option>
-     <option value="apl_10">10% APL (window on black)</option>
-     <option value="apl_18">18% APL (window on grey)</option>
-     <option value="apl_25">25% APL (window on grey)</option>
-     <option value="apl_50">50% APL (window on grey)</option>
-    </select>
-   </div>
+  </div>
   <div class="field field-hdr" id="meterHdrConfig" style="display:none">
     <label>HDR Roll-off</label>
     <label class="meter-toggle" title="Apply ITU-R BT.2390 tone-mapping so HDR/PQ targets model display roll-off instead of hard clipping to the selected peak">
@@ -607,31 +629,24 @@ __PG_LOGO_DARK__
      <label for="meterHdrDiffuseWhiteAuto" class="meter-toggle-label">Auto</label>
     </div>
    </div>
-  	   <div class="field field-delay">
-	    <label>Meter Delay</label>
-	    <div class="meter-inline-value">
-	     <input id="meterDelay" type="text" value="1.0" inputmode="decimal" pattern="[0-9]*\.?[0-9]*" autocomplete="off" spellcheck="false" title="Applied before each meter reading" aria-label="Meter Delay in seconds" oninput="meterDelaySyncInput(this)" onblur="this.value=meterDelayFormatSeconds(meterDelayParseSeconds(this.value,1.0))">
-	     <span class="meter-inline-unit">sec</span>
-	    </div>
-	   </div>
-  <div class="field field-refresh">
-    <label for="meterRefreshRate">Refresh Rate</label>
-    <select id="meterRefreshRate">
-     <option value="auto">Auto (meter detects)</option>
-     <option value="" selected>Match Display Setting</option>
-     <option value="23.976">23.976 Hz</option>
-     <option value="24">24 Hz</option>
-     <option value="25">25 Hz</option>
-     <option value="29.97">29.97 Hz</option>
-     <option value="30">30 Hz</option>
-     <option value="50">50 Hz</option>
-     <option value="59.94">59.94 Hz</option>
-     <option value="60">60 Hz</option>
-     <option value="100">100 Hz</option>
-     <option value="120">120 Hz</option>
-    </select>
-    <div id="meterRefreshCapabilityNote" style="display:none;font-size:.64rem;color:var(--text2);margin-top:4px">Automatic (SpyderX native); manual refresh override is not supported.</div>
-   </div>
+    </div>
+    <div class="meter-settings-target-levels">
+        <div class="meter-target-white-row">
+         <label class="meter-target-inline-label" for="meterTargetWhite">Target White <span class="meter-help-tip" aria-hidden="true" title="Sets the white-peak luminance used to anchor the top of the target EOTF curve. Use measured follows the series white reading; Measure displays white and stores a fixed value." aria-label="Target white luminance help">?</span></label>
+         <input type="number" id="meterTargetWhite" min="0" step="0.01" inputmode="decimal" title="White-peak luminance (cd/m^2) used as the top of the target EOTF curve. Disabled when 'Use measured' is checked." onchange="meterSetTargetLevels()" onkeydown="if(event.key==='Enter')this.blur()" disabled>
+         <span class="meter-inline-unit">cd/m&sup2;</span>
+         <button class="btn btn-sm btn-secondary meter-target-measure-btn" id="meterTargetWhiteMeasure" type="button" onclick="meterMeasureTargetLevel('white')" title="Display white, take one meter reading, and use its luminance as the fixed Target White">Measure</button>
+         <label class="meter-toggle-label meter-target-use-measured"><input type="checkbox" id="meterTargetWhiteUseMeasured" onchange="meterSetTargetLevels()" checked> Use measured</label>
+        </div>
+        <div class="meter-target-black-row">
+         <label class="meter-target-inline-label" for="meterTargetBlack">Target Black <span class="meter-help-tip" aria-hidden="true" title="Sets the black-floor luminance used to anchor the bottom of the target EOTF curve. Use measured follows the series black reading; Measure displays black and stores a fixed value." aria-label="Target black luminance help">?</span></label>
+         <input type="number" id="meterTargetBlack" min="0" step="0.001" inputmode="decimal" title="Black-floor luminance (cd/m^2) used as the bottom of the target EOTF curve. Disabled when 'Use measured' is checked." onchange="meterSetTargetLevels()" onkeydown="if(event.key==='Enter')this.blur()" disabled>
+         <span class="meter-inline-unit">cd/m&sup2;</span>
+         <button class="btn btn-sm btn-secondary meter-target-measure-btn" id="meterTargetBlackMeasure" type="button" onclick="meterMeasureTargetLevel('black')" title="Display black, take one meter reading, and use its luminance as the fixed Target Black">Measure</button>
+         <label class="meter-toggle-label meter-target-use-measured"><input type="checkbox" id="meterTargetBlackUseMeasured" onchange="meterSetTargetLevels()" checked> Use measured</label>
+        </div>
+    </div>
+   </section>
   </div>
 
   <!-- Series Controls -->
