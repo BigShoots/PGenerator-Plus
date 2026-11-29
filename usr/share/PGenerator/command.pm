@@ -554,9 +554,135 @@ sub apply_hdr_metadata_helper (@) {
 }
 
 ###############################################
+#        Renderer Start/Stop Serialisation    #
+###############################################
+# Lock files must not live where clean_files() deletes: once a held lock file
+# is unlinked, the next opener creates a new inode and "acquires" it while the
+# first holder still runs, so two renderer starts overlap on one CRTC (the vc4
+# driver has oopsed on exactly that). remove_files() only unlinks plain files,
+# so a subdirectory of $var_dir survives every clean.
+our $renderer_lock_timeout=120;
+sub pgen_lock_path (@) {
+ my $name=shift;
+ my $dir="$var_dir/locks";
+ mkdir($dir) if(!-d $dir);
+ return "$dir/$name";
+}
+
+# Exclusive flock on locks/$name, polled so a wedged holder cannot block the
+# caller forever. Returns the handle (closing it releases the lock), or undef
+# after $timeout seconds or when the file cannot be opened.
+sub pgen_lock_acquire (@) {
+ my ($name,$timeout)=@_;
+ require Fcntl;
+ my $path=&pgen_lock_path($name);
+ my $fh;
+ if(!open($fh,'>>',$path)) {
+  &log("Lock: cannot open $path: $!");
+  return undef;
+ }
+ my $deadline=time()+$timeout;
+ while(!flock($fh,Fcntl::LOCK_EX()|Fcntl::LOCK_NB())) {
+  if(time() >= $deadline) {
+   close($fh);
+   return undef;
+  }
+  select(undef,undef,undef,0.1);
+ }
+ return $fh;
+}
+
+# Identifies the current holder context. Lexical state is copied into every
+# new ithread and into forked children; a copy that does not match the
+# context that took the lock is not a lock this context owns.
+sub pgen_lock_owner_id () {
+ my $tid=defined(&threads::tid) ? threads->tid() : 0;
+ return "$$/$tid";
+}
+
+# The renderer lock is re-entrant within one thread (stop -> video_program_stop
+# -> start, start -> get_pattern -> load_new_pattern_file -> start) and
+# exclusive across threads and processes (each acquire is its own open file
+# description, which is what flock arbitrates).
+my $renderer_lock_fh;
+my $renderer_lock_depth=0;
+my $renderer_lock_owner="";
+sub renderer_lock () {
+ my $me=&pgen_lock_owner_id();
+ if($renderer_lock_owner ne $me) {
+  # Inherited copy (new thread or fork): dropping our duplicate descriptor
+  # does not release the original holder's lock.
+  undef $renderer_lock_fh;
+  $renderer_lock_depth=0;
+  $renderer_lock_owner=$me;
+ }
+ if($renderer_lock_depth > 0) {
+  $renderer_lock_depth++;
+  return 1;
+ }
+ my $fh=&pgen_lock_acquire("renderer.lock",$renderer_lock_timeout);
+ return 0 if(!$fh);
+ $renderer_lock_fh=$fh;
+ $renderer_lock_depth=1;
+ return 1;
+}
+
+sub renderer_unlock () {
+ return if($renderer_lock_owner ne &pgen_lock_owner_id() || $renderer_lock_depth <= 0);
+ return if(--$renderer_lock_depth > 0);
+ close($renderer_lock_fh) if($renderer_lock_fh);
+ undef $renderer_lock_fh;
+}
+
+# A child forked from a threaded daemon inherits every descriptor of every
+# thread, including locks other threads hold. flock locks belong to the open
+# file description, so such a child keeps them held after their owner closes,
+# and blocks on them itself. Long-lived non-exec children call this first.
+sub pgen_drop_inherited_locks () {
+ require POSIX;
+ (my $dir=&pgen_lock_path(""))=~s{/+$}{};
+ $dir=~s{/+}{/}g;
+ if(opendir(my $fds,"/proc/self/fd")) {
+  my @fds=grep { /^\d+$/ && $_ > 2 } readdir($fds);
+  closedir($fds);
+  for my $fd (@fds) {
+   my $target=readlink("/proc/self/fd/$fd");
+   next if(!defined $target);
+   $target=~s{/+}{/}g;
+   POSIX::close($fd) if(index($target,"$dir/") == 0);
+  }
+ }
+ undef $renderer_lock_fh;
+ $renderer_lock_depth=0;
+ $renderer_lock_owner=&pgen_lock_owner_id();
+}
+
+###############################################
 #       Pattern Generator Start Function      #
 ###############################################
+# Serialised entry point: only one renderer start or stop runs at a time, and
+# a start that finds a renderer already running (another caller won the race
+# while this one waited) does nothing instead of spawning a second one.
 sub pattern_generator_start(@) {
+ my @args=@_;
+ if(!&renderer_lock()) {
+  &log("Renderer: start refused, another start/stop still holds the renderer lock after ${renderer_lock_timeout}s");
+  return;
+ }
+ my $ok=eval {
+  if(&pattern_generator_is_running()) {
+   &log("Renderer: start skipped, a renderer is already running");
+  } else {
+   &pattern_generator_start_unlocked(@args);
+  }
+  1;
+ };
+ my $err=$@;
+ &renderer_unlock();
+ die $err if(!$ok);
+}
+
+sub pattern_generator_start_unlocked(@) {
  my $no_clean_files = shift;
  my $use_drm_override=1;
  my $has_dovi_metadata=1;
@@ -692,6 +818,18 @@ sub pattern_generator_start(@) {
 #      Pattern Generator Stop Function        #
 ###############################################
 sub pattern_generator_stop {
+ # Wait for a start in flight: killing a renderer during its DRM init is the
+ # window the start lock protects. A holder that never lets go must not wedge
+ # stop as well, so on timeout stop proceeds (killing is safe to overlap).
+ my $locked=&renderer_lock();
+ &log("Renderer: stop proceeding without the renderer lock (held for over ${renderer_lock_timeout}s)") if(!$locked);
+ my $ok=eval { &pattern_generator_stop_unlocked(); 1; };
+ my $err=$@;
+ &renderer_unlock() if($locked);
+ die $err if(!$ok);
+}
+
+sub pattern_generator_stop_unlocked {
  my $pid = "";
  &video_program_stop("$program_video_to_kill");
  &process_pid("$pattern_generator","kill");

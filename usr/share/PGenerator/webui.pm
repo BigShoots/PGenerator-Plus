@@ -1711,14 +1711,20 @@ sub webui_handle_request (@) {
          # second worker wait; last writer wins with the freshest conf.
          # The lock is released automatically when the worker exits.
          &log("WebUI: apply worker started (pid $$)");
-         my $pg_apply_lock;
+         # This fork copied every daemon thread's descriptors, including
+         # renderer locks other threads hold right now; drop them before
+         # taking any lock or this worker would wait on itself.
+         &pgen_drop_inherited_locks();
          # The daemon runs as the pgenerator user: /var/lock is not
-         # writable, so the lock lives in the daemon's own state dir.
-         if(open($pg_apply_lock,'>',"$var_dir/running/webui-apply.lock")) {
-          flock($pg_apply_lock,2);
+         # writable, so the lock lives in the daemon's own state dir, in
+         # locks/ which clean_files() (run by every renderer stop) leaves
+         # alone. Bounded wait: a wedged earlier worker must not pile up
+         # workers forever; the renderer lock still serialises the start.
+         my $pg_apply_lock=&pgen_lock_acquire("webui-apply.lock",300);
+         if($pg_apply_lock) {
           &log("WebUI: apply worker holds the restart lock (pid $$)");
          } else {
-          &log("WebUI: apply worker could not open the restart lock: $!");
+          &log("WebUI: apply worker proceeding without the restart lock (pid $$)");
          }
          # Stop first: a signal-mode change requires a full renderer
          # restart (is_hdr/eotf are baked in at renderer startup),
