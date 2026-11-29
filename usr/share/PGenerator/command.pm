@@ -1043,16 +1043,34 @@ sub wpa_cli () {
   close(CONF);
  }
  if($el[0] eq "WIFI_AP_APPLYCONF") {
-  @info=split(":",$el[1],2);
-  return &sudo("$el[0]","$info[0]","$info[1]");
+  # Colon-payload carrier (pgenerator_cmd SET_WIFI_AP_APPLYCONF:ssid:pass).
+  # Split at the LAST colon: a colon-bearing SSID survives, a colon-bearing
+  # passphrase does not (the bare wire format is ambiguous with one
+  # separator). Same defect class as #66's regex capture; the direct
+  # webui->sudo leg decodes JSON instead of splitting on colons.
+  @info=&_split_ssid_psk($el[1]);
+  return &sudo("$el[0]",$info[0],$info[1]);
  }
  return &sudo("$el[0]","$interface") if($el[0] eq "WIFI_AP_STATUS" || $el[0] eq "WIFI_AP_ENABLE" || $el[0] eq "WIFI_AP_DISABLE");
  if($el[0] eq "WIFI_APPLYCONF") {
-  @info=split(":",$el[1],2);
-  return &sudo("$el[0]","$interface","$info[0]","$info[1]");
+  # Last-colon split for the same reason as WIFI_AP_APPLYCONF above.
+  @info=&_split_ssid_psk($el[1]);
+  return &sudo("$el[0]",$interface,$info[0],$info[1]);
  }
  sleep(1);
  return "";
+}
+
+# Split a "ssid:pass" colon carrier at the LAST colon so a colon-bearing
+# SSID survives (the first-colon split truncated it at the colon). A
+# passphrase with a colon cannot be recovered on this carrier; the root
+# side re-validates (SSID required, >=8 chars), so a colon-less payload
+# yields an empty pass, not undef.
+sub _split_ssid_psk (@) {
+ my $payload=shift;
+ my $i=rindex($payload,":");
+ return ($payload,"") if($i<0);
+ return (substr($payload,0,$i),substr($payload,$i+1));
 }
 
 ###############################################
