@@ -12067,11 +12067,14 @@ function meterReadingIsSdr26LegalPeak(rd){
  return false;
 }
 
+// HLG reference display model, ITU-R BT.2100 (Table 5).
+// System gamma for a nominal peak Lw: 1.2 + 0.42*log10(Lw/1000) over the
+// 400..2000 cd/m2 range the Recommendation defines; outside it the extended
+// form from ITU-R BT.2390 (1.2 * 1.111^log2(Lw/1000)) keeps the curve going.
 function hlgOotf(maxY){
  const peak=maxY>0?maxY:1000;
  if(peak<400 || peak>2000) return 1.2*Math.pow(1.111,Math.log(peak/1000)/Math.log(2));
- if(peak>1000) return 1.2+0.42*Math.log10(peak/1000);
- return 1.2;
+ return 1.2+0.42*Math.log10(peak/1000);
 }
 
 function hlgOetf(linearLight){
@@ -12080,25 +12083,43 @@ function hlgOetf(linearLight){
  return 0.17883277*Math.log(x-0.28466892)+0.55991073;
 }
 
-function hlgEotf(stim,minY,maxY){
-	 const peak=maxY>0?maxY:1000;
-	 const black=Math.max(0,minY||0);
-	 const gamma=hlgOotf(peak);
-	 const clamped=Math.max(0,Math.min(1,stim||0));
- const a=peak-black;
- const b=Math.sqrt(3*Math.pow(Math.max(black/peak,0),1/gamma));
-	 return a*Math.pow(clamped,gamma)+b;
+// Inverse OETF: non-linear signal E' (0..1) -> normalised scene light E (0..1).
+function hlgInverseOetf(signal){
+ const v=Math.max(0,Math.min(1,signal||0));
+ if(v<=0.5) return v*v/3;
+ return (Math.exp((v-0.55991073)/0.17883277)+0.28466892)/12;
 }
 
+// Black lift applied to the signal before the inverse OETF, so signal 0 lands
+// on Lb: beta = sqrt(3*(Lb/Lw)^(1/gamma)).
+function hlgBlackLift(minY,maxY,gamma){
+ const peak=maxY>0?maxY:1000;
+ const black=Math.max(0,minY||0);
+ if(!(black>0)) return 0;
+ return Math.sqrt(3*Math.pow(black/peak,1/gamma));
+}
+
+// HLG EOTF for a neutral signal (R'=G'=B', so Y_S equals the scene light of
+// each channel): Fd = Lw * E^gamma, E = inverse OETF of the lifted signal.
+// Returns display luminance in cd/m2.
+function hlgEotf(stim,minY,maxY){
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ const clamped=Math.max(0,Math.min(1,stim||0));
+ const e=hlgInverseOetf(Math.max(0,(1-beta)*clamped+beta));
+ return peak*Math.pow(e,gamma);
+}
+
+// Inverse of hlgEotf: display luminance (cd/m2) -> signal 0..1.
 function hlgInverseEotfSignal(luminance,minY,maxY){
-	 const peak=maxY>0?maxY:1000;
-	 const black=Math.max(0,minY||0);
-	 const gamma=hlgOotf(peak);
-	 const a=peak-black;
-	 if(!(a>0)) return 0;
-	 const b=Math.sqrt(3*Math.pow(Math.max(black/peak,0),1/gamma));
-	 const normalized=(Math.max(0,luminance||0)-b)/a;
-	 return Math.max(0,Math.min(1,Math.pow(Math.max(0,normalized),1/gamma)));
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ if(!(beta<1)) return 0;
+ const e=Math.pow(Math.max(0,luminance||0)/peak,1/gamma);
+ const lifted=hlgOetf(Math.min(1,e));
+ return Math.max(0,Math.min(1,(lifted-beta)/(1-beta)));
 }
 
 function hlgSignalToDisplayLinear(stim,minY,maxY){
