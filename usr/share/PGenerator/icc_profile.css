@@ -18,7 +18,7 @@ body.layout-desktop #meterIccWorkspaceCard .meter-icc-dialog-title{display:none}
 .meter-icc-help[data-tip]:not([data-tip=""]):hover::after,.meter-icc-help[data-tip]:not([data-tip=""]):focus::after{content:attr(data-tip);position:absolute;left:50%;bottom:calc(100% + 8px);transform:translateX(-50%);z-index:10030;width:max-content;max-width:min(360px,80vw);box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--panel);color:var(--text);font-size:.7rem;font-weight:400;line-height:1.4;white-space:normal;text-transform:none;letter-spacing:0;box-shadow:0 5px 18px rgba(0,0,0,.35);pointer-events:none}
 .meter-icc-review-panel{grid-column:1/-1}
 .meter-icc-finish-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
-.meter-icc-panel{min-width:0;padding:14px;background:var(--surface-inset);border:1px solid var(--border);border-radius:8px}
+.meter-icc-panel{min-width:0;padding:14px;background:var(--surface-inset);border-radius:8px}
 .meter-icc-panel h3{font-size:.8rem;color:var(--text);margin:0 0 4px}
 .meter-icc-section-intro{margin:0 0 12px;font-size:.7rem;color:var(--text2);line-height:1.45}
 .meter-icc-step{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;margin-right:7px;border-radius:50%;background:rgba(91,127,255,.18);color:var(--accent);font-size:.68rem;font-weight:700;vertical-align:middle}
