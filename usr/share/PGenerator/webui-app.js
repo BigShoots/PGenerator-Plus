@@ -5009,7 +5009,41 @@ function meterReadingGammaAnalysisIre(reading){
   }
   if(analysis!=null) return analysis;
  }
- return meterReadingAnalysisIre(reading);
+ const analysis=meterReadingAnalysisIre(reading);
+ // SDR greyscale: measure against the signal that was actually sent, which
+ // is what the target line uses (meterGreyTargetSignal decodes the code).
+ // On the nominal slot a display exactly on a 2.2 target read 2.186 at
+ // 8-bit Limited 50%, because code 126 is 50.228% and not 50%. Explicitly
+ // stamped readings, custom greyscale (meterGreyTargetSignal returns its
+ // stimulus) and headroom/LG-scale runs keep the slot.
+ if(analysis>0&&reading.analysis_ire==null&&reading.target_ire==null
+    &&meterReadingIsGreyscale(reading)&&!meterGammaHasHeadroomAnchor()&&!meterGammaRunHasLgCodeScale()){
+  const signal=meterGreyTargetSignal(analysis,reading.r_code!=null?reading.r_code:reading.r);
+  // Quantisation and 8-to-10-bit reconciliation move a code at most about
+  // 0.5% from its slot. Anything further is a code on a different scale
+  // (e.g. 10-bit codes read back at 8 bit after a depth change), where the
+  // slot is the better estimate.
+  if(signal>0&&Math.abs(signal*100-analysis)<=0.5) return signal*100;
+ }
+ return analysis;
+}
+
+// LG AutoCal 26 / LG 21-point runs decode their codes on their own scale
+// (legal 109, or 16..255), which only matches that run's target line, and
+// their 105/109 steps arrive last. Their measured gamma stays on the slot so
+// it does not jump when those steps land.
+function meterGammaRunHasLgCodeScale(){
+ const context=(typeof meterActiveCalibrationTargetContext!=='undefined')?meterActiveCalibrationTargetContext:null;
+ if(context) return context.caller_policy==='browser_chart'
+  &&(context.headroom_strategy==='extended_sdr'||context.headroom_strategy==='lg_sdr26_ladder');
+ return typeof meterGreyAllowsHeadroomTargets==='function'&&!!meterGreyAllowsHeadroomTargets();
+}
+
+// The signal level a printed (report / CSV) gamma divides by. SDR follows the
+// chart; HDR keeps the nominal level it has always printed.
+function meterPrintedGammaIre(reading,nominal){
+ if(meterChartIsDv()||meterChartIsHdr()||meterChartIsHlg()) return nominal;
+ return meterReadingGammaAnalysisIre(reading)||nominal;
 }
 
 function meterGreyChartStimulusIre(item){
@@ -8992,7 +9026,7 @@ function meterEnsureDeltaECache(readings){
 // when ire<=0.
 function meterPerChannelGamma(reading, whiteReading, ire, prevReading){
  if(!reading||!whiteReading||!(ire>0)) return {r:null,g:null,b:null};
- const analysisIre=((meterChartIsDv()||meterChartIsHdr()||meterChartIsHlg())&&meterReadingIsGreyscale(reading))?(meterReadingGammaAnalysisIre(reading)||ire):ire;
+ const analysisIre=meterReadingIsGreyscale(reading)?(meterReadingGammaAnalysisIre(reading)||ire):ire;
  const readingXYZ=meterReadingXYZ(reading);
  const whiteXYZ=meterReadingXYZ(whiteReading);
  const prevXYZ=prevReading?meterReadingXYZ(prevReading):null;
@@ -10855,14 +10889,20 @@ function meterLiveRgbData(reading){
 
 // Shared IRE->signal-fraction convention for every per-point gamma metric, so
 // the measured and target lines can never disagree about the divisor.
-function meterGammaSignalFraction(ire){
- let _gammaHasHeadroomAnchor=false;
+function meterGammaHasHeadroomAnchor(){
  try{
   const _gl=Array.isArray(meterReadings)?meterReadings:[];
-  _gammaHasHeadroomAnchor=_gl.some(function(rd){return rd&&(typeof meterReadingIsGreyscale!=='function'||meterReadingIsGreyscale(rd))&&Number(rd.ire)>100.5;});
+  return _gl.some(function(rd){return rd&&(typeof meterReadingIsGreyscale!=='function'||meterReadingIsGreyscale(rd))&&Number(rd.ire)>100.5;});
  }catch(e){}
- const fracBase=((typeof meterChartSignalMode==='function'&&meterChartSignalMode()==='sdr')&&_gammaHasHeadroomAnchor)?109:100;
- return (ire>1)?(ire/fracBase):ire;
+ return false;
+}
+
+// ire is always a percentage, including values at or below 1. Reading those
+// as fractions dropped the 1% step entirely (1 -> signal 1.0, no gamma) and
+// turned 0.913% (code 18 at 8-bit Limited) into a 91.3% signal.
+function meterGammaSignalFraction(ire){
+ const fracBase=((typeof meterChartSignalMode==='function'&&meterChartSignalMode()==='sdr')&&meterGammaHasHeadroomAnchor())?109:100;
+ return ire/fracBase;
 }
 
 function effectiveGamma(Y,Yw,ire,prevY,prevIre){
@@ -10890,7 +10930,7 @@ function effectiveGamma(Y,Yw,ire,prevY,prevIre){
 function effectiveGammaTopSlope(Y,Yw,ire,prevY,prevIre){
  const g=effectiveGamma(Y,Yw,ire);
  if(g!=null&&isFinite(g)) return g;
- const prevFrac=(prevIre>1)?(prevIre/100):prevIre;
+ const prevFrac=prevIre/100;
  if(prevY>0 && Yw>0 && prevFrac>0 && prevFrac<0.999999){
   const gTop=Math.log(prevY/Yw)/Math.log(prevFrac);
   return isFinite(gTop)?gTop:null;

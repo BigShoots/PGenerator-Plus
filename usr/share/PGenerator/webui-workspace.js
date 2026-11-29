@@ -19879,7 +19879,7 @@ function meterReportChartFigures(){
     ['R','G','B'].forEach(ch=>{const dev=Math.abs((bal[ch]||0)-100);if(Number.isFinite(dev))maxDev=maxDev==null?dev:Math.max(maxDev,dev);});
    }
    if(!meterGammaExcludedAtClip(rd.ire,clipOnset)){
-    const g=effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,rd.ire);
+    const g=effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,meterPrintedGammaIre(rd,rd.ire));
     if(g!=null&&isFinite(g)){gammaSum+=g;gammaCount++;}
    }
   });
@@ -19994,7 +19994,7 @@ function meterBuildGreyscaleReportTable(){
  gs.forEach(rd=>{
   const bal=white?rgbBalance(rd,white,greyMode,Lb):{R:100,G:100,B:100};
   const atClip=meterGammaExcludedAtClip(rd.ire,clipOnset);
-  const gamma=atClip?null:effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,rd.ire);
+  const gamma=atClip?null:effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,meterPrintedGammaIre(rd,rd.ire));
   let de='--';
   // Do not force 0.00 for a Y=0 reading: meterColorDeltaE2000 scores a
   // measured black against a lit target itself (still 0 against a black
@@ -20711,7 +20711,7 @@ function meterExportCSV(){
    }
   }
   const ire=csvIre(rd);
-  const g=(colorSeries||meterGammaExcludedAtClip(ire,csvClipOnset))?null:effectiveGamma(rd.luminance,Lw,ire);
+  const g=(colorSeries||meterGammaExcludedAtClip(ire,csvClipOnset))?null:effectiveGamma(rd.luminance,Lw,meterPrintedGammaIre(rd,ire));
   // Reuse the exact RGB analysis shown by the live WebUI so neutral color
   // patches export the same 100-centered greyscale balance as the chart.
   const bal=whiteR?(colorSeries?meterLiveRgbData(rd):rgbBalance(rd,whiteR,greyMode,Lb)):{R:100,G:100,B:100};
