@@ -1122,24 +1122,27 @@ sub set_net_to_use(@) {
 ###############################################
 #       Open iptables For LS Function         #
 ###############################################
+# Both values come from a LightSpace discovery broadcast (any LAN host can
+# send one) and become iptables arguments run as root. Only a dotted IPv4
+# address and a decimal port 1-65535 are allowed through.
+sub ls_iptables_args_ok(@) {
+ my ($ip_ls,$port_ls)=@_;
+ return 0 if(!defined $ip_ls || !defined $port_ls);
+ return 0 if($ip_ls!~/\A([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\z/);
+ return 0 if(grep { $_>255 } ($1,$2,$3,$4));
+ return 0 if($port_ls!~/\A[0-9]{1,5}\z/ || $port_ls<1 || $port_ls>65535);
+ return 1;
+}
+
 sub open_iptables_for_ls(@) {
  my $ip_ls=$ARGV[1];
  my $port_ls=$ARGV[2];
- my ($found,$ip_is_not_local) = (0,0);
- # validation
- return "" if($ip_ls eq "" || $port_ls eq "");
- open(IP,"$ip route get $ip_ls|");
- while(<IP>) {
-  if(/ via /) {
-   $ip_is_not_local=1;
-   last;
-  }
- }
- close(IP);
- return "" if($ip_is_not_local);
- system("$iptables -C OUTPUT -p tcp -d $ip_ls --dport $port_ls -j ACCEPT 2>/dev/null");
- return if(!$?);
- system("$iptables -I OUTPUT -p tcp -d $ip_ls/32 --dport $port_ls -j ACCEPT");
+ return "" if(!&ls_iptables_args_ok($ip_ls,$port_ls));
+ $port_ls+=0;
+ # argv lists only from here on: nothing is parsed by a shell.
+ return "" if(&pgen_capture($ip,"route","get",$ip_ls)=~/ via /);
+ return if(&pgen_system_quiet($iptables,"-C","OUTPUT","-p","tcp","-d",$ip_ls,"--dport",$port_ls,"-j","ACCEPT")==0);
+ system($iptables,"-I","OUTPUT","-p","tcp","-d","$ip_ls/32","--dport",$port_ls,"-j","ACCEPT");
 }
 
 ###############################################
