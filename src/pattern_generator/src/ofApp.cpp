@@ -196,7 +196,8 @@ void ofApp::update(){
   p_name=m_name="";
   source_max=255;
   n_draw[frame]=0;
-  ofApp::log("\n\n");   
+  int dropped_frames=0, dropped_draws=0;
+  ofApp::log("\n\n");
   ofApp::log("***********************************");
   ofApp::log("*             Open File           *");
   ofApp::log("***********************************");
@@ -272,29 +273,47 @@ void ofApp::update(){
 	if(el[0] == "SOURCE_RANGE") {
 	 source_range=(el[1] == "LIMITED") ? 1 : 0;
 	}
+   // The frame tables hold MAX_FRAMES frames of MAX_DRAWS_PER_FRAME draws.
+   // Once MAX_FRAMES frames are closed, frame == MAX_FRAMES and every later
+   // frame line is dropped; a draw past the per-frame limit is dropped too.
    if(el[0] == "FRAME_NAME") {
     name=el[1];
-    arr_name[frame]=name;
+    if(frame < MAX_FRAMES)
+     arr_name[frame]=name;
    }
    if(el[0] == "FRAME") {
     int seconds=0; // malformed: zero, but the frame still closes
     pattern_int_field(el[0], el[1], seconds);
-    arr_frame_time[frame]=seconds*1000;
-    frame++;
-    n_draw[frame]=0;
+    if(frame < MAX_FRAMES) {
+     arr_frame_time[frame]=seconds*1000;
+     frame++;
+     if(frame < MAX_FRAMES)
+      n_draw[frame]=0;
+    } else
+     dropped_frames++;
    }
    if(el[0] == "FRAME_DURATION") {
     int seconds;
-    if(pattern_int_field(el[0], el[1], seconds))
+    if(pattern_int_field(el[0], el[1], seconds) && frame < MAX_FRAMES)
      arr_frame_duration[frame]=seconds*1000;
    }
    if(el[0] == "END") {
-    ofApp::set_values();
-    n_draw[frame]++;
+    if(frame < MAX_FRAMES && n_draw[frame] < MAX_DRAWS_PER_FRAME) {
+     ofApp::set_values();
+     n_draw[frame]++;
+    } else
+     dropped_draws++;
     dim1=dim2=0;
 	source_range=0;
    }
   }
+  if(dropped_frames)
+   ofLogWarning("ofApp") << "Pattern file: " << dropped_frames
+    << " FRAME lines past the " << static_cast<int>(MAX_FRAMES) << "-frame limit ignored";
+  if(dropped_draws)
+   ofLogWarning("ofApp") << "Pattern file: " << dropped_draws
+    << " draws past the frame limit or the " << static_cast<int>(MAX_DRAWS_PER_FRAME)
+    << "-draws-per-frame limit ignored";
 
  }
   /* Start Patch RPI P4 */
@@ -338,8 +357,14 @@ void ofApp::update(){
 void ofApp::draw(){
  if(entered == 0)
   return;
+ // The frame index and draw count both index the fixed frame tables.
+ if(i < 0 || i >= MAX_FRAMES)
+  i=0;
+ int draws=n_draw[i];
+ if(draws > MAX_DRAWS_PER_FRAME)
+  draws=MAX_DRAWS_PER_FRAME;
  restoreBackground();
- for(to_draw=0;to_draw<n_draw[i];to_draw++) {
+ for(to_draw=0;to_draw<draws;to_draw++) {
   char buffer[255];
   snprintf(buffer, sizeof(buffer),"Doing the frame %d and the Draw %d",i,to_draw);
   ofApp::log(buffer);
@@ -424,7 +449,8 @@ void ofApp::draw(){
 //	dovi_rpu_inject();
 //ofApp::dovi_dump();
 //	ofApp::dovi_metadata_inject(ofxRPI4Window::bit_depth);
-	if( img.isAllocated() ){
+	// to_draw is one past the last draw here, so a full frame has no slot.
+	if( img.isAllocated() && to_draw < MAX_DRAWS_PER_FRAME ){
  
 	  img.draw(arr_posx[i][to_draw],arr_posy[i][to_draw],arr_dim1[i][to_draw],arr_dim2[i][to_draw]);
 	}
@@ -481,6 +507,9 @@ void ofApp::set_values () {
  if(draw_type == "TRIANGLE")  draw_num=3;
  if(draw_type == "TEXT")      draw_num=4;
  if(draw_type == "IMAGE")     draw_num=5;
+ // update() only calls this with a free slot; never write outside the tables.
+ if(frame < 0 || frame >= MAX_FRAMES || n_draw[frame] < 0 || n_draw[frame] >= MAX_DRAWS_PER_FRAME)
+  return;
  arr_text[frame][n_draw[frame]]=text_to_write;
  arr_red[frame][n_draw[frame]]=red;
  arr_green[frame][n_draw[frame]]=green;
