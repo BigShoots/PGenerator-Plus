@@ -5401,7 +5401,6 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	    $extra.=",\"series_type\":\"greyscale\",\"signal_r_pct\":$r_stim,\"signal_g_pct\":$g_stim,\"signal_b_pct\":$b_stim";
 	    $extra.=",\"final_white_refresh\":true" if($points==21 && !$lg_greyscale_21 && !$lg_autocal_26 && abs($v-100)<0.001);
 	    $extra.=",\"analysis_ire\":$analysis_ire,\"target_ire\":$analysis_ire,\"transport_stimulus\":$stim" if($points==21 && $lg_greyscale_21);
-		    $extra.=",\"input_max\":1023" if($lg_autocal_26_codes);
 		    $extra.=",\"input_max\":4095" if($dv_series && $dv_series_code_bits == 12);
 		    # HDR10 26pt: input_max follows max_bpc. 10 → input_max=1023 (10-bit codes);
 		    # 8 → input_max=255 (8-bit codes; matches the 1.6 WORKING
@@ -5409,15 +5408,17 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 		    # read input_max to decide the scale-on-the-wire conversion.
 		    $extra.=",\"input_max\":1023" if($lg_hdr20_codes && $_hdr20_bits == 10);
 		    $extra.=",\"input_max\":255" if($lg_hdr20_codes && $_hdr20_bits == 8);
-		    # Standard SDR / HDR10 / HLG / extended-SDR / legal-SDR-DDC greyscale:
-		    # stamp the bit-depth-aware input_max ($series_input_max, sampled
-		    # from the helper above) so meter_series.sh + pattern_request_body
-		    # dispatch a bit-perfect pattern. Mutually exclusive with the
-		    # autocal-26 / DV / HDR20 stamps above; this branch only fires
-		    # when none of those are active. Two-point steps need the same
+		    # Standard SDR / HDR10 / HLG / extended-SDR / legal-SDR-DDC greyscale
+		    # and the SDR LG AutoCal 26-point ladder: stamp the bit-depth-aware
+		    # input_max ($series_input_max, sampled from the same code policy
+		    # that produced r/g/b) so meter_series.sh + pattern_request_body
+		    # dispatch a bit-perfect pattern. The AutoCal 26 codes are 8-bit
+		    # whenever max_bpc is 8; a fixed 1023 there made the renderer
+		    # rescale legal white 235 down to ~58. Mutually exclusive with the
+		    # DV / HDR20 stamps above. Two-point steps need the same
 		    # explicit input_max: without it the Companion path treated HDR
 		    # codes such as 307 as 8-bit and clamped the low patch to white.
-		    if(!$lg_autocal_26_codes && !$dv_series && !$lg_hdr20_codes) {
+		    if(!$dv_series && !$lg_hdr20_codes) {
 		     $extra.=",\"input_max\":$series_input_max";
 		    }
 		    if($lg_autocal_26_codes) {
