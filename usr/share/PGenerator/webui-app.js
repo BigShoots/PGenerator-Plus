@@ -1013,6 +1013,21 @@ function applyMeterTargetGammaDefault(force){
  meterSyncTargetGammaControl();
 }
 
+// The DV transport carries its own format, depth and range (standard: RGB
+// 8/10 bpc full; LLDV: YCbCr 4:2:2 12 bpc limited); move them with it.
+(function(){
+ const transportSel=document.getElementById('dv_transport');
+ if(!transportSel) return;
+ transportSel.addEventListener('change',function(){
+  if(getVal('signal_mode')!=='dv') return;
+  const t=dvTransportDefaults(getVal('dv_transport'));
+  setVal('dv_interface',t.dv_interface);
+  setVal('color_format',t.color_format);
+  setVal('max_bpc',t.dv_transport==='lldv'?t.max_bpc:dvRgbMaxBpc(config&&config.max_bpc));
+  setVal('rgb_quant_range',t.rgb_quant_range);
+  updateDropdowns();
+ });
+})();
 document.getElementById('signal_mode').addEventListener('change',function(){
  const sm=this.value;
  // Set sensible defaults per mode. Users can still adjust the fields after

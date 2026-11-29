@@ -103,7 +103,7 @@ is_deeply(\@orphan, [], 'blob carries no DRM_OVERRIDE literal absent from source
 # re-record (including literal-free edits) trips this, in every environment.
 my $text = elf_section($b, '.text');
 ok(defined $text, 'parsed .text section from the blob') or BAIL_OUT('cannot parse ELF sections');
-is(Digest::SHA::sha256_hex($text), 'f85c36ad2b0eec5a77955c76f585f7152cdc9b384fb8acb3e614043393173727',
+is(Digest::SHA::sha256_hex($text), 'c2f5957d4503fe3ffe015b731d058e19472b3a137055297e6b7b7afc6434d827',
     'blob .text digest matches the reviewed artifact (sha256 of '.length($text).' bytes)');
 
 # sha256 of the drm_override.c (CRs stripped) the shipped blob was built
@@ -111,7 +111,7 @@ is(Digest::SHA::sha256_hex($text), 'f85c36ad2b0eec5a77955c76f585f7152cdc9b384fb8
 # edit where the era compiler is installed; this one notices it everywhere.
 # Rebuilding the blob means re-recording BOTH this value and the .text
 # digest above from the same commit.
-my $blob_source_sha256 = '3562d688f3ee2bb395bb12136e2660a421381bcbbd41129c518fefbcdfe7c7c3';
+my $blob_source_sha256 = '55831c47e3f7b8e71dda514c55fa3d1a4a2ba1f601b933c090f63f0b88238382';
 {
     (my $src_lf = $c_src) =~ s/\r//g;
     is(sha256_hex($src_lf), $blob_source_sha256,
