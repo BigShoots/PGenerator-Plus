@@ -16331,7 +16331,10 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 				#
 				# The re-upload above is still required: the revert only restored
 				# $current_dpg in memory, so without it the TV keeps the overshoot.
-				my $_tl_restore=$is_white ? luminance($last_reading) : target_luminance_for_step($white_ref,$rs,"2.2","hdr10",undef);
+				# White is graded against its own Y, and the reading charted below is
+				# $best_reading, so take the target from that reading rather than from
+				# the discarded last measurement.
+				my $_tl_restore=$is_white ? luminance(ref($best_reading) eq "HASH" ? $best_reading : $last_reading) : target_luminance_for_step($white_ref,$rs,"2.2","hdr10",undef);
 				$_tl_restore=$white_ref if(!(defined($_tl_restore) && $_tl_restore+0 > 0));
 				my $_restored_de=$best_de+0;
 				my $_restored_ok=0;
@@ -16847,6 +16850,21 @@ sub lg_autocal_26_commit_sdr_1d_dpg_single_socket {
 # Args: ($config,$state,$rs,$idx,$label,$budget,$white_ref,$target_x,$target_y,$picture_mode,$current_dpg_ref,\@done_ref,$state_ref)
 # Returns: ($converged,$last_reading,$final_dpg). On a fatal precondition
 # returns (undef, undef, undef) and sets $state->{message} to the error.
+# Seed for the SDR26 DPG damping gamma. The lg_autocal_sdr26_dpg_initial_gamma
+# config key overrides the 2.2 default; an unset or non-numeric value keeps
+# 2.2, and the result is held to [1.5, 3.0] like the running estimate.
+sub lg_autocal_sdr26_dpg_initial_gamma {
+ my ($config)=@_;
+ my $gamma=2.2;
+ if(ref($config) eq "HASH") {
+  my $v=$config->{"lg_autocal_sdr26_dpg_initial_gamma"};
+  $gamma=$v+0 if(defined($v) && $v=~/^\s*[+-]?(?:\d+\.?\d*|\.\d+)\s*$/);
+ }
+ $gamma=1.5 if($gamma < 1.5);
+ $gamma=3.0 if($gamma > 3.0);
+ return $gamma;
+}
+
 sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
  my ($config,$state,$rs,$idx,$label,$budget,$white_ref,$target_x,$target_y,$picture_mode,$current_dpg_ref,$done_ref,$cal_active_in)=@_;
  my $converged=0;
@@ -16994,10 +17012,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
  # (panel's gamma > 2.2 due to gamma-2.2 EOTF + ABL).
  # The same EMA blend + [1.5, 3.0] clamp logic as HDR, with the 2.2
  # target_gamma as the seed value (vs HDR's ST.2084/PQ seed).
- my $gamma_effective=2.2;
- $gamma_effective=defined($config->{"lg_autocal_sdr26_dpg_initial_gamma"}) ? ($config->{"lg_autocal_sdr26_dpg_initial_gamma"}+0) : 2.2 if(!defined($gamma_effective));
- $gamma_effective=1.5 if($gamma_effective+0 < 1.5);
- $gamma_effective=3.0 if($gamma_effective+0 > 3.0);
+ my $gamma_effective=lg_autocal_sdr26_dpg_initial_gamma($config);
  # DPG Y/dpg_*_prev: per-iter tracking for the log-log slope. Saved AFTER
  # each read but BEFORE the next iter's build, so iter N+1 can compute
  # the slope from iter N's read.
@@ -17822,14 +17837,18 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
    # uses its own measured Y; body uses the 2.2 curve via white_ref + black_y).
    my $_is_legal_peak_restore=lg_autocal_sdr26_dpg_is_peak_ire($_anchor_ire) ? 1 : 0;
    my $_sdr26_tg_restore=defined($config->{"target_gamma"}) ? $config->{"target_gamma"} : "bt1886";
+   # The legal peak is graded against its own Y; use the reading that is
+   # charted and returned below ($best_reading), not the discarded last one.
    my $_tl_restore=$_is_legal_peak_restore
-    ? luminance($last_reading)
+    ? luminance(ref($best_reading) eq "HASH" ? $best_reading : $last_reading)
     : lg_autocal_26_sdr26_dpg_compute_target($white_ref,$rs,$black_y,$_sdr26_tg_restore);
    $_tl_restore=$white_ref if(!(defined($_tl_restore) && $_tl_restore+0 > 0));
    my $_restored_de=$best_de+0;
    my $_restored_ok=0;
    if(ref($best_reading) eq "HASH") {
     my $arr={ %{$best_reading} };
+    # Hand the restored reading back to the caller as this anchor's result.
+    $last_reading=$arr;
     annotate_reading_target($arr,($_is_legal_peak_restore ? $_tl_restore : $white_ref),$_tl_restore,$target_x,$target_y);
     $state->{"readings"}=merge_reading($state->{"readings"},$arr) if(ref($state) eq "HASH");
     $_restored_ok=1;
@@ -21616,7 +21635,9 @@ sub committed_state_polish {
   my $best_reading=clone_picture($reading);
   my $best_de=$de;
   my $best_lum_pct=$lum_pct;
-  my $best_pair_reading=clone_picture($committed_pair_reading) if(ref($committed_pair_reading) eq "HASH");
+  # Plain conditional, not "my ... if": a declaration with a statement
+  # modifier can keep the value from an earlier call when the test is false.
+  my $best_pair_reading=(ref($committed_pair_reading) eq "HASH") ? clone_picture($committed_pair_reading) : undef;
   my $best_pair_de=$committed_pair_de;
   my $best_pair_lum_pct=$committed_pair_lum_pct;
   my $best_pair_target_step_y=$committed_pair_target_step_y;

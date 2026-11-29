@@ -4592,7 +4592,9 @@ sub webui_meter_series_start (@) {
  $pattern_signal_range=$1 if($body=~/"pattern_signal_range"\s*:\s*"?(\d+)"?/);
  my $transport_signal_range="";
  $transport_signal_range=$1 if($body=~/"transport_signal_range"\s*:\s*"?(\d+)"?/);
- my $series_color_format=0;
+ # Left empty when the request omits it, so the conf fallback below (which
+ # tests for "") can fill it in.
+ my $series_color_format="";
  $series_color_format=$1 if($body=~/"color_format"\s*:\s*"?(\d+)"?/);
 my $patch_insert=0;
 $patch_insert=1 if($body=~/"patch_insert"\s*:\s*true/i);
@@ -4736,7 +4738,7 @@ $target_gamut="" unless($target_gamut eq "bt709" || $target_gamut eq "bt2020" ||
   my $_lb_bpc=(defined $pgenerator_conf{"max_bpc"} && $pgenerator_conf{"max_bpc"} ne "") ? int($pgenerator_conf{"max_bpc"}) : 10;
   $_lb_bpc=10 if($_lb_bpc != 8 && $_lb_bpc != 12);
   my $_lb_input_max=($_lb_bpc == 8) ? 255 : (($_lb_bpc == 12) ? 4095 : 1023);
-  my $_lb_cf=$series_color_format ne "" ? int($series_color_format) : (int($pgenerator_conf{"color_format"} || 1));
+  my $_lb_cf=$series_color_format ne "" ? int($series_color_format) : (int($pgenerator_conf{"color_format"} || 0));
   # Default the cache-key range to FULL (2) when the request omits
   # transport_signal_range. The legacy default of 1 (limited) silently
   # bifurcated the cache between limited and full reads, so a full read
@@ -4914,6 +4916,11 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   }
   return $v**$target_gamma_exp_resolved;
  };
+ # Declared ahead of the closure below so it captures this lexical; it is
+ # assigned once the series range is known. Declaring it after the closure
+ # left the closure reading an unrelated (always undef) package variable,
+ # so the Limited YCbCr 109 divisor was never applied.
+ my $greyscale_patch_limited;
  my $lg_autocal_26_target_yn_for_stimulus=sub {
   my ($stimulus)=@_;
   return 0 if(!defined $stimulus);
@@ -4951,15 +4958,15 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   return '{"status":"error","message":"Previous meter series is still stopping"}';
  }
 
- my $series_colorimetry=2;
+ my $series_colorimetry="";
  $series_colorimetry=$1 if($body=~/"colorimetry"\s*:\s*"?(\d+)"?/);
  $series_colorimetry=int($pgenerator_conf{"colorimetry"} || 2) if($series_colorimetry eq "");
- my $series_primaries=0;
+ my $series_primaries="";
  $series_primaries=$1 if($body=~/"primaries"\s*:\s*"?(\d+)"?/);
  $series_primaries=int($pgenerator_conf{"primaries"} || 0) if($series_primaries eq "");
  $series_color_format=int($pgenerator_conf{"color_format"} || 0) if($series_color_format eq "");
  my $patch_limited=(int($signal_range)==1) ? 1 : 0;
- my $greyscale_patch_limited=$patch_limited;
+ $greyscale_patch_limited=$patch_limited;
  if($type eq "greyscale" && $signal_mode eq "sdr" && $pattern_signal_range=~/^[12]$/) {
   $greyscale_patch_limited=(int($pattern_signal_range)==1) ? 1 : 0;
  }
@@ -5401,7 +5408,6 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	    $extra.=",\"series_type\":\"greyscale\",\"signal_r_pct\":$r_stim,\"signal_g_pct\":$g_stim,\"signal_b_pct\":$b_stim";
 	    $extra.=",\"final_white_refresh\":true" if($points==21 && !$lg_greyscale_21 && !$lg_autocal_26 && abs($v-100)<0.001);
 	    $extra.=",\"analysis_ire\":$analysis_ire,\"target_ire\":$analysis_ire,\"transport_stimulus\":$stim" if($points==21 && $lg_greyscale_21);
-		    $extra.=",\"input_max\":1023" if($lg_autocal_26_codes);
 		    $extra.=",\"input_max\":4095" if($dv_series && $dv_series_code_bits == 12);
 		    # HDR10 26pt: input_max follows max_bpc. 10 → input_max=1023 (10-bit codes);
 		    # 8 → input_max=255 (8-bit codes; matches the 1.6 WORKING
@@ -5409,15 +5415,17 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 		    # read input_max to decide the scale-on-the-wire conversion.
 		    $extra.=",\"input_max\":1023" if($lg_hdr20_codes && $_hdr20_bits == 10);
 		    $extra.=",\"input_max\":255" if($lg_hdr20_codes && $_hdr20_bits == 8);
-		    # Standard SDR / HDR10 / HLG / extended-SDR / legal-SDR-DDC greyscale:
-		    # stamp the bit-depth-aware input_max ($series_input_max, sampled
-		    # from the helper above) so meter_series.sh + pattern_request_body
-		    # dispatch a bit-perfect pattern. Mutually exclusive with the
-		    # autocal-26 / DV / HDR20 stamps above; this branch only fires
-		    # when none of those are active. Two-point steps need the same
+		    # Standard SDR / HDR10 / HLG / extended-SDR / legal-SDR-DDC greyscale
+		    # and the SDR LG AutoCal 26-point ladder: stamp the bit-depth-aware
+		    # input_max ($series_input_max, sampled from the same code policy
+		    # that produced r/g/b) so meter_series.sh + pattern_request_body
+		    # dispatch a bit-perfect pattern. The AutoCal 26 codes are 8-bit
+		    # whenever max_bpc is 8; a fixed 1023 there made the renderer
+		    # rescale legal white 235 down to ~58. Mutually exclusive with the
+		    # DV / HDR20 stamps above. Two-point steps need the same
 		    # explicit input_max: without it the Companion path treated HDR
 		    # codes such as 307 as 8-bit and clamped the low patch to white.
-		    if(!$lg_autocal_26_codes && !$dv_series && !$lg_hdr20_codes) {
+		    if(!$dv_series && !$lg_hdr20_codes) {
 		     $extra.=",\"input_max\":$series_input_max";
 		    }
 		    if($lg_autocal_26_codes) {
