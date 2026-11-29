@@ -35,6 +35,10 @@
 
 class ofApp : public ofBaseApp{
  public:
+  // Capacity of the per-frame tables filled from the pattern file. Lines past
+  // either limit are dropped at load time (see update()).
+  static const int MAX_FRAMES=2048;
+  static const int MAX_DRAWS_PER_FRAME=2048;
   char path[100]="/var/lib/PGenerator/operations.txt";
   char DOLOG[100]="/var/log/PGenerator/DOLOG";
   char save_frame_file[100]="/var/lib/PGenerator/save";
@@ -49,9 +53,9 @@ class ofApp : public ofBaseApp{
   ofFbo fbo8;
   ofFbo fbo10;
   ofFbo fbo_dovi;
-  int arr_bits[2048][2048];
-  int arr_source_max[2048][2048];
-  int arr_source_range[2048][2048];
+  int arr_bits[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_source_max[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_source_range[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
   int bits;
   int source_max=255;
   int source_range=0;
@@ -74,7 +78,7 @@ class ofApp : public ofBaseApp{
   std::string name;
   std::string m_name;
   std::string text_to_write;
-  std::string arr_text[2048][2048];
+  std::string arr_text[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
   std::string img_file;
   int save_images=0;
   int position_x;
@@ -89,23 +93,23 @@ class ofApp : public ofBaseApp{
   unsigned long long last_frame_time;
   int to_draw;
   int position_y;
-  int arr_resolution[2048][2048];
-  std::string arr_image[2048][2048];
-  int arr_rotate[2048][2048];
-  int arr_draw[2048][2048];
-  std::string arr_name[2048];
-  int arr_red[2048][2048];
-  int arr_green[2048][2048];
-  int arr_blue[2048][2048];
-  int arr_redbg[2048][2048];
-  int arr_greenbg[2048][2048];
-  int arr_bluebg[2048][2048];
-  int arr_dim1[2048][2048];
-  int arr_dim2[2048][2048];
-  int arr_posx[2048][2048];
-  int arr_posy[2048][2048];
-  unsigned long long arr_frame_time[2048];
-  unsigned long long arr_frame_duration[2048];
+  int arr_resolution[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  std::string arr_image[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_rotate[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_draw[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  std::string arr_name[MAX_FRAMES];
+  int arr_red[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_green[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_blue[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_redbg[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_greenbg[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_bluebg[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_dim1[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_dim2[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_posx[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_posy[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  unsigned long long arr_frame_time[MAX_FRAMES];
+  unsigned long long arr_frame_duration[MAX_FRAMES];
   int dim1;
   int dim2;
   int width;
@@ -119,7 +123,7 @@ class ofApp : public ofBaseApp{
   int blueb;
   int duration;
   int frame;
-  int n_draw[2048];
+  int n_draw[MAX_FRAMES];
   int frame_to_draw;
   ofVideoPlayer myPlayer;
   void setup();

@@ -65,6 +65,7 @@ struct Image {
 };
 class ofApp {
 public:
+    static const int MAX_FRAMES = 8, MAX_DRAWS_PER_FRAME = 8;
     string tmp_dir, path, p_name, m_name, draw_type, text_to_write, img_file, name;
     string previous_image, previous_draw_type, image_save, movie_name;
     int i = 0, frame = 0, frame_to_draw = 0, entered = 0, open_file = 1;
