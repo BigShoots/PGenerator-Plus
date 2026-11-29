@@ -595,7 +595,13 @@ my $_dtype_info={
  "refresh"      => ["c",""],
  "lcd"          => ["l",""],
  "oled"         => ["c",""],
- "projector"    => ["p",""],
+ # Projectors measure as non-refresh. spotread's "p" selector exists only on
+ # instruments with an installed projector calibration; the i1d3 family
+ # (i1Display Pro / ColorMunki Display) offers only n|l and r|c and exits with
+ # its usage text on -y p (with or without a CCSS on -X). This covers every
+ # projector variant below; a refresh-type (DLP) projector should use the
+ # Refresh display type.
+ "projector"    => ["l",""],
  "oled_generic" => ["c","WRGB_OLED_LG.ccss"],
  "qdoled"       => ["c","QD-OLED_Generic.ccss"],
  "amoled"       => ["l","AMOLED_Generic.ccss"],
@@ -628,15 +634,15 @@ my $_dtype_info={
  "lcd_gbled_pva"=> ["l","RG_Phosphor_-_Konica_Minolta_CS-1000_5nm.ccss"],
  "lcd_gbled_tft"=> ["l","RG_Phosphor_-_Konica_Minolta_CS-1000_5nm.ccss"],
  "plasma"       => ["c","PlasmaFamily_20Jul12.ccss"],
- "projector_ccss"=>["p","ProjectorFamily_07Feb11.ccss"],
- "projector_rgb"=> ["p",""],
- "projector_rgbw"=>["p",""],
- "projector_rgbcmy"=>["p",""],
+ "projector_ccss"=>["l","ProjectorFamily_07Feb11.ccss"],
+ "projector_rgb"=> ["l",""],
+ "projector_rgbw"=>["l",""],
+ "projector_rgbcmy"=>["l",""],
  "unknown"      => ["l",""],
  "crt"          => ["c","CRT.ccss"],
  "l"            => ["l",""],
  "c"            => ["c",""],
- "p"            => ["p",""],
+ "p"            => ["l",""],
 };
 
 my $_ccxxmake_disptech_map={
