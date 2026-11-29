@@ -15,7 +15,8 @@ std::vector<double> clear_color, style_color;
 void ofSetColor(int r, int g, int b, int a=255) { style_color={double(r),double(g),double(b),double(a)}; }
 void ofClear(float r, float g, float b, float a) { clear_color={r/255.,g/255.,b/255.,a/255.}; }
 int ofGetWindowWidth() { return 1920; }
-int ofGetWindowHeight() { return 1080; }
+int window_height=1080;
+int ofGetWindowHeight() { return window_height; }
 struct Texture { void bind() {} void unbind() {} };
 // Pixel containers shaped like ofPixels/ofFloatPixels (only the members
 // normalizeImageSourcePixels touches: getNumChannels/getData/width/height).
@@ -322,17 +323,18 @@ int main() {
         }
         // Every colorimetry value uploads a real matrix (an unset coeffs_num
         // gives Y=0) and the CPU background agrees with it. Unset colorimetry
-        // follows the wire: BT.2020 in HDR10/LLDV, BT.709 otherwise. Range
+        // follows the wire: BT.2020 in HDR10/LLDV, else BT.601 below 720 lines
+        // and BT.709 from 720. Range
         // Default scales chroma like Limited.
         ofxRPI4Window::is_std_DoVi=0; ofxRPI4Window::isDoVi=0; ofxRPI4Window::pgen_rq_marker=0;
         app.arr_source_range[0][0]=0;
-        for(int hdr : {0,1}) for(int col : {-1,0,1,2,3,4,5,6,7,8,9,10,11,12}) for(int range : {0,1,2}) for(int bits : {8,10}) {
-            ofxRPI4Window::isHDR=hdr; ofxRPI4Window::bit_depth=bits;
+        for(int height : {480,576,720,1080,2160}) for(int hdr : {0,1}) for(int col : {-1,0,1,2,3,4,5,6,7,8,9,10,11,12}) for(int range : {0,1,2}) for(int bits : {8,10}) {
+            ofxRPI4Window::isHDR=hdr; ofxRPI4Window::bit_depth=bits; window_height=height;
             window.output_format=1; window.colorimetry=col; window.rgb_quant_range=range;
             double kr=0.2126,kg=0.7152,kb=0.0722; // BT.709
             bool nodata=col<=0||col>10;
             if((nodata&&hdr)||col==9||col==10) { kr=0.2627; kg=0.6780; kb=0.0593; }
-            if(col==1||col==3||col==5||col==6) { kr=0.299; kg=0.587; kb=0.114; }
+            if(col==1||col==3||col==5||col==6||(nodata&&!hdr&&height<720)) { kr=0.299; kg=0.587; kb=0.114; }
             double d=2*(1-kb),e=2*(1-kr);
             shader.values.clear();
             app.setColor(1,2,3);
@@ -367,7 +369,7 @@ int main() {
             else require(nearv(num[0],0.2627)&&nearv(div[0],1.8814)&&nearv(div[1],1.4746),"DV profile 1 matrix changed");
             app.shader_end(0);
         }
-        ofxRPI4Window::isHDR=0; ofxRPI4Window::isDoVi=0; ofxRPI4Window::is_std_DoVi=0; window.colorimetry=2;
+        ofxRPI4Window::isHDR=0; ofxRPI4Window::isDoVi=0; ofxRPI4Window::is_std_DoVi=0; window.colorimetry=2; window_height=1080;
         std::cout << "Real renderer paths preserve every 8/10/12-bit code and DV source inputs\n";
         return 0;
     } catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

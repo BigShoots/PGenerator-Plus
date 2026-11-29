@@ -89,13 +89,16 @@ static inline bool YCbCrColorimetryIsNoData(int colorimetry) {
 /*
  * The colorimetry whose matrix the encode must use. hdr_bt2020 is set when
  * the AVI InfoFrame is forced to BT.2020 (HDR10 and low-latency DV); an unset
- * colorimetry then follows the wire. Otherwise an unset colorimetry takes the
- * HD default, BT.709.
+ * colorimetry then follows the wire. Otherwise the sink applies the CTA-861
+ * default for No Data: BT.601 (SMPTE 170M) for SD formats, i.e. fewer than
+ * 720 active lines, BT.709 for HD and UHD. vactive <= 0 means unknown: HD.
  */
-static inline int YCbCrEncodeColorimetry(int colorimetry, bool hdr_bt2020) {
+static inline int YCbCrEncodeColorimetry(int colorimetry, bool hdr_bt2020, int vactive) {
 	if (!YCbCrColorimetryIsNoData(colorimetry))
 		return colorimetry;
-	return hdr_bt2020 ? 9 : 2;
+	if (hdr_bt2020)
+		return 9;
+	return (vactive > 0 && vactive < 720) ? 1 : 2;
 }
 
 static inline YCbCrCoeffs YCbCrCoeffsForColorimetry(int colorimetry) {

@@ -59,9 +59,10 @@ inline bool usesDolbyVisionTransport() {
 
 // Colorimetry for the Y'CbCr encode (shader and CPU paths). HDR10 and
 // low-latency DV put BT.2020 in the AVI InfoFrame whatever the conf says.
+// The window is the active mode, so its height is the active line count.
 inline int encodeColorimetry() {
  return YCbCrEncodeColorimetry(ofxRPI4Window::avi_info.colorimetry,
-	 ofxRPI4Window::isHDR && !ofxRPI4Window::is_std_DoVi);
+	 ofxRPI4Window::isHDR && !ofxRPI4Window::is_std_DoVi, ofGetWindowHeight());
 }
 
 }
