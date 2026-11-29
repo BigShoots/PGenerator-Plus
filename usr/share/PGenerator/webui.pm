@@ -12008,7 +12008,12 @@ sub webui_wifi_connect (@) {
  if($ssid eq "") {
   return '{"status":"error","message":"Missing SSID"}';
  }
- if(length($ssid)>32 || $ssid=~/[\x00-\x1f\x7f]/ || $psk=~/[\x00-\x1f\x7f]/ || $ssid=~/^-/) {
+ # Same predicate as webui_wifi_ap_apply() (oldman #100): byte bounds
+ # (wpa_supplicant caps ssid at 32 and a WPA passphrase at 63 BYTES; the
+ # fields helper utf8::encodes, bytes::length guards a future refactor),
+ # no control bytes, no leading dash on either value. An empty psk is
+ # still allowed for open networks.
+ if(bytes::length($ssid)>32 || bytes::length($psk)>63 || $ssid=~/[\x00-\x1f\x7f]/ || $psk=~/[\x00-\x1f\x7f]/ || $ssid=~/^-/ || $psk=~/^-/) {
   return '{"status":"error","message":"Invalid SSID or password"}';
  }
  my $raw=&sudo("WIFI_APPLYCONF","wlan0",$ssid,$psk||"");
