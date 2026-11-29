@@ -20,7 +20,10 @@
 
 #include "ofApp.h"
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 /* Start Patch RPI P4 */
@@ -86,6 +89,60 @@ static std::string checked_field(const std::string& value, const char* field) {
  return value.substr(0, cut);
 }
 
+// Numeric pattern-file fields. boost::lexical_cast threw on a malformed value
+// (BG=broken,0,0) and the split results were indexed unchecked, so one bad
+// line ended the renderer. These accept a decimal int with optional sign and
+// surrounding blanks; on anything else the line is logged and ignored, so the
+// previous value stays in effect.
+static bool parse_pattern_int(const std::string& text, int& out) {
+ const char* s = text.c_str();
+ char* end = NULL;
+ errno = 0;
+ long v = strtol(s, &end, 10);
+ if(end == s || errno == ERANGE || v < INT_MIN || v > INT_MAX)
+  return false;
+ while(*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')
+  ++end;
+ if(*end != '\0')
+  return false;
+ out = static_cast<int>(v);
+ return true;
+}
+
+static bool parse_pattern_ints(const std::string& text, size_t count, int* out) {
+ std::vector<int> v;
+ size_t start = 0;
+ while(true) {
+  size_t comma = text.find(',', start);
+  int n;
+  if(!parse_pattern_int(text.substr(start, comma == std::string::npos ? std::string::npos : comma - start), n))
+   return false;
+  v.push_back(n);
+  if(comma == std::string::npos)
+   break;
+  start = comma + 1;
+ }
+ if(v.size() != count)
+  return false;
+ for(size_t k = 0; k < count; k++)
+  out[k] = v[k];
+ return true;
+}
+
+static bool pattern_int_field(const std::string& key, const std::string& text, int& out) {
+ if(parse_pattern_int(text, out))
+  return true;
+ ofLogWarning("ofApp") << "Pattern file: " << key << "=" << text << " ignored (not a number)";
+ return false;
+}
+
+static bool pattern_int_fields(const std::string& key, const std::string& text, size_t count, int* out) {
+ if(parse_pattern_ints(text, count, out))
+  return true;
+ ofLogWarning("ofApp") << "Pattern file: " << key << "=" << text << " ignored (" << count << " numbers expected)";
+ return false;
+}
+
 /*
  ##########################################################
  #                           Setup                        #
@@ -131,10 +188,6 @@ void ofApp::update(){
   unlink(return_file.c_str());
  }
 
- std::vector<std::string> dimensions;
- std::vector<std::string> rgb;
- std::vector<std::string> rgbb;
- std::vector<std::string> positions;
  std::string str; 
 
  if(open_file) {
@@ -154,6 +207,8 @@ void ofApp::update(){
    last_frame_time=0;
    std::vector<std::string> el;
    boost::split(el, str, boost::is_any_of("="));
+   if(el.size() < 2)
+    el.resize(2); // a key without "=": empty value, never read past el
    if(el[0] == "DRAW") {
     draw_type=el[1];
    }
@@ -167,44 +222,52 @@ void ofApp::update(){
     img_file=checked_field(el[1], "IMAGE");
    }
    if(el[0] == "ROTATE")
-    img_rotate=boost::lexical_cast<int>(el[1]);
+    pattern_int_field(el[0], el[1], img_rotate);
    if(el[0] == "DIM") {
-    boost::split(dimensions, el[1], boost::is_any_of(","));
-    dim1=boost::lexical_cast<int>(dimensions[0]);
-    dim2=boost::lexical_cast<int>(dimensions[1]);
+    int v[2];
+    if(pattern_int_fields(el[0], el[1], 2, v)) {
+     dim1=v[0];
+     dim2=v[1];
+    }
    }
    if(el[0] == "RESOLUTION")
-    resolution=boost::lexical_cast<int>(el[1]);
+    pattern_int_field(el[0], el[1], resolution);
    if(el[0] == "RGB") {
-    boost::split(rgb, el[1], boost::is_any_of(","));
-    red=boost::lexical_cast<int>(rgb[0]);
-    green=boost::lexical_cast<int>(rgb[1]);
-    blue=boost::lexical_cast<int>(rgb[2]);
+    int v[3];
+    if(pattern_int_fields(el[0], el[1], 3, v)) {
+     red=v[0];
+     green=v[1];
+     blue=v[2];
+    }
    }
    /* Start Patch RPI P4 */
-   if(el[0] == "BITS") {
-    bits=boost::lexical_cast<int>(el[1]);
+   if(el[0] == "BITS" && pattern_int_field(el[0], el[1], bits)) {
     ofxRPI4Window::bit_depth = bits;
     if (!usesDolbyVisionTransport())
      ofxRPI4Window::avi_info.max_bpc = bits;
  //   ofxRPI4Window::colorspace_on=1;
    }
    if(el[0] == "SOURCE_MAX") {
-    source_max=boost::lexical_cast<int>(el[1]);
+    if(!pattern_int_field(el[0], el[1], source_max))
+     source_max=255;
     if(source_max != 255 && source_max != 1023 && source_max != 4095)
      source_max=255;
    }
    /* End Patch RPI P4 */
    if(el[0] == "POSITION") {
-    boost::split(positions, el[1], boost::is_any_of(","));
-    position_x=boost::lexical_cast<int>(positions[0]);
-    position_y=boost::lexical_cast<int>(positions[1]);
+    int v[2];
+    if(pattern_int_fields(el[0], el[1], 2, v)) {
+     position_x=v[0];
+     position_y=v[1];
+    }
    }
    if(el[0] == "BG") {
-    boost::split(rgbb, el[1], boost::is_any_of(","));
-    redb=boost::lexical_cast<int>(rgbb[0]);
-    greenb=boost::lexical_cast<int>(rgbb[1]);
-    blueb=boost::lexical_cast<int>(rgbb[2]);
+    int v[3];
+    if(pattern_int_fields(el[0], el[1], 3, v)) {
+     redb=v[0];
+     greenb=v[1];
+     blueb=v[2];
+    }
    }
 	if(el[0] == "SOURCE_RANGE") {
 	 source_range=(el[1] == "LIMITED") ? 1 : 0;
@@ -214,12 +277,17 @@ void ofApp::update(){
     arr_name[frame]=name;
    }
    if(el[0] == "FRAME") {
-    arr_frame_time[frame]=boost::lexical_cast<int>(el[1])*1000;
+    int seconds=0; // malformed: zero, but the frame still closes
+    pattern_int_field(el[0], el[1], seconds);
+    arr_frame_time[frame]=seconds*1000;
     frame++;
     n_draw[frame]=0;
    }
-   if(el[0] == "FRAME_DURATION")
-    arr_frame_duration[frame]=boost::lexical_cast<int>(el[1])*1000;
+   if(el[0] == "FRAME_DURATION") {
+    int seconds;
+    if(pattern_int_field(el[0], el[1], seconds))
+     arr_frame_duration[frame]=seconds*1000;
+   }
    if(el[0] == "END") {
     ofApp::set_values();
     n_draw[frame]++;
