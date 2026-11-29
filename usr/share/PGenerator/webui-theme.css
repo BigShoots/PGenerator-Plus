@@ -366,10 +366,8 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
    rather than a padding override because the compact padding lives in each
    element's inline style; min-height wins the box regardless. Scoped to the
    labeled row so no other compact control changes.
-   NOTE: the inactive hint is never dimmed via a parent opacity — opacity
-   inherits multiplicatively (a child cannot exceed its parent's 0.45), so
-   meterUpdateNoiseFloorControlAvailability dims the input/presets directly
-   and keeps #meterNoiseFloorControl itself at full opacity. */
+   The row is not dimmed when the floor is inactive (non-Perceptual
+   formula); the inline 'Perceptual only' hint and the hover title say so. */
 @media(pointer:coarse){
  #meterNoiseFloorControl .noise-floor-preset,
  #meterNoiseFloorControl #meterRgbBalanceNoiseFloorClear,
@@ -392,8 +390,12 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
    borderColor='' on inactive buttons (and on all of them at first load),
    which deletes the inline longhands — with no author rule to fall back to,
    the UA's button{color:ButtonText} wins and the row renders near-white on
-   the dark theme. An author class rule restores the tokens on reset. */
-.noise-floor-preset{appearance:none;background:var(--surface-inset,rgba(255,255,255,.06));border:1px solid var(--border);border-radius:4px;color:var(--text2);font-size:.62rem;line-height:1;padding:3px 5px;cursor:pointer}
+   the dark theme. An author class rule restores the tokens on reset. The
+   tokens match .inline-select so the presets read as the same family of
+   controls as the input and selects beside them. */
+.noise-floor-preset{appearance:none;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.74rem;line-height:1;min-height:28px;min-width:28px;padding:4px 8px;cursor:pointer;outline:none;transition:border .2s,box-shadow .2s}
+.noise-floor-preset:hover{border-color:var(--accent)}
+.noise-floor-preset:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
 #meterSettingsGrid{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start}
 #meterSettingsGrid .field{flex:0 0 auto;min-width:0}
 #meterSettingsGrid > .field > label:first-child{min-height:18px;display:flex;align-items:center}
