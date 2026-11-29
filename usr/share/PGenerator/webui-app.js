@@ -13303,6 +13303,9 @@ function meterPopulateRoleSelects(meters,detectedPort){
  meterRenderCcssCreateChoices();
  meterUpdateProfileFieldVisibility();
  meterUpdateMeterCapabilityControls();
+ // The meter-noise model follows the measurement meter: refresh the source
+ // select title and status chip whenever the inventory or selection changes.
+ try{ meterUpdateNoiseFloorControlAvailability(); }catch(e){}
 }
 
 function meterSelectedMeasurementPort(){

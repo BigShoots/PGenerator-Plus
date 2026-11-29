@@ -16223,7 +16223,7 @@ function meterDrawRgbBalanceNoiseWhiskers(ctx,chart,xSteps,noiseBands,yMin,yMax)
    const hiN=toNorm(100+w.half), loN=toNorm(100-w.half);
    const x=px+w.dx;
    const yHi=chart.toY(hiN), yLo=chart.toY(loN);
-   ctx.globalAlpha=w.ch==='N'?0.6:0.5;
+   ctx.globalAlpha=0.5;
    ctx.strokeStyle=colors[w.ch]||colors.N;
    ctx.beginPath();ctx.moveTo(x,yHi);ctx.lineTo(x,yLo);
    if(hiN<=vHi){ ctx.moveTo(x-3,yHi);ctx.lineTo(x+3,yHi); }
@@ -16231,15 +16231,16 @@ function meterDrawRgbBalanceNoiseWhiskers(ctx,chart,xSteps,noiseBands,yMin,yMax)
    ctx.stroke();
   });
  });
- // Small legend so the bars are never an unexplained watermark.
+ // Small legend (top right, clear of the near-black whiskers on the left)
+ // so the bars are never an unexplained watermark.
  if(first){
   const src=anyMeasured?(anyModel?'measured + '+first.short+' model':'measured'):first.short+' model';
   const text='↕ meter noise, k='+first.k+' ('+src+')';
   ctx.globalAlpha=0.85;
   ctx.font='9px sans-serif';
-  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  ctx.textAlign='right';ctx.textBaseline='alphabetic';
   ctx.fillStyle=pgThemeColor('--chart-label','#888898');
-  ctx.fillText(text,chart.pad.l+6,chart.pad.t+11);
+  ctx.fillText(text,chart.pad.l+chart.w-6,chart.pad.t+11);
  }
  ctx.restore();
 }
