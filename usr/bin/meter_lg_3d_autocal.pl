@@ -4439,8 +4439,12 @@ sub hdr20_postcal_target5_for_step {
  # step carries input_max and pattern_signal_range so we can be precise.
  my $input_max=(defined($step->{"input_max"}) && $step->{"input_max"}+0 > 0) ? ($step->{"input_max"}+0) : 1023;
  my $signal_range=(defined($step->{"pattern_signal_range"}) && $step->{"pattern_signal_range"} eq "2") ? "full" : "limited";
- my $black=($signal_range eq "limited") ? 64 : 0;
- my $span=($signal_range eq "limited") ? 876 : 1023;
+ # Limited black and span scale with the step's code depth: 16/219 for
+ # 8-bit (input_max 255), 64/876 for 10-bit, 256/3504 for 12-bit. A fixed
+ # 10-bit pair put every 8-bit probe code below black, i.e. a 0-nit target.
+ my $depth_scale=($input_max+1)/256;
+ my $black=($signal_range eq "limited") ? 16*$depth_scale : 0;
+ my $span=($signal_range eq "limited") ? 219*$depth_scale : 1023;
  my $code=$r; # grey: r=g=b, just use r
  my $norm=$input_max > 0 ? ($code/$input_max) : 0;
  my $fraction=($signal_range eq "limited") ? (($code-$black)/$span) : $norm;
