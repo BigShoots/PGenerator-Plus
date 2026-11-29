@@ -13168,7 +13168,7 @@ sub webui_idle_card_model_cached (@) {
 sub webui_idle_card_render (@) {
  my ($model,$levels,$scale,$file)=@_;
  my $font_dir=&webui_idle_card_font_dir();
- return "The card font is missing from the appliance." if($font_dir eq "");
+ return "The screensaver font is missing from the appliance." if($font_dir eq "");
  return "ImageMagick is not installed." if(!$convert || !-x $convert);
  my @args=PGIdleCard::convert_arguments($model,scale=>$scale,levels=>$levels,
   fonts=>{regular=>"$font_dir/DejaVuSans.ttf",bold=>"$font_dir/DejaVuSans-Bold.ttf"});
@@ -13176,7 +13176,7 @@ sub webui_idle_card_render (@) {
  foreach my $arg (@args) { utf8::encode($arg) if(utf8::is_utf8($arg)); }
  unlink($file);
  my $status=system($convert,@args,"PNG24:$file");
- return "ImageMagick could not draw the card (exit ".($status >> 8).")." if($status != 0 || !-s $file);
+ return "ImageMagick could not draw the screensaver (exit ".($status >> 8).")." if($status != 0 || !-s $file);
  return "";
 }
 
@@ -13243,7 +13243,7 @@ sub webui_idle_card_pattern (@) {
   my $error=$@||"unknown error";
   $error=~s/\s+$//;
   &log("WebUI: idle card image creation failed: $error");
-  return ("","The idle card image could not be created.");
+  return ("","The screensaver image could not be created.");
  }
  my $file=$image->filename();
  $file=~s{//+}{/}g;
@@ -13254,7 +13254,7 @@ sub webui_idle_card_pattern (@) {
   $error=&webui_idle_card_render($model,$levels,$fit,$file);
   ($card_w,$card_h)=$error eq "" ? PGIdleCard::png_dimensions($file) : ();
  }
- $error="The card image could not be read back." if($error eq "" && !($card_w && $card_h));
+ $error="The screensaver image could not be read back." if($error eq "" && !($card_w && $card_h));
  if($error ne "") {
   return ("",$error);
  }
@@ -13295,7 +13295,7 @@ sub webui_idle_card_tick (@) {
   if(!$enabled) {
    &webui_idle_card_note("off-clear","turned off; returning the display to black");
    &webui_pattern('{"name":"stop","only_if_idle":true,"only_if_unowned":true}');
-   &webui_idle_card_status_publish("off","The idle card is turned off.");
+   &webui_idle_card_status_publish("off","The screensaver is turned off.");
    return;
   }
   my $shown=$_idle_card{shown};
@@ -13325,12 +13325,12 @@ sub webui_idle_card_tick (@) {
      $shown->{checked}=$now-$IDLE_CARD_REFRESH_S+$retry;
      $_idle_card{next_check}=$now+$retry;
      &webui_idle_card_status_publish($held ? "held" : "error",
-      $reply->{message}||"The display changed while the card was being drawn.");
+      $reply->{message}||"The display changed while the screensaver was being drawn.");
      return;
     }
    }
   }
-  &webui_idle_card_status_publish("showing","The card is on the TV.");
+  &webui_idle_card_status_publish("showing","The screensaver is on the TV.");
   return;
  }
  if($pattern ne "stop" && $pattern ne "") {
@@ -13341,7 +13341,7 @@ sub webui_idle_card_tick (@) {
   return;
  }
  if(!$enabled) {
-  &webui_idle_card_status_publish("off","The idle card is turned off.");
+  &webui_idle_card_status_publish("off","The screensaver is turned off.");
   return;
  }
  my $remaining=$delay-($now-($_idle_card{since}||$now));
@@ -13367,11 +13367,11 @@ sub webui_idle_card_tick (@) {
  my $result=&webui_pattern('{"name":"screensaver","only_if_idle":true,"only_if_unowned":true}');
  if($result=~/"status"\s*:\s*"ok"/ && $result!~/"unchanged"\s*:\s*true/) {
   &webui_idle_card_note("shown","shown after ${delay} s idle");
-  &webui_idle_card_status_publish("showing","The card is on the TV.");
+  &webui_idle_card_status_publish("showing","The screensaver is on the TV.");
   return;
  }
  my ($message)=$result=~/"message"\s*:\s*"([^"]*)"/;
- $message="The display changed before the card was drawn." if(!defined($message) || $message eq "");
+ $message="The display changed before the screensaver was drawn." if(!defined($message) || $message eq "");
  &webui_idle_card_note("failed:$message","not shown: $message");
  &webui_idle_card_status_publish("error",$message);
  $_idle_card{retry_at}=$now+$IDLE_CARD_FAILURE_BACKOFF_S;

@@ -2930,11 +2930,11 @@ function idleCardStatusText(st){
    }
    return 'On the TV now.';
   }
-  case 'waiting': return 'The display is idle. The card appears in '+idleCardDuration(st.shows_in_s)+'.';
+  case 'waiting': return 'The display is idle. The screensaver appears in '+idleCardDuration(st.shows_in_s)+'.';
   case 'held': return 'Waiting: '+(st.detail||'another task is using the display.');
-  case 'busy': return /stabilisation/i.test(st.detail||'')?st.detail:'A pattern is on the display. The card appears '+delay+' after the display goes idle.';
+  case 'busy': return /stabilisation/i.test(st.detail||'')?st.detail:'A pattern is on the display. The screensaver appears '+delay+' after the display goes idle.';
   case 'off': return 'Off. The idle display stays black.';
-  case 'error': return 'The card could not be shown: '+(st.detail||'unknown error')+' Retrying in a minute.';
+  case 'error': return 'The screensaver could not be shown: '+(st.detail||'unknown error')+' Retrying in a minute.';
   default: return 'Checking the display.';
  }
 }
@@ -3022,8 +3022,8 @@ async function idleCardRefresh(){
 async function idleCardSave(patch){
  const r=await fetchJSON('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
  if(r&&r.status==='ok'){
-  if('screensaver_enabled' in patch) toast(patch.screensaver_enabled==='1'?'Idle card turned on':'Idle card turned off');
-  else toast('Idle card appears after '+idleCardDuration(patch.screensaver_delay_s)+' idle');
+  if('screensaver_enabled' in patch) toast(patch.screensaver_enabled==='1'?'Screensaver turned on':'Screensaver turned off');
+  else toast('Screensaver appears after '+idleCardDuration(patch.screensaver_delay_s)+' idle');
  } else toast('Failed to save setting','err');
  idleCardRefresh();
 }
@@ -3034,8 +3034,8 @@ async function idleCardShowNow(){
  if(btn) btn.disabled=true;
  const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'screensaver'}),_timeoutMs:15000});
  if(btn) btn.disabled=false;
- if(r&&r.status==='ok') toast('Idle card shown on the TV');
- else toast((r&&r.message)||'The idle card could not be shown','err');
+ if(r&&r.status==='ok') toast('Screensaver shown on the TV');
+ else toast((r&&r.message)||'The screensaver could not be shown','err');
  idleCardRefresh();
 }
 // Poll only while the panel is on screen and the tab is visible; the timer
