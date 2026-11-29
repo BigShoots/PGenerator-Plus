@@ -1866,8 +1866,7 @@ sub webui_handle_request (@) {
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
     close($client);
     undef $client;
-    my $cmd_b64=encode_base64("REBOOT","");
-    system("(sleep 2 && PG_CMD=\"$cmd_b64\" sudo -E /usr/bin/PGenerator_cmd.pl) &");
+    system("(sleep 2 && ".&pg_root_helper_shell(0,"REBOOT").") &");
    }
    elsif($path eq "/api/power") {
     # Power-off request. Reply before issuing HALT so the client sees a
@@ -1877,8 +1876,7 @@ sub webui_handle_request (@) {
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
     close($client);
     undef $client;
-    my $cmd_b64=encode_base64("HALT","");
-    system("(sleep 2 && PG_CMD=\"$cmd_b64\" sudo -E /usr/bin/PGenerator_cmd.pl) &");
+    system("(sleep 2 && ".&pg_root_helper_shell(0,"HALT").") &");
    }
    elsif($path eq "/api/modes") {
     my $json=&webui_modes_json();
@@ -2085,8 +2083,8 @@ sub webui_handle_request (@) {
    elsif($path eq "/api/update/check") {
     # Allow more time here: the first check after boot may need DNS/TLS setup
     # or a one-time clock sync before GitHub responds.
-    my @args_b64=map { encode_base64($_,"") } ("BASH_CMD","PGPLUS_CHECK");
-    my $result=`timeout 25 env $pg_cmd_env="@args_b64" $sudo_cmd 2>/dev/null`;
+    my $check_cmd=&pg_root_helper_shell(25,"BASH_CMD","PGPLUS_CHECK");
+    my $result=`$check_cmd 2>/dev/null`;
     chomp($result);
     $result='{"status":"error","message":"Update check timed out — please try again in a few seconds"}' if($result eq "" || $result!~/^\{/);
     my $len=length($result);
@@ -2133,8 +2131,7 @@ sub webui_handle_request (@) {
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
      close($client);
      undef $client;
-     my $cmd_b64=encode_base64("BASH_CMD","")." ".encode_base64("PGPLUS_APPLY","");
-     system("(sleep 2 && PG_CMD=\"$cmd_b64\" sudo -E /usr/bin/PGenerator_cmd.pl) &");
+     system("(sleep 2 && ".&pg_root_helper_shell(0,"BASH_CMD","PGPLUS_APPLY").") &");
     }
    }
    elsif($path eq "/api/boot/memory") {
@@ -2172,8 +2169,7 @@ sub webui_handle_request (@) {
       print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
       close($client);
       undef $client;
-      my $cmd_b64=encode_base64("SET_CMA_MEMORY","")." ".encode_base64("$cma_val","");
-      system("(sleep 2 && PG_CMD=\"$cmd_b64\" sudo -E /usr/bin/PGenerator_cmd.pl) &");
+      system("(sleep 2 && ".&pg_root_helper_shell(0,"SET_CMA_MEMORY","$cma_val").") &");
      }
      elsif($memory_model eq "cma") {
       my $r='{"status":"error","message":"This Raspberry Pi 5 uses the CMA pool: send cma_mb (default, 64, 96, 128, 192, 256, 320, 384, 448 or 512)"}';
@@ -2186,8 +2182,7 @@ sub webui_handle_request (@) {
       print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
       close($client);
       undef $client;
-      my $cmd_b64=encode_base64("SET_GPU_MEMORY","")." ".encode_base64("$gpu_val","");
-      system("(sleep 2 && PG_CMD=\"$cmd_b64\" sudo -E /usr/bin/PGenerator_cmd.pl) &");
+      system("(sleep 2 && ".&pg_root_helper_shell(0,"SET_GPU_MEMORY","$gpu_val").") &");
      } else {
       my $r='{"status":"error","message":"Invalid GPU memory value"}';
       my $len=length($r);
@@ -9258,8 +9253,7 @@ sub _webui_ensure_custom_storage_dir (@) {
   system("/bin/mkdir -p '$safe_dir' >/dev/null 2>&1");
  }
  if((!-d $dir || !-w $dir) && defined($pg_cmd_env) && $pg_cmd_env ne "" && defined($sudo_cmd) && $sudo_cmd ne "") {
-  my @args_b64=map { encode_base64($_,"") } ("ENSURE_CCSS_STORAGE",$dir);
-  system("timeout 5 env $pg_cmd_env=\"@args_b64\" $sudo_cmd >/dev/null 2>&1");
+  system(&pg_root_helper_shell(5,"ENSURE_CCSS_STORAGE",$dir)." >/dev/null 2>&1");
  }
  return (-d $dir && -w $dir) ? 1 : 0;
 }

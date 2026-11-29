@@ -1383,12 +1383,19 @@ sub stats(@) {
 ###############################################
 #                Sudo function                #
 ###############################################
+# Shell fragment that runs the root helper with the given arguments.
+# The base64 alphabet (A-Z a-z 0-9 + / =) is inert inside single quotes,
+# and the request travels on stdin, so the helper's environment is what
+# sudo's env_reset leaves and nothing more.
+sub pg_root_helper_shell(@) {
+ my ($timeout,@args)=@_;
+ my $words=join(" ",map { encode_base64(defined $_ ? $_ : "","") } @args);
+ return "printf '%s\\n' '$words' | ".($timeout ? "timeout $timeout " : "").$sudo_cmd;
+}
+
 sub sudo(@) {
- my @arg_base64 = ();
- for(@_) { 
-  push(@arg_base64,encode_base64($_,""));
- }
- return `$pg_cmd_env="@arg_base64" timeout 15 $sudo_cmd`;
+ my $cmd=&pg_root_helper_shell(15,@_);
+ return `$cmd`;
 }
 
 ###############################################

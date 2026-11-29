@@ -63,8 +63,24 @@ do "discovery.pm"     || die "Error";
 #########################################
 #               Variables               #
 #########################################
+# The request is a list of base64 words. Current callers pipe it on stdin
+# behind --pg-cmd-stdin, which works with plain "sudo" (no -E) under both
+# the current sudoers rule and the older SETENV one, so code and sudoers
+# can be updated in any order. PG_CMD in the environment is still read for
+# a caller that sets it; the current sudoers rule no longer lets it through.
+my @pg_cmd_words=();
+if(@ARGV && $ARGV[0] eq "--pg-cmd-stdin") {
+ @ARGV=();
+ local $/;
+ my $request=<STDIN>;
+ @pg_cmd_words=split(" ",defined $request ? $request : "");
+ # Programs the helper starts should not inherit the drained request pipe.
+ open(STDIN,"<","/dev/null");
+} else {
+ @pg_cmd_words=split(" ",defined $ENV{$pg_cmd_env} ? $ENV{$pg_cmd_env} : "");
+}
 $i=0;
-for(split(" ",$ENV{$pg_cmd_env})) { $ARGV[$i++]=decode_base64($_); }
+for(@pg_cmd_words) { $ARGV[$i++]=decode_base64($_); }
 $action=$ARGV[0];
 $0=basename($0)." $action";
 $root_video_pid_file="/tmp/PGenerator_video.pid";
