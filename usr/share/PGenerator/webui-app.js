@@ -5198,7 +5198,7 @@ function meterReadingMatchesStepList(reading,type,steps){
 }
 
 function meterReadingIsBlackStep(reading){
- if(!reading) return false;
+ if(!reading||meterReadingIsSaturationStep(reading)) return false;
  const ire=Number(reading.ire);
  if(Number.isFinite(ire)) return Math.abs(ire)<=0.05;
  const name=String(reading.name||'').trim().toLowerCase();
@@ -7510,6 +7510,24 @@ function meterDisplayIsOled(){
  return dt.indexOf('oled')!==-1;
 }
 
+// A saturation step at 0% ("Red 0%") is a neutral patch whose IRE field holds
+// the saturation, not the signal level: in an HCFR-style sweep it is a mid
+// grey. It must never be mistaken for a measured black. Only a patch of that
+// name actually sent on the black code (e.g. in a custom series) is one.
+function meterReadingIsSaturationStep(reading){
+ if(!reading||!meterParseSaturationReading(reading)) return false;
+ const code=(reading.r_code!=null)?reading.r_code:reading.r;
+ if(code==null||code==='') return true;
+ return !(Number(code)<=meterColorTargetCodeRange().min);
+}
+
+// Saved series and snapshots made before the check above may carry such a
+// step as their black; drop it so the next run measures a real one.
+function meterRestoredBlackBaseline(black){
+ if(!black||meterReadingIsSaturationStep(black)) return null;
+ return JSON.parse(JSON.stringify(black));
+}
+
 // Infer chart black level. On OLED, true black can time out and be missing;
 // use only true 0% greyscale reading (or 0 fallback) in every mode.
 function meterChartBlackLevel(readings){
@@ -7531,7 +7549,7 @@ function meterChartBlackLevel(readings){
  // lifted target against a measured 0.000 (Y error -100%, dE ITP ~18 at 0%).
  // The server stamp below now only covers the window before the 0% reading
  // lands, which is early -- the ladder measures 0% second, after 100%.
- const measuredBlack=gs.filter(r=>(r.ire||0)===0&&Number.isFinite(Number(r.luminance))&&Number(r.luminance)>=0)
+ const measuredBlack=gs.filter(r=>(r.ire||0)===0&&!meterReadingIsSaturationStep(r)&&Number.isFinite(Number(r.luminance))&&Number(r.luminance)>=0)
   .map(r=>Number(r.luminance));
  if(measuredBlack.length>0) return Math.min(...measuredBlack);
  // A new colour series normally does not contain a black patch. Retain the
@@ -7550,7 +7568,7 @@ function meterChartBlackLevel(readings){
  if(stamped.length>0) return Math.min(...stamped);
  if(meterDisplayIsOled()) return 0;
  if(!meterChartIsHdr()) return 0;
- const nearBlack=gs.filter(r=>(r.ire||0)<=5).map(r=>r.luminance||0);
+ const nearBlack=gs.filter(r=>(r.ire||0)<=5&&!meterReadingIsSaturationStep(r)).map(r=>r.luminance||0);
  return nearBlack.length>0?Math.min(...nearBlack):0;
 }
 
@@ -9751,7 +9769,7 @@ function meterRestoreActiveChromaticityReadings(observer){
  }
  meterReplaceReadings(readings?JSON.parse(JSON.stringify(readings)):[]);
  meterWhiteReading=white?JSON.parse(JSON.stringify(white)):null;
- meterSeriesBaselineBlack=black?JSON.parse(JSON.stringify(black)):null;
+ meterSeriesBaselineBlack=meterRestoredBlackBaseline(black);
  meterLastChartCount=0;
  meterLastChartSignature='';
  _selectedColorReadingName=null;
@@ -14181,7 +14199,7 @@ function meterRecoverSeries(s){
  // empty Sat Sweep can never leave the old Colors CIE plot on screen.
  meterReplaceReadings([]);
  meterWhiteReading=null;
- meterSeriesBaselineBlack=s.black_reading?JSON.parse(JSON.stringify(s.black_reading)):null;
+ meterSeriesBaselineBlack=meterRestoredBlackBaseline(s.black_reading);
 	 if(!meterSeriesBaselineBlack&&Array.isArray(s.readings)){
 	  const recoveredBlack=[...s.readings].reverse().find(rd=>{
 	   if(!rd||rd.error) return false;
@@ -14190,7 +14208,7 @@ function meterRecoverSeries(s){
 	   const r=Number(rd.r_code!=null?rd.r_code:rd.r);
 	   const g=Number(rd.g_code!=null?rd.g_code:rd.g);
 	   const b=Number(rd.b_code!=null?rd.b_code:rd.b);
-	   return Math.abs(Number(rd.ire||0))<0.05&&r===g&&g===b&&meterReadingHasLuminance(rd);
+	   return Math.abs(Number(rd.ire||0))<0.05&&r===g&&g===b&&!meterReadingIsSaturationStep(rd)&&meterReadingHasLuminance(rd);
 	  });
 	  if(recoveredBlack) meterSeriesBaselineBlack=JSON.parse(JSON.stringify(recoveredBlack));
 	 }
