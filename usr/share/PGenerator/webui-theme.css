@@ -377,43 +377,11 @@ pointer-events:none;color:var(--text);font-size:.82rem;line-height:1;white-space
 padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transition:border .2s,box-shadow .2s;min-height:28px}
 .inline-select:focus{outline:none}
 .inline-select:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
-/* Touch targets: the noise-floor control row (input, preset buttons, ×,
-   hint) is compact by design and every target is well under 44px, which
-   F-04 flags on the bench touch screens. Under a coarse pointer, grow the
-   interactive members of this row to 44px hit height/width. min-* is used
-   rather than a padding override because the compact padding lives in each
-   element's inline style; min-height wins the box regardless. Scoped to the
-   labeled row so no other compact control changes.
-   The row is not dimmed when the floor is inactive (non-Perceptual
-   formula); the inline 'Perceptual only' hint and the hover title say so. */
+/* Touch target: the compact meter-noise source select grows to a 44px hit
+   height under a coarse pointer (bench touch screens). */
 @media(pointer:coarse){
- #meterNoiseFloorControl .noise-floor-preset,
- #meterNoiseFloorControl #meterRgbBalanceNoiseFloorClear,
- #meterNoiseFloorControl #meterRgbBalanceNoiseFloorHint{
-  min-height:44px;min-width:44px
- }
- /* Belt and braces: the input's declared width (10ch, ~66px) already
-    exceeds 44px at the current font size; min-width holds the floor if the
-    declared width ever shrinks again (it measured 39px back at 6ch). */
- #meterNoiseFloorControl #meterRgbBalanceNoiseFloor{min-height:44px;min-width:44px}
- /* The Empirical-mode select was added to this row after the touch pass
-    and measured 94x28 under pointer:coarse — the one control that turns
-    the whole empirical feature on was the smallest target in the row.
-    Same min-* rule; the select's 24px right padding (arrow gutter) keeps
-    the label legible at the grown height. */
  #meterNoiseFloorControl #meterNoiseFloorMode{min-height:44px}
 }
-/* Preset button look lives here, not inline: the highlight reset in
-   meterUpdateNoiseFloorControlAvailability sets style.color='' /
-   borderColor='' on inactive buttons (and on all of them at first load),
-   which deletes the inline longhands — with no author rule to fall back to,
-   the UA's button{color:ButtonText} wins and the row renders near-white on
-   the dark theme. An author class rule restores the tokens on reset. The
-   tokens match .inline-select so the presets read as the same family of
-   controls as the input and selects beside them. */
-.noise-floor-preset{appearance:none;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.74rem;line-height:1;min-height:28px;min-width:28px;padding:4px 8px;cursor:pointer;outline:none;transition:border .2s,box-shadow .2s}
-.noise-floor-preset:hover{border-color:var(--accent)}
-.noise-floor-preset:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
 #meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));column-gap:14px;row-gap:0;align-items:stretch}
 /* Two labelled groups: Patterns & Measurement (what is shown and how it is
    read) and Targets (what readings are judged against). Each pane is a

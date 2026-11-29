@@ -1384,7 +1384,7 @@ __PG_LOGO_DARK__
            meterRgbBalanceFormula in webui-app.js, and the two saved-config
            injection points in webui_meter_settings_load) and must be
            changed together. -->
-      <label style="font-size:.7rem;color:var(--text2);user-select:none;display:flex;align-items:center;gap:4px" title="RGB balance method: Perceptual magnifies L* channel deviations by up to 20x near black and returns to normal at 100% IRE; Absolute uses the original unweighted L* calculation; Chromaticity uses linear RGB normalized to the target white. Deviations inside the selected meter noise floor (pre-gain L*) are flagged 'within meter noise' in the Perceptual tooltip.">
+      <label style="font-size:.7rem;color:var(--text2);user-select:none;display:flex;align-items:center;gap:4px" title="RGB balance method: Perceptual magnifies L* channel deviations by up to 20x near black and returns to normal at 100% IRE; Absolute uses the original unweighted L* calculation; Chromaticity uses linear RGB normalized to the target white. The Meter noise error bars show the connected meter's repeatability in the selected view's units.">
        RGB bal
        <select id="meterRgbBalanceFormula" class="inline-select" onchange="meterOnRgbBalanceFormulaChange()">
         <option value="absolute" selected>Absolute (default)</option>
@@ -1392,48 +1392,24 @@ __PG_LOGO_DARK__
         <option value="hcfr">Chromaticity</option>
        </select>
       </label>
-      <!-- Buttons cannot live inside a <label> (content model forbids
-           labelable descendants other than the labeled control): the row is a
-           <span> carrying the scoping id, with the <label> wrapping only the
-           text and the number input. -->
-      <span id="meterNoiseFloorControl" style="font-size:.7rem;color:var(--text2);user-select:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px">
-       <label style="display:flex;align-items:center;gap:4px" title="Perceptual noise floor in L* points (pre-gain): deviations at or below this are labeled 'within meter noise' in the Perceptual tooltip at every IRE, because the shadow gain magnifies meter repeatability noise as much as signal. Type a value (0-10) or pick a preset; values above 10 snap to 10; empty or 0 = Off. Typical colorimeter repeatability is ~0.2-0.5 L* points near black. Plotted values never change. Saved per browser, unlike the RGB bal formula.">
-       Noise floor
-       <input type="number" id="meterRgbBalanceNoiseFloor" class="inline-select" style="width:10ch;background-image:none;padding-right:6px" min="0" max="10" step="0.05" placeholder="Off" aria-label="RGB balance noise floor in L* points, 0 to 10 (empty or 0 = Off)" onchange="meterOnRgbBalanceNoiseFloorChange()" oninput="meterUpdateNoiseFloorControlAvailability()" onblur="meterCommitRgbBalanceNoiseFloorInput();meterSaveColorPrefs()" onkeydown="if(event.key==='Escape')meterOnRgbBalanceNoiseFloorClear()">
-       <span style="opacity:.6" title="L* (CIE lightness points, pre-gain)">L*</span>
-       </label>
-       <!-- Presets are real buttons, not a datalist: iOS/Android number inputs
-            ignore datalists and the desktop arrow was deliberately removed
-            (07df0e2c), so on the bench touch screens the presets were
-            unreachable. One tap applies the value through the same commit +
-            redraw path as typing it; tapping the active preset turns the
-            floor Off, so the buttons behave like the toggles their
-            aria-pressed state advertises. -->
-       <button type="button" class="noise-floor-preset" data-value="0.2" title="Set noise floor to 0.2 L* (tap again to turn Off)" aria-label="Noise floor preset 0.2 L*" aria-pressed="false" onclick="meterApplyNoiseFloorPreset('0.2')">.2</button>
-       <button type="button" class="noise-floor-preset" data-value="0.5" title="Set noise floor to 0.5 L* (typical colorimeter repeatability; tap again to turn Off)" aria-label="Noise floor preset 0.5 L*" aria-pressed="false" onclick="meterApplyNoiseFloorPreset('0.5')">.5</button>
-       <button type="button" class="noise-floor-preset" data-value="1" title="Set noise floor to 1 L* (tap again to turn Off)" aria-label="Noise floor preset 1 L*" aria-pressed="false" onclick="meterApplyNoiseFloorPreset('1')">1</button>
-       <!-- Mode: 'Flat' judges every IRE against the single typed number;
-            'Empirical' derives each point's floor from k·σ (2x) of that
-            point's own repeat-reading scatter this session, because meter
-            repeatability grows toward black and one flat number is always
-            wrong at one end of the greyscale. Points without enough repeats
-            fall back to the typed number. -->
-       <select id="meterNoiseFloorMode" class="inline-select" style="width:auto;background-image:none" title="Flat: every IRE judged against the typed L* number. Empirical: each point's floor is 2x the scatter of its own repeat readings this session (re-read a patch to build its history; points with fewer than 2 samples use the typed number). Per-meter, per-target, per-brightness." aria-label="Noise floor mode" onchange="meterOnNoiseFloorModeChange()">
-        <option value="flat" selected>Flat</option>
-        <option value="empirical">Empirical σ</option>
+      <!-- Meter noise: the connected meter's repeatability converted to the
+           RGB balance view's plotted units at every measured step
+           (meterRgbBalanceNoiseBand). Auto uses the per-meter model, Measured
+           refines it from repeat-read bursts of the same patch, Off hides the
+           whiskers and the 'within noise' dimming. -->
+      <label id="meterNoiseFloorControl" style="font-size:.7rem;color:var(--text2);user-select:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px" title="Meter noise drawn as error bars on the RGB balance chart and used to dim live R/G/B bars that sit inside it. Plotted values never change.">
+       Meter noise
+       <select id="meterNoiseFloorMode" class="inline-select" style="width:auto" title="Auto: the connected meter's typical repeatability (per-meter model, k=2). Measured: each step's spread from 4 or more consecutive reads of the same patch (first read dropped as warm-up), never below the model; other steps use the model. Off: no noise annotation." aria-label="Meter noise source" onchange="meterOnNoiseFloorModeChange()">
+        <option value="auto" selected>Auto (meter model)</option>
+        <option value="measured">Measured</option>
+        <option value="off">Off</option>
        </select>
-       <!-- Live state of the empirical scatter store: 'Empirical σ' selected
-            but zero points measured behaves exactly like Flat, and until
-            now nothing said so without hovering every point. Filled by
-            meterUpdateNoiseFloorModeStatus; hidden when empty/flat.
-            Deliberately NOT an aria-live region: the updater rewrites the
-            text on every recorded sample, so during continuous reads a live
-            region re-announces 'N points measured' each poll; sighted users
-            see the count and AT users get the full detail via the title. -->
+       <!-- Which source is live: the model family in Auto, the number of
+            measured steps in Measured. Filled by
+            meterUpdateNoiseFloorModeStatus; hidden when Off. Not an
+            aria-live region: it is rewritten on every recorded sample. -->
        <span id="meterNoiseFloorModeStatus" style="display:none;font-size:.62rem;color:var(--text2);user-select:none;line-height:1.1;max-width:22ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle"></span>
-       <button type="button" id="meterRgbBalanceNoiseFloorClear" style="display:none;appearance:none;background:none;border:none;color:var(--text2);font-size:.9rem;line-height:1;padding:2px 4px;cursor:pointer;opacity:.8" title="Set the noise floor to Off" aria-label="Turn RGB balance noise floor off" onclick="meterOnRgbBalanceNoiseFloorClear()">&times;</button>
-       <button type="button" id="meterRgbBalanceNoiseFloorHint" style="display:none;appearance:none;background:none;border:none;color:var(--orange,#e8b84b);font-size:.62rem;line-height:1.1;padding:2px 4px;cursor:pointer;text-decoration:underline;text-underline-offset:2px" title="The noise floor only annotates the Perceptual RGB bal view. Click to switch RGB bal to Perceptual now; the value is kept." aria-label="Noise floor inactive: click to switch RGB bal to Perceptual" onclick="meterSwitchToPerceptualRgbBalance()">Perceptual only — switch?</button>
-      </span>
+      </label>
       <label style="font-size:.7rem;color:var(--text2);user-select:none;display:flex;align-items:center;gap:4px" title="Changes the greyscale ΔE calculation. At 0%, chromaticity is undefined, so only black-level luminance is scored.">
        Grey ΔE
        <select id="meterDeltaEForm" class="inline-select" onchange="meterOnGreyRefChange()">

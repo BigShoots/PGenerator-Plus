@@ -41,11 +41,21 @@ const FN_NAMES = [
   'rgbBalance',
   'meterRgbBalancePlotKey',
   'meterRgbBalancePlotIdentity',
-  'meterRgbBalanceNoiseFloor',
-  'meterRgbBalanceNoiseFloorMode',
+  'meterNoiseModelKey',
+  'meterActiveNoiseModel',
+  'meterNoiseAveragedReads',
+  'meterModelSigmaY',
+  'meterLstarSlope',
+  'meterRgbBalanceModelNoise',
+  'meterRgbBalanceNoiseSource',
   'meterRgbBalanceNoiseFloorActive',
   'meterRgbBalanceNoiseFloorAnnotationLive',
   'meterFormatNoiseFloorValue',
+  'meterRgbBalanceNoiseFlags',
+  'meterRgbBalanceNoiseNote',
+  'meterRgbBalanceNoiseMax',
+  'meterRgbBalanceNoiseBand',
+  'meterRobustSigma',
   'meterNoiseHistoryStore',
   'meterSyncNoiseAnalysisContext',
   'meterNoiseAnalysisContextString',
@@ -55,22 +65,13 @@ const FN_NAMES = [
   'meterReplaceReadings',
   'meterRebuildReadingsIndex',
   'meterStepNoiseSigma',
-  'meterEmpiricalNoiseFloorFor',
-  'meterNoiseFloorSourceNote',
   'meterUpdateNoiseFloorModeStatus',
   'meterInvalidateStepNoise',
   'meterInvalidateAllStepNoise',
   'meterLgTrimKeyAffectsPatch',
-  'meterRgbBalanceEffectiveNoiseFloor',
   'meterRgbBalanceOffScaleDir',
   'meterRgbBalanceWithinNoise',
-  'meterRgbBalanceNoiseFloorApplies',
   'meterUpdateNoiseFloorControlAvailability',
-  'meterOnRgbBalanceNoiseFloorClear',
-  'meterCommitRgbBalanceNoiseFloorInput',
-  'meterOnRgbBalanceNoiseFloorChange',
-  'meterSwitchToPerceptualRgbBalance',
-  'meterApplyNoiseFloorPreset',
   'meterRgbDeltasForLive',
 ];
 
@@ -127,6 +128,15 @@ function extractFunction(src, name) {
 }
 
 const srcText = fs.readFileSync(SRC_PATH, 'utf8');
+// Pull a module-level const statement out of the source verbatim.
+function extractModuleConst(src, name) {
+  const re = new RegExp('^const ' + name + '=[^;]*?;', 'ms');
+  const m = re.exec(src);
+  if (!m) throw new Error('module const not found: ' + name);
+  return m[0];
+}
+const MODULE_CONSTS = ['METER_NOISE_K', 'METER_NOISE_MODELS', 'METER_NOISE_HISTORY_MAX', 'METER_NOISE_MIN_BURST', 'METER_NOISE_BURST_GAP_MS']
+  .map((n) => extractModuleConst(srcText, n)).join(String.fromCharCode(10));
 const snippets = FN_NAMES.map((name) => {
   const snip = extractFunction(srcText, name);
   // every snippet must parse standalone; guards brace-matcher correctness
@@ -153,17 +163,13 @@ const BT709_XYZ2RGB = [
   [ 0.05563008, -0.20397697,  1.05697156],
 ];
 // getElementById routes by id: __sel drives meterRgbBalanceFormula,
-// __noiseFloor drives the operator-selectable meterRgbBalanceNoiseFloor select.
-// Restate the module-level noise-history consts the extracted history
-// functions close over (source: webui-app.js — keep all copies in lockstep).
-// The let-store too: only functions are brace-extracted, so the module
-// state must exist in the sandbox or record's try/catch swallows a
-// ReferenceError and every empirical floor silently reads null.
-const METER_NOISE_HISTORY_K = 2;
-const METER_NOISE_HISTORY_MAX = 12;
-// Sub-resolution bound mirror (source: webui-app.js meterEmpiricalNoiseFloorFor).
-const METER_NOISE_FLOOR_MIN = 0.01;
+// __noiseMode drives the meter-noise source select (auto/measured/off).
+// Module-level consts/lets the extracted functions close over are pulled from
+// the SOURCE text below (extractModuleConst), never restated, so a constant
+// change cannot leave the sandbox on a stale copy.
+__MODULE_CONSTS__
 let meterNoiseHistory = null;
+let meterNoiseLastKey = '';
 // meterReplaceReadings/meterRebuildReadingsIndex close over the readings
 // array + index vars; the sandbox must own them like the module does.
 let meterReadings = [];
@@ -177,22 +183,9 @@ function meterReadingIndexKeys(reading) {
   if (reading && reading.ire != null) keys.push('ire:' + reading.ire);
   return keys;
 }
-// Floor-input elements get a label stub so meterUpdateNoiseFloorControlAvailability
-// can toggle opacity/title on their closest('label').
 const document = { getElementById: (id) => {
   if (id === 'meterNoiseFloorMode') {
     return (typeof globalThis.__noiseMode !== 'undefined' && globalThis.__noiseMode) || null;
-  }
-  if (id === 'meterRgbBalanceNoiseFloor') {
-    const el = (typeof globalThis.__noiseFloor !== 'undefined' && globalThis.__noiseFloor) || null;
-    if (el && !el.closest) el.closest = () => globalThis.__noiseLabel;
-    return el;
-  }
-  if (id === 'meterRgbBalanceNoiseFloorClear') {
-    return (typeof globalThis.__noiseClear !== 'undefined' && globalThis.__noiseClear) || null;
-  }
-  if (id === 'meterRgbBalanceNoiseFloorHint') {
-    return (typeof globalThis.__noiseHint !== 'undefined' && globalThis.__noiseHint) || null;
   }
   if (id === 'meterNoiseFloorModeStatus') {
     return (typeof globalThis.__modeStatus !== 'undefined' && globalThis.__modeStatus) || null;
@@ -207,17 +200,9 @@ const document = { getElementById: (id) => {
     return (typeof globalThis.__ccssEl !== 'undefined' && globalThis.__ccssEl) || null;
   }
   return (typeof globalThis.__sel !== 'undefined' && globalThis.__sel) || null;
-} , querySelectorAll: (sel) => {
-  if (sel === '.noise-floor-preset') return globalThis.__presetBtns || [];
-  return [];
-} };
-globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-// meterNoiseFloorMode routes to __noiseMode (flat <-> empirical select);
-// it must NOT fall through to __sel, or a formula stub value would parse as
-// a mode. The source-level noise-history constants are NOT brace-extracted
-// with the functions (they are module-level consts), so they are restated in
-// STUBS for the sandbox AND mirrored in test scope below; if the source
-// values change, all three must change together.
+} , querySelectorAll: () => [] };
+// meterNoiseFloorMode routes to __noiseMode; it must NOT fall through to
+// __sel, or a formula stub value would parse as a noise source.
 // Collaborators of meterRecordReadingNoise: greyscale/real-measurement gates
 // default ON (tests flip them), meterLiveRgbData returns __liveBal verbatim.
 globalThis.__recIsGrey = true;
@@ -236,9 +221,7 @@ function meterLiveRgbData(rd) {
 // var must exist in the sandbox (only functions are brace-extracted).
 let meterNoiseAnalysisContext = null;
 function meterStepNameKey(step) { return (step && (step.name || (step.ire != null ? step.ire + '' : ''))) || ''; }
-// The real meterOnRgbBalanceNoiseFloorChange (extracted below) delegates its
-// redraw to the shared formula-change path; stub that and count invocations
-// on globalThis so the test scope can read them.
+// Shared formula-change redraw path, counted on globalThis.
 globalThis.__noiseChangeCalls = 0;
 function meterOnRgbBalanceFormulaChange() { globalThis.__noiseChangeCalls++; }
 function meterGreyDeltaResult() { return { value: null }; }
@@ -296,7 +279,7 @@ function setGamutKey(g) { const prev = __gamutKey; __gamutKey = g; return prev; 
 `;
 
 const sandboxFactory = new Function(
-  STUBS + '\n' + snippets.join('\n') + "\n return {" + FN_NAMES.join(', ') + ", setGamutKey};"
+  STUBS.replace('__MODULE_CONSTS__', MODULE_CONSTS) + '\n' + snippets.join('\n') + "\n return {" + FN_NAMES.join(', ') + ", setGamutKey};"
 );
 const S = sandboxFactory();
 
@@ -304,9 +287,6 @@ const S = sandboxFactory();
 // Test infrastructure
 // ---------------------------------------------------------------------------
 let passed = 0, failed = 0;
-// Test-scope mirror of the sandbox/source noise-history constants (see STUBS).
-const METER_NOISE_HISTORY_K = 2;
-const METER_NOISE_FLOOR_MIN = 0.01;
 const results = [];
 function test(name, fn) {
   try {
@@ -349,16 +329,15 @@ function neutralD65(ire) {
 function setFormula(v) { globalThis.__sel = v; } // v may be null/undefined or {value:...}
 
 // ---------------------------------------------------------------------------
-// Round 7 raw-sample fixtures. record() stores RAW readings and sigma
-// re-derives each sample's pre-gain deviation through the extracted
-// rgbBalancePerceptual against the CURRENT reference. In relative mode the
+// Raw-sample fixtures. record() stores RAW readings and sigma re-derives
+// each sample's plotted deviation through the extracted rgbBalance
+// dispatcher against the CURRENT reference (tests use the Absolute view, so
+// the plotted deviation is the unweighted L* deviation). In relative mode the
 // target is always the wp chromaticity lifted to the measured Y (the ire
 // branch and the no-ire branch coincide there), so with Y === whiteRef.Y the
 // deviation reduces to pure chromaticity error against wp — reproduced here
 // INDEPENDENTLY of rgbBalanceLstar's control flow (inline BT.709 rows + the
-// extracted ynToLstar). The shadow gain cancels (source multiplies then
-// divides by bal.gain), which this helper pins implicitly: a missing
-// division at 10 IRE would inflate sigma ~13x.
+// extracted ynToLstar).
 // ---------------------------------------------------------------------------
 const FIX_WP = { X: 0.9505, Z: 1.0890 };
 const FIX_ROWS = [
@@ -381,16 +360,17 @@ function preGainDev(raw) {
     S.ynToLstar(r[0] * mXn + r[1] * mYn + r[2] * mZn) -
     S.ynToLstar(r[0] * tXn + r[1] * tYn + r[2] * tZn));
 }
-function sampleStdev(list) {
-  const mean = list.reduce((a, b) => a + b, 0) / list.length;
-  return Math.sqrt(list.reduce((a, b) => a + (b - mean) * (b - mean), 0) / (list.length - 1));
+// Robust per-channel σ (1.4826 x MAD) over raw samples, computed from the
+// independent preGainDev above (the Absolute view plots exactly that).
+function robustSigmaRef(list) {
+  const v = list.slice().sort((a, b) => a - b);
+  const med = (a) => { const m = a.length >> 1; return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2; };
+  const c = med(v);
+  return 1.4826 * med(v.map((x) => Math.abs(x - c)).sort((a, b) => a - b));
 }
-// Dominant-channel sigma over raw samples, computed the same way the source
-// does (max of per-channel sample stdevs) but from the independent
-// preGainDev above.
-function expectedSigmaOf(raws) {
+function expectedSigmasOf(raws) {
   const devs = raws.map(preGainDev);
-  return Math.max(...devs[0].map((_, ci) => sampleStdev(devs.map(d => d[ci]))));
+  return [0, 1, 2].map((ci) => robustSigmaRef(devs.map((d) => d[ci])));
 }
 
 const IRE_POINTS = [100, 90, 70, 50, 30, 10, 5];
@@ -599,208 +579,11 @@ test('plot_key_identity', () => {
   assert(S.meterRgbBalancePlotIdentity(gsA, 'relative', 0.01, null) !== idA, 'null whiteRef identity differs from a real one');
 });
 
-test('noise_floor_annotation', () => {
-  // Operator-selectable floor: the html select drives meterRgbBalanceNoiseFloor,
-  // so the html option values must parse as the positive numbers the code
-  // expects, and the webui-app.js side must NOT hard-code a constant anymore.
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  // Free-typed floor: an <input type="number">, not a <select>.
-  const block = /<input[^>]*id="meterRgbBalanceNoiseFloor"[^>]*>/.exec(html);
-  if (!block) throw new Error('meterRgbBalanceNoiseFloor input missing from webui-body.html');
-  if (/<select[^>]*id="meterRgbBalanceNoiseFloor"/.test(html)) throw new Error('floor control regressed to a select; it must be free-typable');
-  assert(/type="number"/.test(block[0]), 'floor input must be type=number');
-  assert(/min="0"/.test(block[0]), 'floor input min must be 0');
-  // Preset affordance: real preset buttons (NOT a datalist — iOS/Android
-  // number inputs ignore datalists, and the desktop arrow was deliberately
-  // removed in 07df0e2c, so a datalist preset is unreachable on touch).
-  if (/id="meterRgbBalanceNoiseFloor"[^>]*\blist=/.test(html.replace(/\s+/g,' '))) throw new Error('floor input re-wired to a datalist; presets must be buttons');
-  const presetBtns = [...html.matchAll(/<button[^>]*class="noise-floor-preset"[^>]*>/g)].map((m) => m[0]);
-  assert(presetBtns.length >= 2, 'need >=2 preset buttons, got ' + presetBtns.length);
-  assert(presetBtns.every((b) => /onclick="meterApplyNoiseFloorPreset\('[0-9.]+'\)/.test(b)), 'each preset button must apply its value via meterApplyNoiseFloorPreset');
-  assert(presetBtns.every((b) => /aria-label=/.test(b)), 'preset buttons need accessible names');
-  // PR-16 review: oninput must NOT persist per keystroke — type=number
-  // reports '' for partial input ('0.', ''), so a mid-typing save persists
-  // junk/Off and a reload during typing loses the value. Persistence lives on
-  // change/blur; oninput only refreshes the availability visuals.
-  assert(!/oninput="[^"]*meterSaveColorPrefs\(\)/.test(block[0]), 'oninput must not write localStorage per keystroke');
-  assert(/oninput="[^"]*meterUpdateNoiseFloorControlAvailability\(\)/.test(block[0]), 'oninput must keep the live availability update');
-  assert(/aria-label=/.test(block[0]), 'floor input needs an aria-label');
-  const F = 0.3; // typical colorimeter repeatability; value is operator-typed
-  // The source must read the select, not a fixed constant.
-  if (/const METER_RGB_BALANCE_NOISE_FLOOR\s*=/.test(srcText)) throw new Error('webui-app.js still hard-codes the noise floor constant');
-  // Off: WithinNoise never fires regardless of deviation size.
-  globalThis.__noiseFloor = null;
-  assert(S.meterRgbBalanceWithinNoise(100.0, 13.47) === false, 'Off must disable the annotation even at zero deviation');
-  globalThis.__noiseFloor = { value: '', style: {} };
-  assert(S.meterRgbBalanceWithinNoise(100.0, 1) === false, 'empty select value = Off');
-  // Floor at F: inside/at boundary true, above false, sign-symmetric.
-  globalThis.__noiseFloor = { value: String(F) };
-  assert(S.meterRgbBalanceWithinNoise(100 + F / 2, 1) === true, 'inside floor');
-  assert(S.meterRgbBalanceWithinNoise(100 + F, 1) === true, 'exactly at floor is within noise');
-  assert(S.meterRgbBalanceWithinNoise(100 + F + 1e-9, 1) === false, 'just above floor is not');
-  assert(S.meterRgbBalanceWithinNoise(100 - 2 * F, 1) === false, '-2F ungained exceeds floor (sign-symmetric)');
-  // gain must be divided out: gain 3.0, plotted 0.8 pts => pre-gain 0.267.
-  const expectWithin = (0.8 / 3) <= F; // pre-gain deviation vs floor
-  assert(S.meterRgbBalanceWithinNoise(100.8, 3.0) === expectWithin, 'gain must be divided out (pre-gain ' + (0.8 / 3).toFixed(3) + ' vs floor ' + F + ', expected ' + expectWithin + ')');
-  assert(S.meterRgbBalanceWithinNoise(NaN, 3.0) === false, 'NaN never within noise');
-  // A larger typed floor widens the band: midway deviation flips to within.
-  const F2 = F * 2;
-  globalThis.__noiseFloor = { value: String(F2) };
-  assert(S.meterRgbBalanceWithinNoise(100 + (F + F2) / 2, 1) === true, 'midway deviation within the larger floor ' + F2);
-  // Garbage/negative/zero typed values resolve to Off, never a negative floor.
-  for (const junk of ['abc', '-0.5', '0']) {
-    globalThis.__noiseFloor = { value: junk };
-    assert(S.meterRgbBalanceWithinNoise(100.0, 1) === false, 'typed "' + junk + '" must behave as Off');
-  }
-  // Out-of-range values are capped at the control's declared max (10), not
-  // honored literally — a restored pref cannot scale the annotation envelope
-  // to absurd size. Capping applies through the floor getter itself.
-  globalThis.__noiseFloor = { value: '25', style: {} };
-  assert(S.meterRgbBalanceNoiseFloor() === 10, 'floor above control max must cap at 10');
-  assert(S.meterRgbBalanceWithinNoise(100 + 10, 1) === true, 'capped floor still annotates');
-  assert(S.meterRgbBalanceWithinNoise(100 + 11, 1) === false, 'above capped floor stays bright');
-  globalThis.__noiseFloor = { value: '3', style: {} };
-  assert(S.meterRgbBalanceNoiseFloor() === 3, 'in-range floor passes through unchanged');
-  // Sub-0.01 floors are below meter repeatability and render an invisible
-  // band (and String() would print '1e-7'): resolve to Off, both in the
-  // getter and in the commit-time field rewrite.
-  globalThis.__noiseFloor = { value: '0.005', style: {} };
-  assert(S.meterRgbBalanceNoiseFloor() === 0, 'sub-0.01 floor resolves to Off');
-  S.meterCommitRgbBalanceNoiseFloorInput();
-  assert(globalThis.__noiseFloor.value === '', 'sub-0.01 commit blanks the field');
-  globalThis.__noiseFloor = { value: '0.05', style: {} };
-  assert(S.meterRgbBalanceNoiseFloor() === 0.05, '0.05 (the step size) stays on');
-  S.meterCommitRgbBalanceNoiseFloorInput();
-  assert(globalThis.__noiseFloor.value === '0.05', '0.05 commits unchanged');
-  globalThis.__noiseFloor = { value: '3', style: {} };
-  globalThis.__noiseFloor = null;
-});
-
-test('noise_floor_applies_only_to_perceptual', () => {
-  // The floor divides out the shadow gain, which only the Perceptual formula
-  // applies; the affordance must report itself inactive elsewhere.
-  setFormula({ value: 'absolute' });
-  assert(S.meterRgbBalanceNoiseFloorApplies() === false, 'absolute: floor must report not applicable');
-  setFormula({ value: 'hcfr' });
-  assert(S.meterRgbBalanceNoiseFloorApplies() === false, 'hcfr: floor must report not applicable');
-  setFormula({ value: 'perceptual' });
-  assert(S.meterRgbBalanceNoiseFloorApplies() === true, 'perceptual: floor must report applicable');
-  setFormula(null); // missing select -> 'absolute' default
-  assert(S.meterRgbBalanceNoiseFloorApplies() === false, 'default formula: not applicable');
-});
-
 // The active-state tooltip is authored in webui-body.html and cached by the
 // availability function on first run (single-source copy). Harness label
 // stubs carry an authored title, as every real page does.
 const AUTHORED_TITLE = 'Perceptual noise floor tooltip: shadow gain applies.';
 function noiseLabelStub() { return { style: {}, title: AUTHORED_TITLE, dataset: {} }; }
-test('noise_floor_control_availability_title_without_dimming', () => {
- // meterUpdateNoiseFloorControlAvailability swaps the title and must never
- // throw when the input does not exist yet. The row keeps the normal theme
- // look in every formula: Perceptual is not the default, so dimming it while
- // inert left the controls looking disabled for most operators. The title
- // (and the inline hint) carry the inactive state instead.
- globalThis.__noiseFloor = null;
- S.meterUpdateNoiseFloorControlAvailability(); // element missing = no-op
- globalThis.__noiseFloor = { value: '0.3', style: {} };
- globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
- setFormula({ value: 'perceptual' });
- S.meterUpdateNoiseFloorControlAvailability();
- assert(globalThis.__noiseLabel.style.opacity === '', 'perceptual: label must stay full opacity');
- assert(globalThis.__noiseFloor.style.opacity === '', 'perceptual: input must stay full opacity');
- assert(/shadow gain/.test(globalThis.__noiseLabel.title), 'perceptual: tooltip explains the annotation');
- setFormula({ value: 'absolute' });
- S.meterUpdateNoiseFloorControlAvailability();
- assert(globalThis.__noiseLabel.style.opacity === '', 'absolute: label is not dimmed');
- assert(globalThis.__noiseFloor.style.opacity === '', 'absolute: input keeps the theme look, not a disabled dim');
- assert(/Perceptual/.test(globalThis.__noiseLabel.title), 'absolute: tooltip must say how to activate');
- globalThis.__noiseFloor = null;
-});
-
-test('noise_floor_clear_button', () => {
-  // The × button appears only when a floor is on, and clearing goes back to
-  // Off through the same redraw path an operator edit would take.
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  const btn = /<button[^>]*id="meterRgbBalanceNoiseFloorClear"[^>]*>/.exec(html);
-  if (!btn) throw new Error('clear button missing from webui-body.html');
-  assert(/onclick="meterOnRgbBalanceNoiseFloorClear\(\)"/.test(btn[0]), 'clear button must invoke the clear handler');
-  assert(/display:none/.test(btn[0]), 'clear button must start hidden (floor defaults to Off)');
-  assert(/aria-label=/.test(btn[0]), 'clear button needs an accessible name');
-  setFormula({ value: 'perceptual' });
-  // The clear handler mutates the mode element IN PLACE (getElementById), so
-  // the stub must be one shared mutable object — replacing __noiseMode per
-  // assignment would make the handler write a discarded object. Declared at
-  // the top and pinned to 'flat' so every assertion below sees a defined
-  // mode regardless of what an earlier test left behind.
-  const modeStub = (globalThis.__noiseMode && typeof globalThis.__noiseMode === 'object') ? globalThis.__noiseMode : { value: 'flat' };
-  globalThis.__noiseMode = modeStub;
-  modeStub.value = 'flat';
-  // Floor on: availability update must reveal the button. The stub mirrors
-  // the real button: dataset exists on every DOM element, and the updater
-  // caches the authored HTML title in it — without dataset the stub would
-  // skip the title branch the real DOM always takes.
-  const clear = { style: {}, dataset: {}, title: 'Set the noise floor to Off' };
-  globalThis.__noiseClear = clear;
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(clear.style.display === '', 'floor on: clear button must be visible');
-  // Floor off (empty): button hidden again.
-  globalThis.__noiseFloor = { value: '', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(clear.style.display === 'none', 'floor off: clear button must hide');
-  // The handler clears the input and triggers the shared redraw exactly once.
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  const before = __noiseChangeCalls;
-  S.meterOnRgbBalanceNoiseFloorClear();
-  assert(globalThis.__noiseFloor.value === '', 'clear must empty the input value');
-  assert(__noiseChangeCalls === before + 1, 'clear must trigger the redraw path once');
-  // Missing input: no-op, no redraw, no throw.
-  globalThis.__noiseFloor = null;
-  const before2 = __noiseChangeCalls;
-  S.meterOnRgbBalanceNoiseFloorClear();
-  assert(__noiseChangeCalls === before2, 'missing input: clear must be a no-op');
-  // Empirical activation sources (UX round 6): empirical mode with an EMPTY
-  // field annotates from scatter alone, so (a) the × must be visible there —
-  // a field-only gate hid the only one-tap Off — and (b) × must flip the mode
-  // back to Flat, or clearing the field leaves the annotation on and the
-  // button visibly does nothing.
-  modeStub.value = 'empirical';
-  globalThis.__noiseFloor = { value: '', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(clear.style.display === '', 'empirical + empty field: × must be visible (it is the only one-tap Off)');
-  assert(/Flat/.test(clear.title), 'empirical: × title describes the real action (clear field + mode back to Flat)');
-  modeStub.value = 'flat';
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(/Off/.test(clear.title), 'flat: × title stays the authored one');
-  modeStub.value = 'empirical';
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  const before3 = __noiseChangeCalls;
-  S.meterOnRgbBalanceNoiseFloorClear();
-  assert(globalThis.__noiseFloor.value === '', 'empirical clear must empty the input');
-  assert(modeStub.value === 'flat', 'empirical clear must switch the mode to Flat — field-only clear left the annotation on');
-  assert(__noiseChangeCalls === before3 + 1, 'empirical clear must trigger the redraw path once');
-  // The coverage status is a Flat-invisible element: flipping the mode via ×
-  // (outside the select's own onchange) must refresh it or '· N points
-  // measured' lingers under a mode that annotates nothing.
-  const statusStub = { style: {}, textContent: '· 2 points measured' };
-  globalThis.__modeStatus = statusStub;
-  modeStub.value = 'empirical';
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  S.meterOnRgbBalanceNoiseFloorClear();
-  assert(statusStub.style.display === 'none', 'clear must hide the empirical coverage status (flat mode shows nothing)');
-  globalThis.__modeStatus = null;
-  // Flat mode clear must NOT touch the mode select value.
-  modeStub.value = 'flat';
-  globalThis.__noiseFloor = { value: '0.4', style: {} };
-  S.meterOnRgbBalanceNoiseFloorClear();
-  assert(modeStub.value === 'flat', 'flat clear leaves mode at flat');
-  modeStub.value = 'flat';
-  globalThis.__noiseClear = null;
-  globalThis.__noiseFloor = null;
-});
-
 test('live_deltas_carry_noise_flags', () => {
   // meterRgbDeltasForLive forwards the per-channel bal.noise flags (from
   // meterLiveRgbData) so the live bar renderer can dim noise-level bars.
@@ -832,100 +615,6 @@ test('offscale_direction_under_view', () => {
   assert(d(NaN, 0, 1) === 0, 'NaN never flagged');
   // Missing window bounds fall back to the full [0,1] axis.
   assert(d(1.5, undefined, undefined) === 1, 'missing bounds default to full axis');
-});
-
-test('noise_floor_input_commits_to_applied_value', () => {
-  // The effective floor caps at 10 and resolves garbage to Off; the field must
-  // never display a number that differs from the applied annotation.
-  const commit = S.meterCommitRgbBalanceNoiseFloorInput;
-  setFormula({ value: 'perceptual' });
-  const cases = [
-    ['20', '10', 'over-cap rewrites to the cap'],
-    ['0.500', '0.5', 'trailing zeros normalize'],
-    ['  0.3 ', '0.3', 'surrounding spaces trim'],
-    ['-1', '', 'negative resolves to Off'],
-    ['abc', '', 'non-numeric resolves to Off'],
-    ['0', '', 'zero resolves to Off'],
-    ['0.2', '0.2', 'valid value untouched'],
-    ['10', '10', 'cap boundary untouched'],
-    ['', '', 'empty stays empty'],
-  ];
-  for (const [input, expected, what] of cases) {
-    globalThis.__noiseFloor = { value: input };
-    commit();
-    assert(globalThis.__noiseFloor.value === expected,
-      what + ': got ' + JSON.stringify(globalThis.__noiseFloor.value) + ', expected ' + JSON.stringify(expected));
-    // The committed field value must agree with what the annotation reads.
-    const applied = S.meterRgbBalanceNoiseFloor();
-    if (expected === '') assert(applied === 0, what + ': annotation must be Off when field is Off');
-    else assertClose(applied, Number(expected), 1e-9, what + ': annotation matches field');
-  }
-  // Missing input: no-op, no throw.
-  globalThis.__noiseFloor = null;
-  commit();
-});
-
-test('noise_floor_change_handler_commits_before_redraw', () => {
-  // The change handler normalizes the field before triggering the shared
-  // redraw, so a preset pick or Enter can never redraw with a stale value.
-  globalThis.__noiseFloor = { value: '25', style: {}, closest: () => globalThis.__noiseLabel };
-  globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-  const before = __noiseChangeCalls;
-  S.meterOnRgbBalanceNoiseFloorChange();
-  assert(globalThis.__noiseFloor.value === '10', 'change handler rewrites over-cap before redraw');
-  assert(__noiseChangeCalls === before + 1, 'change handler still triggers the shared redraw once');
-  globalThis.__noiseFloor = null;
-});
-
-test('noise_floor_blur_commit_is_wired_in_html', () => {
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  const input = /<input[^>]*id="meterRgbBalanceNoiseFloor"[^>]*>/.exec(html);
-  if (!input) throw new Error('noise floor input missing from webui-body.html');
-  assert(/onblur="meterCommitRgbBalanceNoiseFloorInput\(\)/.test(input[0]), 'blur must commit the field');
-  assert(/meterSaveColorPrefs\(\)/.test(/onblur="([^"]*)"/.exec(input[0])[1]), 'blur must re-persist after commit');
-});
-
-test('noise_floor_inactive_hint_offers_one_tap_perceptual_switch', () => {
-  // Floor set while formula is Absolute: an inline hint must appear (touch
-  // screens never hover the dimmed label). Perceptual or floor Off: hidden.
-  const hint = { style: {} };
-  globalThis.__noiseHint = hint;
-  globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  setFormula({ value: 'absolute' });
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(hint.style.display === '', 'floor on + absolute: hint visible');
-  setFormula({ value: 'perceptual' });
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(hint.style.display === 'none', 'perceptual: hint hidden');
-  setFormula({ value: 'absolute' });
-  globalThis.__noiseFloor = { value: '', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(hint.style.display === 'none', 'floor off: hint hidden');
-  // One-tap switch: selects Perceptual on the picker, keeps the floor value,
-  // and runs the shared formula-change redraw path exactly once.
-  const sel = { value: 'absolute' };
-  globalThis.__sel = sel;
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  const before = __noiseChangeCalls;
-  S.meterSwitchToPerceptualRgbBalance();
-  assert(sel.value === 'perceptual', 'switch sets the formula picker');
-  assert(globalThis.__noiseFloor.value === '0.5', 'switch keeps the floor value');
-  assert(__noiseChangeCalls === before + 1, 'switch triggers the shared redraw once');
-  assert(S.meterRgbBalanceNoiseFloorApplies() === true, 'after switch the floor applies');
-  // Missing picker: still runs the redraw path, no throw.
-  globalThis.__sel = null;
-  S.meterSwitchToPerceptualRgbBalance();
-  assert(__noiseChangeCalls === before + 2, 'missing picker: redraw still fires');
-  // Empirical mode with an EMPTY typed field is a legitimate activation of
-  // annotation (Active() covers it) — under a non-Perceptual formula it must
-  // show the same one-tap repair hint. The old field-only gate hid it.
-  globalThis.__noiseFloor = { value: '', style: {} };
-  globalThis.__noiseMode = { value: 'empirical' };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(hint.style.display === '', 'empirical + empty field + absolute: hint visible');
-  globalThis.__noiseMode = null;
-  globalThis.__noiseHint = null;
 });
 
 test('series_poll_feeds_and_keeps_noise_scatter', () => {
@@ -976,165 +665,9 @@ test('run_start_keeps_noise_scatter', () => {
     + keeps.length + '/' + calls.length + ' with keepNoiseHistory=true)');
 });
 
-test('noise_floor_mode_status_refreshed_on_prefs_restore', () => {
-  // Reload into Empirical mode: the session scatter store starts EMPTY, so
-  // the load path must refresh the coverage status or the row lies until the
-  // first new reading. Structural pin: the updater call must come after the
-  // mode setVal inside meterLoadColorPrefs.
-  const i = srcText.indexOf('function meterLoadColorPrefs');
-  if (i < 0) throw new Error('meterLoadColorPrefs not found');
-  const body = srcText.slice(i, srcText.indexOf('function ', srcText.indexOf("setVal('meterNoiseFloorMode'", i)));
-  const setMode = body.indexOf("setVal('meterNoiseFloorMode'");
-  const refresh = body.indexOf('meterUpdateNoiseFloorModeStatus()');
-  assert(setMode >= 0, 'load restores the mode select');
-  assert(refresh > setMode, 'load refreshes the mode-status row after restoring the mode');
-});
-
-test('noise_floor_inactive_hint_is_wired_in_html', () => {
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  const btn = /<button[^>]*id="meterRgbBalanceNoiseFloorHint"[^>]*>/.exec(html);
-  if (!btn) throw new Error('inactive-hint button missing from webui-body.html');
-  assert(/onclick="meterSwitchToPerceptualRgbBalance\(\)"/.test(btn[0]), 'hint must invoke the switch handler');
-  assert(/display:none/.test(btn[0]), 'hint must start hidden');
-  assert(/aria-label=/.test(btn[0]), 'hint needs an accessible name');
-  // Theme token, not a hard-coded hex: the light theme's --orange (#a55300)
-  // stays legible on white; a fixed amber would wash out.
-  assert(/color:var\(--orange/.test(btn[0]), 'hint color must use the themed --orange token');
-});
-
-test('preset_button_applies_through_commit_path', () => {
-  // A preset tap writes the field and runs the shared change path (which
-  // commit-normalizes first), so the field can never disagree with the
-  // annotation the tap draws.
-  globalThis.__noiseFloor = { value: '', style: {} };
-  const before = __noiseChangeCalls;
-  S.meterApplyNoiseFloorPreset('0.5');
-  assert(globalThis.__noiseFloor.value === '0.5', 'preset writes the field');
-  assert(__noiseChangeCalls === before + 1, 'preset triggers the redraw path once');
-  assertClose(S.meterRgbBalanceNoiseFloor(), 0.5, 1e-9, 'annotation reads the preset value');
-  // Missing input: no-op, no throw, no redraw.
-  globalThis.__noiseFloor = null;
-  S.meterApplyNoiseFloorPreset('0.5');
-  assert(__noiseChangeCalls === before + 1, 'missing input: preset tap is a no-op');
-});
-
-test('tapping_active_preset_turns_floor_off', () => {
-  // aria-pressed advertises a toggle; the control must release too. Tapping
-  // the active preset clears the field through the same commit path.
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  const before = __noiseChangeCalls;
-  S.meterApplyNoiseFloorPreset('0.5');
-  assert(globalThis.__noiseFloor.value === '', 'active preset tap turns Off');
-  assert(__noiseChangeCalls === before + 1, 'Off tap redraws once');
-  assert(S.meterRgbBalanceNoiseFloor() === 0, 'annotation Off after toggle');
-  // A different preset still switches (not a toggle-off).
-  S.meterApplyNoiseFloorPreset('1');
-  assert(globalThis.__noiseFloor.value === '1', 'other preset applies from an active preset');
-  // Numeric equality: typed '1.0' vs preset '1' toggles Off too.
-  globalThis.__noiseFloor = { value: '1.0', style: {} };
-  S.meterApplyNoiseFloorPreset('1');
-  assert(globalThis.__noiseFloor.value === '', '1.0 == 1 toggles Off');
-  // Tapping while Off re-applies (not stuck).
-  S.meterApplyNoiseFloorPreset('1');
-  assert(globalThis.__noiseFloor.value === '1', 'tap from Off re-applies');
-});
-
 function fakePresetBtn(value) {
   return { dataset: { value }, style: {}, _pressed: null, setAttribute(k, v) { if (k === 'aria-pressed') this._pressed = v; } };
 }
-
-test('active_preset_is_highlighted_and_aria_pressed', () => {
-  globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  const b2 = fakePresetBtn('0.2'), b5 = fakePresetBtn('0.5'), b1 = fakePresetBtn('1');
-  globalThis.__presetBtns = [b2, b5, b1];
-  setFormula({ value: 'perceptual' });
-  // Floor equals a preset: exactly that button lights; the others reset.
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(b5.style.borderColor === 'var(--accent,#5b7fff)', 'matching preset gets accent border');
-  assert(b5._pressed === 'true', 'matching preset aria-pressed=true');
-  assert(b2.style.borderColor === '' && b2._pressed === 'false', 'non-matching preset stays neutral');
-  // Typed value matching no preset: nothing highlighted (also information).
-  globalThis.__noiseFloor = { value: '0.35', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert([b2, b5, b1].every((b) => b.style.borderColor === '' && b._pressed === 'false'), 'unmatched typed value highlights none');
-  // Floor Off: everything resets, including a previously lit button.
-  globalThis.__noiseFloor = { value: '', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(b5.style.borderColor === '' && b5._pressed === 'false', 'Off resets the lit preset');
-  // No preset row in the DOM (early call): must not throw.
-  globalThis.__presetBtns = [];
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  S.meterUpdateNoiseFloorControlAvailability();
-  globalThis.__presetBtns = null;
-  S.meterUpdateNoiseFloorControlAvailability();
-  globalThis.__noiseFloor = null;
-});
-
-test('inactive_formula_keeps_row_styled_and_shows_the_hint', () => {
-  // An inactive floor (non-Perceptual formula) is explained by the amber
-  // hint, not by greying the controls: the input, presets and label keep
-  // the theme look, and the hint is visible at full opacity.
-  const hint = { style: {} };
-  globalThis.__noiseHint = hint;
-  const b2 = fakePresetBtn('0.2');
-  globalThis.__presetBtns = [b2];
-  globalThis.__noiseLabel = { style: {}, title: 'Perceptual noise floor tooltip: shadow gain applies.', dataset: {} };
-  globalThis.__noiseFloor = { value: '0.5', style: {} };
-  setFormula({ value: 'absolute' });
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(globalThis.__noiseFloor.style.opacity === '', 'inactive: input is not dimmed');
-  assert(b2.style.opacity === '', 'inactive: presets are not dimmed');
-  assert(globalThis.__noiseLabel.style.opacity === '', 'inactive: container label stays bright');
-  assert(hint.style.opacity === undefined, 'inactive: hint carries no dim of its own');
-  assert(hint.style.display === '', 'inactive: hint visible');
-  // Perceptual: still undimmed, and the hint goes away.
-  setFormula({ value: 'perceptual' });
-  S.meterUpdateNoiseFloorControlAvailability();
-  assert(globalThis.__noiseFloor.style.opacity === '' && b2.style.opacity === '', 'active: input and presets undimmed');
-  assert(hint.style.display === 'none', 'active: hint hidden');
-  globalThis.__noiseHint = null;
-  globalThis.__presetBtns = null;
-  globalThis.__noiseFloor = null;
-});
-
-test('noise_floor_row_has_coarse_pointer_touch_target_css', () => {
-  // F-04: every target in the row is compact; a coarse-pointer media block
-  // must raise the input, presets, clear ×, and hint to 44px. If this fails,
-  // the row regressed to sub-44px touch targets on bench screens.
-  const css = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-theme.css'), 'utf8');
-  const m = /@media\(pointer:coarse\)\{([\s\S]*?)\}\s*\n#meterSettingsGrid/.exec(css);
-  if (!m) throw new Error('coarse-pointer block for the noise-floor row missing from webui-theme.css');
-  const block = m[1];
-  assert(/min-height:44px/.test(block), '44px min-height rule present');
-  for (const sel of ['.noise-floor-preset', '#meterRgbBalanceNoiseFloorClear', '#meterRgbBalanceNoiseFloorHint', '#meterRgbBalanceNoiseFloor\\b'.replace('\\b','')]) {
-    assert(block.includes(sel.replace(/\\b/,'')), 'block covers ' + sel);
-  }
-  // The Empirical-mode select joined the row after the first touch pass
-  // and measured 94x28 under pointer:coarse: the one control that turns the
-  // whole empirical feature on was the smallest target in the row. The loop
-  // above cannot catch it — a bare substring match on the input id also hits
-  // the select id (prefix) — so pin its own declaration, anchored.
-  assert(/#meterNoiseFloorControl #meterNoiseFloorMode\{min-height:44px\}/.test(block),
-    'mode select has its own 44px min-height rule');
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  assert(/id="meterNoiseFloorControl"/.test(html), 'row label carries the scoping id');
-});
-
-test('preset_html_data_value_matches_onclick', () => {
-  // The highlight compares data-value to the applied floor; if the two
-  // attributes on a button ever disagree, the row lies about which is active.
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  const btns = [...html.matchAll(/<button[^>]*class="noise-floor-preset"[^>]*>/g)].map((m) => m[0]);
-  assert(btns.length >= 2, 'preset buttons present');
-  for (const b of btns) {
-    const dv = /data-value="([0-9.]+)"/.exec(b);
-    const oc = /meterApplyNoiseFloorPreset\('([0-9.]+)'\)/.exec(b);
-    if (!dv || !oc) throw new Error('preset button missing data-value or onclick value');
-    assert(Number(dv[1]) === Number(oc[1]), 'data-value must equal the onclick value, got ' + dv[1] + ' vs ' + oc[1]);
-  }
-});
 
 // ---------------------------------------------------------------------------
 // Workspace companion: meterGreyTvColumnHtml lives in webui-workspace.js and
@@ -1164,17 +697,12 @@ const WS_STUBS = String.raw`
 function meterGreyTvFormatInputValue(v) { return String(v == null ? '' : v); }
 function meterGreyTvFormatLiveValue(entry) { return entry && entry.labelV != null ? Number(entry.labelV).toFixed(2) + '%' : '--'; }
 function meterGreyTvChannelStep() { return 1; }
-function meterRgbBalanceNoiseFloor() { return globalThis.__wsNoiseFloor || 0; }
-// mirror of the webui-app.js formatter (extracted separately; the column
-// renderer only ever sees already-resolved per-entry floor numbers)
-function meterFormatNoiseFloorValue(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n) || n <= 0) return 'Off';
-  return (Math.abs(n - Math.round(n)) < 1e-9) ? String(Math.round(n)) : String(Math.round(n * 100) / 100);
-}
 `;
+// The column renderer formats each entry's already-resolved half-width with
+// the real webui-app.js formatter (extracted, not mirrored).
 const wsColumnHtml = new Function(
-  WS_STUBS + '\n' + extractFrom(wsText, 'meterGreyTvColumnHtml') + '\n return meterGreyTvColumnHtml;'
+  WS_STUBS + '\n' + extractFunction(srcText, 'meterFormatNoiseFloorValue') + '\n'
+  + extractFrom(wsText, 'meterGreyTvColumnHtml') + '\n return meterGreyTvColumnHtml;'
 )();
 
 function wsColumn(entry, readOnly) {
@@ -1182,17 +710,17 @@ function wsColumn(entry, readOnly) {
 }
 
 test('html_live_column_noise_fill_dims_and_explains', () => {
-  // The title now names the entry's EFFECTIVE floor (liveEntry.floor), not a
-  // re-read of the flat field — empirical floors vary per point.
-  const noise = wsColumn({ v: 0.1, labelV: 100.1, showPlus: true, noise: true, floor: 0.5 });
+  // The title names the entry's own half-width (liveEntry.floor, plotted
+  // units) and where it came from (liveEntry.floorNote).
+  const noise = wsColumn({ v: 0.1, labelV: 100.1, showPlus: true, noise: true, floor: 0.5, floorNote: 'model: i1Display Pro family, k=2' });
   assert(noise.includes('opacity:.45'), 'within-noise fill dims');
-  assert(noise.includes('title="Deviation is within the meter noise floor'), 'dimmed fill carries hover explanation');
-  assert(noise.includes('±0.5 L* pre-gain'), 'explanation names the entry floor value');
-  const empirical = wsColumn({ v: 0.31, labelV: 100.31, showPlus: true, noise: true, floor: 0.8451 });
-  assert(empirical.includes('±0.85 L* pre-gain'), 'irrational empirical floor prints at 2dp');
+  assert(noise.includes('title="Deviation is within meter noise'), 'dimmed fill carries hover explanation');
+  assert(noise.includes('±0.50, model: i1Display Pro family, k=2'), 'explanation names the half-width and its source');
+  const small = wsColumn({ v: 0.03, labelV: 100.03, showPlus: true, noise: true, floor: 0.0384, floorNote: 'measured n=5, k=2' });
+  assert(small.includes('±0.038, measured n=5'), 'sub-0.1 half-width keeps two significant figures');
   const bright = wsColumn({ v: 2, labelV: 102, showPlus: true, noise: false });
   assert(!bright.includes('opacity:.45'), 'bright fill untouched');
-  assert(!bright.includes('noise floor'), 'bright fill has no noise title');
+  assert(!bright.includes('meter noise'), 'bright fill has no noise title');
   const nullEntry = wsColumn(null);
   assert(nullEntry.includes('display:none'), 'null entry stays hidden');
 });
@@ -1201,7 +729,7 @@ test('html_live_column_readonly_variant_also_carries_noise_title', () => {
   const ro = wsColumn({ v: 0.05, labelV: 100.05, showPlus: true, noise: true, floor: 0.3 }, true);
   assert(ro.includes('is-readonly'), 'readonly variant rendered');
   assert(ro.includes('opacity:.45'), 'readonly within-noise fill dims');
-  assert(ro.includes('noise floor'), 'readonly dimmed fill carries hover explanation');
+  assert(ro.includes('within meter noise'), 'readonly dimmed fill carries hover explanation');
 });
 
 test('canvas_delta_bar_titles_come_from_noise_flags', () => {
@@ -1214,7 +742,7 @@ test('canvas_delta_bar_titles_come_from_noise_flags', () => {
   const body = appSrc.slice(idx, idx + 2000);
   assert(body.includes('c.title='), 'canvas title set from spec');
   assert(body.includes('e.noise'), 'title built from per-entry noise flags');
-  assert(body.includes('noise floor'), 'title text explains the noise floor');
+  assert(body.includes('within meter noise'), 'title text explains the meter noise');
 });
 
 // ---------------------------------------------------------------------------
@@ -1257,320 +785,6 @@ test('hover_noise_annotation_skips_noChroma_points', () => {
     'chartRegisterInteraction white-less fallback must carry noChroma:true');
 });
 
-test('noise_band_gain_comes_from_reading', () => {
-  // The band half-width must use the same gain object the plotted values and
-  // the tooltip divide by: the reading (analysis stamps live there), with the
-  // step only as fallback.
-  const idx = wsText.indexOf('function drawRGBChart(');
-  assert(idx >= 0, 'drawRGBChart anchor present');
-  const body = wsText.slice(idx, wsText.indexOf('function ', idx + 10));
-  assert(/const rdZone=readingMap&&readingMap\[step\.ire\];/.test(body)&&/meterPerceptualRgbBalanceGain\(rdZone\)/.test(body),
-    'noise band gain must resolve through readingMap[step.ire] into rdZone');
-  assert(/if\(!rdZone\) return;/.test(body),
-    'band must SKIP a step with no reading — the step fallback reintroduced the skew the comment forbids');
-});
-
-test('empirical_floor_from_repeat_scatter', () => {
-  // Empirical mode (round 7 raw-sample architecture): the store holds RAW
-  // readings; sigma re-derives each sample's pre-gain deviation through the
-  // real rgbBalancePerceptual against the CURRENT common reference, then
-  // takes the dominant-channel sample stdev. Expected values come from the
-  // independent preGainDev/expectedSigmaOf fixtures above — not from
-  // re-running the source's own path.
-  globalThis.__noiseMode = null;
-  globalThis.__noiseFloor = { value: '0.3' };
-  assert(S.meterRgbBalanceNoiseFloorMode() === 'flat', 'missing select defaults to flat');
-  globalThis.__noiseMode = { value: 'empirical' };
-  assert(S.meterRgbBalanceNoiseFloorMode() === 'empirical', 'select drives the mode');
-  globalThis.__greyRef = 'relative';
-  globalThis.__whiteRef = neutralRaw(100);
-  globalThis.__blackY = 0;
-  S.meterReplaceReadings([]); // wipe store
-  const step = { name: '45%' };
-  // Flat mode ignores history entirely.
-  assert(S.meterEmpiricalNoiseFloorFor(step) === null, 'flat mode: no empirical floor');
-  globalThis.__noiseMode = { value: 'empirical' };
-  // Empirical mode, no history: null -> effective floor falls back to flat.
-  assert(S.meterEmpiricalNoiseFloorFor(step) === null, 'no history yet: null');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor(step), 0.3, 1e-9, 'fallback = flat field');
-  // ire:10 fixtures exercise the shadow gain end to end: the re-derivation
-  // multiplies by gain and divides it back out, so sigma is gain-free. A
-  // missing division would inflate every value ~13x and break the
-  // assertClose below (that IS the pre-gain pin in the new architecture).
-  const r1 = Object.assign(neutralRaw(45), { ire: 10 });
-  const r2 = Object.assign({ X: FIX_WP.X * 45 + 0.02, Y: 45, Z: FIX_WP.Z * 45 }, { ire: 10 });
-  const r3 = Object.assign({ X: FIX_WP.X * 45, Y: 45, Z: FIX_WP.Z * 45 + 0.02 }, { ire: 10 });
-  S.meterRecordReadingNoise(r1, step);
-  assert(S.meterEmpiricalNoiseFloorFor(step) === null, 'one sample: still no sigma');
-  S.meterRecordReadingNoise(r2, step);
-  assertClose(S.meterStepNoiseSigma(S.meterStepNoiseKey(step)), expectedSigmaOf([r1, r2]), 1e-9,
-    'two-sample sigma = dominant-channel stdev of re-derived pre-gain deviations');
-  S.meterRecordReadingNoise(r3, step);
-  const expSigma = expectedSigmaOf([r1, r2, r3]);
-  const f = S.meterEmpiricalNoiseFloorFor(step);
-  assertClose(f, METER_NOISE_HISTORY_K * expSigma, 1e-9, 'floor = k\u00b7sigma of the re-derived scatter');
-  // The flag now judges against k\u00b7sigma, not the flat 0.3.
-  assert(S.meterRgbBalanceWithinNoise(100 + f * 1.25, 1, step) === false, 'empirical floor replaces the flat verdict');
-  assert(S.meterRgbBalanceWithinNoise(100 + f * 0.75, 1, step) === true, 'inside k\u00b7sigma flags');
-  // An unknown step (no history) still uses the flat floor.
-  assert(S.meterRgbBalanceWithinNoise(100.25, 1, { name: '5%' }) === true, 'unknown step: flat fallback');
-  // Re-delivering the SAME (last) XYZ is ONE measurement, not scatter
-  // evidence — the dedupe is consecutive-only by design: a stale series poll
-  // re-delivers the newest reading, and a genuinely re-aimed meter never
-  // reproduces an identical X/Y/Z triple.
-  const sigmaBefore = S.meterStepNoiseSigma(S.meterStepNoiseKey(step));
-  S.meterRecordReadingNoise(r3, step);
-  assertClose(S.meterStepNoiseSigma(S.meterStepNoiseKey(step)), sigmaBefore, 1e-12,
-    'duplicate XYZ poll must not add a sample');
-  // BUT identical XYZ with a NEW timestamp is a genuine repeat measurement
-  // (bench: settled panel + i1 returns bit-identical readings for a whole
-  // second series run; timestamp-blind dedupe pinned 'pass 1 done' forever).
-  const valsBefore = S.meterNoiseHistoryStore().get(S.meterStepNoiseKey(step)).vals.length;
-  S.meterRecordReadingNoise(Object.assign({}, r3, { timestamp: 999 }), step);
-  assert(S.meterNoiseHistoryStore().get(S.meterStepNoiseKey(step)).vals.length === valsBefore + 1,
-    'identical XYZ with new timestamp records a second sample');
-  // Repeats re-derived as bit-identical raws give sigma 0: floor falls back
-  // to typed (design kept) and the note says the meter cannot resolve noise
-  // here, not 'measured scatter'.
-  const stepZero = { name: 'zero\u03c3%' };
-  const zeroRaw = Object.assign(neutralRaw(50), { timestamp: 1 });
-  S.meterRecordReadingNoise(zeroRaw, stepZero);
-  S.meterRecordReadingNoise(Object.assign({}, zeroRaw, { timestamp: 2 }), stepZero);
-  assert(S.meterEmpiricalNoiseFloorFor(stepZero) === null,
-    '\u03c3==0 (all-identical repeats) falls back to typed floor');
-  assert(S.meterNoiseFloorSourceNote(stepZero).includes('identical readings'),
-    '\u03c3==0 note names quantization, not measured scatter');
-  // Sub-resolution scatter (review #22 finding 1): two NEAR-identical raw
-  // samples give a tiny positive \u03c3; k\u00b7\u03c3 below the flat control's
-  // 0.01 L* resolution bound is quantization — typed fallback, and the note
-  // must say so.
-  const stepTiny = { name: 'tiny\u03c3%' };
-  const t1 = Object.assign(neutralRaw(60), { timestamp: 1 });
-  const t2 = Object.assign({ X: FIX_WP.X * 60 + 0.003, Y: 60, Z: FIX_WP.Z * 60 }, { timestamp: 2 });
-  S.meterRecordReadingNoise(t1, stepTiny);
-  S.meterRecordReadingNoise(t2, stepTiny);
-  const tinySig = S.meterStepNoiseSigma(S.meterStepNoiseKey(stepTiny));
-  assert(tinySig > 0 && METER_NOISE_HISTORY_K * tinySig < METER_NOISE_FLOOR_MIN,
-    'sub-minimum \u03c3 fixture (positive \u03c3, k\u00b7\u03c3 < 0.01)');
-  assert(S.meterEmpiricalNoiseFloorFor(stepTiny) === null,
-    'k\u00b7\u03c3 below the 0.01 bound falls back to typed floor');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor(stepTiny), 0.3, 1e-9,
-    'effective floor for sub-minimum-\u03c3 point is the typed flat value');
-  assert(S.meterNoiseFloorSourceNote(stepTiny).includes('cannot resolve its noise'),
-    'sub-minimum-\u03c3 note discloses the typed-floor fallback');
-  // A \u03c3 whose k\u00b7\u03c3 is AT/above the bound still earns its own floor.
-  const stepEdge = { name: 'edge\u03c3%' };
-  const e1 = Object.assign(neutralRaw(70), { timestamp: 1 });
-  const e2 = Object.assign({ X: FIX_WP.X * 70 + 0.01, Y: 70, Z: FIX_WP.Z * 70 }, { timestamp: 2 });
-  S.meterRecordReadingNoise(e1, stepEdge);
-  S.meterRecordReadingNoise(e2, stepEdge);
-  assertClose(S.meterEmpiricalNoiseFloorFor(stepEdge), METER_NOISE_HISTORY_K * expectedSigmaOf([e1, e2]), 1e-9,
-    '\u03c3 just above the bound still produces its empirical floor');
-  // Gates: non-greyscale and non-real readings record nothing.
-  globalThis.__recIsGrey = false;
-  S.meterRecordReadingNoise({ X: 2, Y: 2, Z: 2 }, { name: 'red-patch' });
-  assert(S.meterEmpiricalNoiseFloorFor({ name: 'red-patch' }) === null, 'color patch records nothing');
-  globalThis.__recIsGrey = true;
-  globalThis.__recIsReal = false;
-  S.meterRecordReadingNoise({ X: 3, Y: 3, Z: 3 }, { name: 'shell-step' });
-  assert(S.meterEmpiricalNoiseFloorFor({ name: 'shell-step' }) === null, 'unread shell records nothing');
-  globalThis.__recIsReal = true;
-  // Readings without usable luminance record nothing (raw store gate).
-  S.meterRecordReadingNoise({ X: 0, Y: 0, Z: 0 }, { name: 'dark-step' });
-  assert(S.meterNoiseHistoryStore().get('dark-step') === undefined, 'Y<=0 reading records nothing');
-  // Store reset path: meterReplaceReadings clears it on series switch.
-  // Raw-sample seed: neutral at Y=100 plus a chromaticity jitter (dx in X).
-  const seed = (jitters) => jitters.map(j => ({ X: FIX_WP.X * 100 + j, Y: 100, Z: FIX_WP.Z * 100 }));
-  globalThis.__whiteRef = neutralRaw(100);
-  const store = S.meterNoiseHistoryStore();
-  store.set('45%', { vals: seed([0, 0.05]) });
-  assert(S.meterStepNoiseSigma('45%') > 0, 'store is shared module state');
-  // Default replace = series switch: history wiped.
-  S.meterReplaceReadings([{ name: '5%', Y: 1 }]);
-  assert(S.meterStepNoiseSigma('45%') === null, 'default replaceReadings wipes history');
-  // keepNoiseHistory=true = in-run poll replace: history SURVIVES, which is
-  // what makes 'run the series twice' accumulate (bench-reported defect:
-  // the poll wiped every cycle, so two runs left the count at zero).
-  // NB: the default wipe above replaced the Map itself — refetch before use.
-  const store2 = S.meterNoiseHistoryStore();
-  store2.set('45%', { vals: seed([0, 0.05]) });
-  S.meterReplaceReadings([{ name: '5%', Y: 1 }], true);
-  assert(S.meterStepNoiseSigma('45%') > 0, 'poll replaceReadings keeps history');
-  // Floor-source annotation: the same ±number must say whether it came
-  // from measured scatter or the typed fallback (UX: same-number ambiguity).
-  globalThis.__noiseMode = { value: 'empirical' };
-  S.meterNoiseHistoryStore().set('note%', { vals: seed([0, 0.05, 0.1, -0.05]) });
-  assert(S.meterNoiseFloorSourceNote({ name: 'note%' }) === ' · measured scatter (4 readings)',
-    'measured point names its sample count');
-  assert(S.meterNoiseFloorSourceNote({ name: 'nope%' }) ===
-    ' · no history at this point yet — using typed floor; re-read this patch to measure it',
-    'fallback point says typed + names the repair');
-  // 1 sample is not 'no history': the patch WAS read; ask for exactly one
-  // more (bench: after a first series pass every point sat at 1 sample and
-  // the UI told the operator to start over).
-  S.meterNoiseHistoryStore().set('one%', { vals: seed([0]) });
-  assert(S.meterNoiseFloorSourceNote({ name: 'one%' }).includes('1 reading so far'),
-    '1-sample point asks for one more, not a restart');
-  globalThis.__noiseMode = { value: 'flat' };
-  assert(S.meterNoiseFloorSourceNote({ name: 'note%' }) === '', 'flat mode: no source note');
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
-  // Cap: k·sigma must never exceed the control's 10-point maximum, or
-  // 'within noise' would swallow the entire plot (review #22 item 3).
-  // Raw jitter 10 in X at Y=100 re-derives to sigma ~6.6 L* (k·sigma ~13),
-  // so the 10 L* clamp must bite.
-  S.meterNoiseHistoryStore().set('cap%', { vals: seed([0, 10]) });
-  assert(S.meterStepNoiseSigma('cap%') > 5, 'cap fixture: k·sigma would exceed 10');
-  assertClose(S.meterEmpiricalNoiseFloorFor({ name: 'cap%' }), 10, 1e-12,
-    'empirical floor capped at 10 L*');
-  // sigma == 0 (identical raw samples) is NOT a 0-wide floor — it falls
-  // back to the flat field (review #22 item 2).
-  S.meterNoiseHistoryStore().set('zero%', { vals: seed([0, 0, 0]) });
-  assert(S.meterStepNoiseSigma('zero%') === 0, 'zero-scatter fixture');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: 'zero%' }) === null,
-    'sigma 0 must not produce a 0-wide floor');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor({ name: 'zero%' }), 0.3, 1e-9,
-    'sigma 0 point falls back to the flat floor');
-  // No white reference resolvable at judgment time: every re-derivation
-  // returns null and the point degrades to the typed fallback instead of
-  // mixing scales (round 7).
-  globalThis.__whiteRef = null; globalThis.__refNits = 0;
-  assert(S.meterStepNoiseSigma('zero%') === null, 'no reference: sigma is null, not a number');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: 'note%' }) === null,
-    'no reference: empirical floor unavailable, typed fallback');
-  globalThis.__whiteRef = neutralRaw(100);
-  // Trim invalidation: a WB write drops ONLY that step's scatter.
-  S.meterNoiseHistoryStore().set('5%', { vals: seed([0, 0.05]) });
-  S.meterInvalidateStepNoise({ name: '45%' });
-  assert(S.meterStepNoiseSigma('45%') === null, 'trimmed step: history dropped');
-  assert(S.meterStepNoiseSigma('5%') !== null, 'other steps keep their history');
-  // Which generic control writes invalidate EVERYTHING (review #22 item 1):
-  // measurement-affecting keys yes, picture plumbing no.
-  assert(S.meterLgTrimKeyAffectsPatch('whiteBalanceRed') === true, 'WB offset invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('Colour Temp') === true, 'colour temp invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('colorTemperature') === true, 'camelCase color temp invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('colour_temperature') === true, 'snake colour temp invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('brightness') === true, 'brightness invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('contrast') === true, 'contrast invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('backlight') === true, 'backlight invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('blackLevel') === true, 'blackLevel invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('blackLevelAdjust') === true, 'blackLevelAdjust invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('oledLight') === true, 'oledLight invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('gamma') === true, 'gamma invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('energySaving') === true, 'energySaving invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('localDimming') === true, 'localDimming invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('hdrDynamicToneMapping') === true, 'tone mapping invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('eyeComfortMode') === true, 'eye comfort invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('black_frame_insertion') === true, 'BFI invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('colorDepth') === false, 'colorDepth keeps history');
-  assert(S.meterLgTrimKeyAffectsPatch('colorGamut') === true, 'gamut selection invalidates (panel white point can move with gamut)');
-  assert(S.meterLgTrimKeyAffectsPatch('Gamut') === true, 'bare gamut key invalidates');
-  assert(S.meterLgTrimKeyAffectsPatch('sharpness') === false, 'sharpness keeps history');
-  assert(S.meterLgTrimKeyAffectsPatch('hdmiRange') === false, 'hdmiRange keeps history');
-  assert(S.meterLgTrimKeyAffectsPatch('calibration_mode') === false, 'cal mode keeps history');
-  assert(S.meterLgTrimKeyAffectsPatch('') === false, 'empty key keeps history');
-  S.meterInvalidateAllStepNoise();
-  assert(S.meterStepNoiseSigma('5%') === null, 'panel-wide write wipes all scatter');
-  globalThis.__noiseMode = null;
-  globalThis.__noiseFloor = null;
-  globalThis.__greyRef = null;
-});
-
-test('empirical_mode_control_wiring', () => {
-  // The mode select must exist, start at Flat, default to flat when missing,
-  // and persist with the color prefs; Active() must light up for empirical
-  // even with the flat field empty, and AnnotationLive() stays Perceptual-
-  // gated in both modes.
-  const html = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'usr', 'share', 'PGenerator', 'webui-body.html'), 'utf8');
-  const sel = /<select[^>]*id="meterNoiseFloorMode"[^>]*>([\s\S]*?)<\/select>/.exec(html);
-  if (!sel) throw new Error('meterNoiseFloorMode select missing from webui-body.html');
-  assert(/value="flat" selected/.test(sel[0]), 'mode select must default to Flat (historic behavior)');
-  assert(/value="empirical"/.test(sel[1]), 'empirical option present');
-  assert(/onchange="meterOnNoiseFloorModeChange\(\)"/.test(sel[0]), 'mode change must trigger the redraw handler');
-  assert(/aria-label=/.test(sel[0]), 'mode select needs an accessible name');
-  assert(/rgb_noise_mode/.test(srcText), 'mode must persist in meterSaveColorPrefs');
-
-  globalThis.__noiseMode = null;
-  globalThis.__noiseFloor = { value: '' };
-  assert(S.meterRgbBalanceNoiseFloorMode() === 'flat', 'missing select -> flat');
-  assert(S.meterRgbBalanceNoiseFloorActive() === false, 'flat + empty field: not active');
-  globalThis.__noiseMode = { value: 'empirical' };
-  assert(S.meterRgbBalanceNoiseFloorActive() === true, 'empirical is active with an empty flat field');
-  setFormula({ value: 'absolute' });
-  assert(S.meterRgbBalanceNoiseFloorAnnotationLive() === false, 'absolute: annotation never live');
-  setFormula({ value: 'perceptual' });
-  assert(S.meterRgbBalanceNoiseFloorAnnotationLive() === true, 'perceptual + empirical: live');
-  globalThis.__noiseMode = null;
-  assert(S.meterRgbBalanceNoiseFloorAnnotationLive() === false, 'perceptual + flat + empty: off');
-
-  // Row status: 'Empirical σ' selected on an empty scatter store behaves
-  // exactly like Flat — the row must SAY that instead of leaving the
-  // operator to hover every point.
-  const statusEl = { style: {}, textContent: 'x' };
-  globalThis.__modeStatus = statusEl;
-  globalThis.__noiseMode = { value: 'empirical' };
-  S.meterNoiseHistoryStore().clear();
-  S.meterUpdateNoiseFloorModeStatus();
-  assert(statusEl.textContent === '· no scatter — re-read', 'empty store names the repair');
-  // Glance text must fit the span's own cap — the first repair string
-  // measured 151px against the 121px box and the ellipsis ate the verb
-  // (operator saw 're-rea...'). Pin: shorter than the old overflow string.
-  assert(statusEl.textContent.length < '· no scatter yet — re-read patches'.length,
-    'repair text is shorter than the 22ch-overflowing first version');
-  assert(/re-read/i.test(statusEl.title), 'full explanation carried in the title');
-  assert(statusEl.style.display === 'inline-block', 'empty-store hint is visible as inline-block (max-width applies)');
-  // Store holds ONLY 1-sample points after a first series pass: the repair
-  // is 'one more run', not 'no scatter — re-read'.
-  S.meterNoiseHistoryStore().clear();
-  S.meterNoiseHistoryStore().set('p1a', { vals: [[0, 0, 0]] });
-  S.meterNoiseHistoryStore().set('p1b', { vals: [[0.1, 0, 0]] });
-  S.meterUpdateNoiseFloorModeStatus();
-  assert(statusEl.textContent === '· pass 1 done — re-run', '1-sample store says re-run');
-  assert(/one more pass/i.test(statusEl.title), 'pass-1 title explains the next step');
-  // Mixed store: measured count leads, title mentions the pending points.
-  S.meterNoiseHistoryStore().set('a', { vals: [[0, 0, 0], [0.1, 0, 0]] });
-  S.meterUpdateNoiseFloorModeStatus();
-  assert(statusEl.textContent === '· 1 point measured', 'one point: singular count');
-  S.meterNoiseHistoryStore().set('b', { vals: [[0, 0, 0], [0, 0.1, 0], [0, 0, 0.1]] });
-  S.meterNoiseHistoryStore().set('c', { vals: [[0, 0, 0]] });
-  S.meterUpdateNoiseFloorModeStatus();
-  assert(statusEl.textContent === '· 2 points measured', 'counts only points with >=2 samples');
-  assert(statusEl.title.includes('3 steps have 1 reading'),
-    'mixed store title reports the pending 1-sample steps (p1a,p1b,c)');
-  globalThis.__noiseMode = { value: 'flat' };
-  S.meterUpdateNoiseFloorModeStatus();
-  assert(statusEl.style.display === 'none', 'flat mode: status hidden');
-  // Markup must carry the element the updater writes to, and must NOT make
-  // it an aria-live region: the updater rewrites the text on every recorded
-  // sample, so a live region re-announces 'N points measured' on every poll
-  // during continuous reads (a11y review #22). Title carries the detail.
-  const statusTag = /<span[^>]*id="meterNoiseFloorModeStatus"[^>]*>/.exec(html);
-  assert(!!statusTag, 'status span exists in the mode row');
-  assert(!/aria-live/.test(statusTag[0]), 'status span is not an aria-live region (per-sample rewrites would spam AT)');
-  // Rendered-measured pin (live bench): the span's max-width cap was inert
-  // because inline boxes ignore max-width, and a clipped tail needs the
-  // ellipsis trio. Markup must carry all three + max-width...
-  assert(/max-width/.test(statusTag[0]) && /text-overflow:ellipsis/.test(statusTag[0])
-    && /overflow:hidden/.test(statusTag[0]) && /white-space:nowrap/.test(statusTag[0]),
-    'status span caps with a working ellipsis (max-width+overflow+ellipsis+nowrap)');
-  // ...and the updater must reveal it as inline-block (inline ignores
-  // max-width; 'block' would force the row to wrap every time).
-  const updSrc = extractFunction(srcText, 'meterUpdateNoiseFloorModeStatus');
-  assert(/display\s*=\s*text\?'inline-block'\:'none'/.test(updSrc),
-    'updater shows the span as inline-block, not inline/block');
-  globalThis.__noiseMode = null;
-  globalThis.__modeStatus = null;
-  S.meterNoiseHistoryStore().clear();
-});
-
-test('floor_formatter_prints_as_judged', () => {
-  assert(S.meterFormatNoiseFloorValue(0.3) === '0.3', 'typed value prints as typed');
-  assert(S.meterFormatNoiseFloorValue(3.0) === '3', 'integral prints without decimals');
-  assert(S.meterFormatNoiseFloorValue(0.8451231) === '0.85', 'irrational empirical sigma rounds to 2dp');
-  assert(S.meterFormatNoiseFloorValue(0) === 'Off', '0 reads Off');
-  assert(S.meterFormatNoiseFloorValue(NaN) === 'Off', 'NaN reads Off');
-});
-
 test('noise_analysis_context_switch_wipes_store', () => {
   // Review #22 round 4 P1: the recorder stores meterLiveRgbData OUTPUT, so
   // samples taken under different formulas (or grey-ref modes) are different
@@ -1580,8 +794,7 @@ test('noise_analysis_context_switch_wipes_store', () => {
   // wipe at the view change so no sigma ever spans two analysis contexts.
   // Fresh state for this block (tests share the module store; earlier blocks
   // left samples and nulled stubs behind).
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
+  globalThis.__noiseMode = { value: 'measured' };
   globalThis.__recIsGrey = true;
   globalThis.__recIsReal = true;
   S.meterReplaceReadings([]); // default wipe: store empty, refs consistent
@@ -1599,10 +812,8 @@ test('noise_analysis_context_switch_wipes_store', () => {
   S.meterRecordReadingNoise({ X: 0.6, Y: 0.6, Z: 0.68, timestamp: 2 }, { name: '10%' });
   const h = S.meterNoiseHistoryStore().get('10%');
   assert(h && h.vals.length === 1, 'formula switch wiped the foreign-view sample');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
+  assert(S.meterStepNoiseSigma('10%') === null,
     'cross-view pair must NOT produce a floor (single fresh sample -> typed fallback)');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor({ name: '10%' }), 0.3, 1e-9,
-    'effective floor after view switch is the typed value');
   // Same-sample-count repeat under the SAME view still accumulates (the
   // wipe keys on context, not on every record).
   globalThis.__liveBal = { R: 100.25, G: 100, B: 100, gain: 1 };
@@ -1622,7 +833,7 @@ test('noise_analysis_context_switch_wipes_store', () => {
   // and store-state assertions hold regardless of block order.
   S.meterReplaceReadings([]);
   globalThis.__sel = null; globalThis.__greyRef = null;
-  globalThis.__noiseMode = null; globalThis.__noiseFloor = null;
+  globalThis.__noiseMode = null;
   globalThis.__liveBal = null;
 });
 
@@ -1636,8 +847,7 @@ test('target_gamma_edit_wipes_scatter_real_calc', () => {
   // math (meterLiveRgbData -> rgbBalanceLstar via the __realCalc branch) —
   // the stubbed-balance blind spot named in the review is what hid both
   // round-4 and round-5 variants.
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
+  globalThis.__noiseMode = { value: 'measured' };
   globalThis.__sel = { value: 'perceptual' };
   globalThis.__greyRef = 'eotf';
   globalThis.__whiteRef = { X: 100, Y: 100, Z: 114 };
@@ -1655,10 +865,8 @@ test('target_gamma_edit_wipes_scatter_real_calc', () => {
   S.meterRecordReadingNoise({ X: 0.6, Y: 0.6, Z: 0.68, timestamp: 11, ire: 10 }, { name: '10%' });
   const h = S.meterNoiseHistoryStore().get('10%');
   assert(h && h.vals.length === 1, 'target-gamma edit wiped the pre-edit sample');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
+  assert(S.meterStepNoiseSigma('10%') === null,
     'cross-gamma pair must NOT produce an empirical floor (single fresh sample)');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor({ name: '10%' }), 0.3, 1e-9,
-    'effective floor after a gamma edit is the typed value, not a fabricated one');
   // Same-context accumulation still works and the real math produces a
   // genuine (finite) floor path: a distinct reading under the SAME gamma
   // adds a second sample.
@@ -1670,7 +878,7 @@ test('target_gamma_edit_wipes_scatter_real_calc', () => {
   globalThis.__realCalc = false; globalThis.__gammaSel = null;
   globalThis.__targetGammaExp = null; globalThis.__whiteRef = null;
   globalThis.__sel = null; globalThis.__greyRef = null;
-  globalThis.__noiseMode = null; globalThis.__noiseFloor = null;
+  globalThis.__noiseMode = null;
 });
 
 test('gamut_and_whitepoint_edits_wipe_scatter', () => {
@@ -1679,8 +887,7 @@ test('gamut_and_whitepoint_edits_wipe_scatter', () => {
   // (custom-D65 fields). Deviations recorded under two matrices/targets are
   // different quantities. __liveBal stays constant here, so ANY wipe can
   // only come from the fingerprint widening — exactly what is pinned.
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
+  globalThis.__noiseMode = { value: 'measured' };
   globalThis.__sel = { value: 'perceptual' };
   globalThis.__greyRef = 'relative';
   globalThis.__liveBal = { R: 100.5, G: 100, B: 100, gain: 1 };
@@ -1703,92 +910,69 @@ test('gamut_and_whitepoint_edits_wipe_scatter', () => {
   S.setGamutKey(prevGamut); // restore sandbox gamut; store is empty so the restore-wipe is inert
   globalThis.__wpOverride = null; globalThis.__sel = null;
   globalThis.__greyRef = null; globalThis.__noiseMode = null;
-  globalThis.__noiseFloor = null; globalThis.__liveBal = null;
+  globalThis.__liveBal = null;
 });
 
 test('reference_refresh_reconciles_instead_of_wiping', () => {
-  // Review #22 round 7 REPLACES the round-6 blanket-reset design. Round 6
-  // keyed the resolved peak/black floats into the fingerprint: any drift in
-  // the measured white wiped every step (the run-the-series-twice workflow
-  // could never accumulate), and a manual Target White masked the
-  // normalization scale (false floors). New contract: raw samples are
-  // RETAINED across reference/target-level changes, and sigma re-derives
-  // them under the current common reference so (a) identical patch XYZ
-  // always recomputes to identical deviation -> sigma 0 -> typed fallback
-  // (no fabricated floor), and (b) genuine scatter still accumulates even
-  // when white drifts 0.1% between runs.
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
-  globalThis.__sel = { value: 'perceptual' };
+  // Raw samples are RETAINED across reference/target-level changes and the
+  // spread re-derives them under the current common reference, so identical
+  // patch XYZ always recomputes to identical deviation (spread 0 -> the band
+  // stays at the model) and genuine scatter still accumulates when white
+  // drifts between reads. Absolute formula: gain 1, so the plotted deviation
+  // equals the independent preGainDev fixture.
+  globalThis.__noiseMode = { value: 'measured' };
+  globalThis.__sel = { value: 'absolute' };
   globalThis.__greyRef = 'relative';
   globalThis.__realCalc = false;
   globalThis.__targetWhite = { useMeasured: true, value: null };
   globalThis.__targetBlack = { useMeasured: true, value: null };
   globalThis.__blackY = 0;
   S.meterReplaceReadings([]);
-  // Vector 1 — measured white drifts 100 -> 100.1 -> 100.2 across three
-  // 'runs' of the same patch (the reviewer's series-repeat repro). Samples
-  // must ACCUMULATE 1 -> 2 -> 3, and the same XYZ must stay at sigma 0.
-  globalThis.__whiteRef = neutralRaw(100);
+  // Vector 1 — measured white drifts 100 -> 100.3 across a 5-read burst of
+  // one patch: samples ACCUMULATE and identical XYZ re-derives to spread 0.
   const patch = (ts) => Object.assign(neutralRaw(10), { timestamp: ts });
-  S.meterRecordReadingNoise(patch(40), { name: '10%' });
-  globalThis.__whiteRef = neutralRaw(100.1);
-  S.meterRecordReadingNoise(patch(41), { name: '10%' });
-  globalThis.__whiteRef = neutralRaw(100.2);
-  S.meterRecordReadingNoise(patch(42), { name: '10%' });
+  [100, 100.1, 100.2, 100.3, 100.3].forEach((w, i) => {
+    globalThis.__whiteRef = neutralRaw(w);
+    S.meterRecordReadingNoise(patch(40 + i), { name: '10%' });
+  });
   const h = S.meterNoiseHistoryStore().get('10%');
-  assert(h && h.vals.length === 3,
-    'white-drift repeat runs ACCUMULATE samples (round-6 wiped at run 2)');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
-    'identical patches under drifted white give sigma 0 -> typed fallback');
-  assertClose(S.meterRgbBalanceEffectiveNoiseFloor({ name: '10%' }), 0.3, 1e-9,
-    'drift-reconciled point uses the typed floor, not a fabricated one');
-  // Vector 2 — manual Target White 100 -> 200 between identical reads
-  // (round-6 P2's false 0.096 floor vector): no wipe, sigma 0, typed floor.
-  S.meterReplaceReadings([]);
-  globalThis.__targetWhite = { useMeasured: false, value: 100 };
-  globalThis.__whiteRef = neutralRaw(100);
-  S.meterRecordReadingNoise(patch(50), { name: '10%' });
-  globalThis.__targetWhite = { useMeasured: false, value: 200 };
-  S.meterRecordReadingNoise(patch(51), { name: '10%' });
-  const h2 = S.meterNoiseHistoryStore().get('10%');
-  assert(h2 && h2.vals.length === 2, 'Target White edit RETAINS raw samples');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
-    'cross-level identical patches re-derive to sigma 0 — no fabricated floor');
-  // Vector 3 — re-measured white 100 -> 110 under a MANUAL Target White
-  // (round-6 P2 exactly: fingerprint-free scale move). Raw samples retained,
-  // re-derived under the current 110 reference -> sigma 0 -> typed fallback.
+  assert(h && h.vals.length === 5, 'white-drift repeat reads ACCUMULATE samples');
+  const s0 = S.meterStepNoiseSigma('10%');
+  assert(s0 && s0.n === 4 && s0.sigma.every((v) => v === 0),
+    'identical patches under drifted white re-derive to zero spread (first read dropped as warm-up)');
+  // Vector 2 — manual Target White 100 -> 200 inside a burst: no wipe.
   S.meterReplaceReadings([]);
   globalThis.__whiteRef = neutralRaw(100);
-  S.meterRecordReadingNoise(patch(60), { name: '10%' });
-  globalThis.__whiteRef = neutralRaw(110);
-  S.meterRecordReadingNoise(patch(61), { name: '10%' });
-  const h3 = S.meterNoiseHistoryStore().get('10%');
-  assert(h3 && h3.vals.length === 2, 're-measured white RETAINS raw samples (manual TW)');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
-    'measured-reference move re-derives to sigma 0 — the round-6 0.096 floor is gone');
-  // Genuine scatter under a drifting reference: a real chromaticity repeat
-  // spread still produces its k·sigma floor, computed under the FINAL
-  // common reference for every sample.
+  [100, 200, 200, 200].forEach((tw, i) => {
+    globalThis.__targetWhite = { useMeasured: false, value: tw };
+    S.meterRecordReadingNoise(patch(50 + i), { name: '10%' });
+  });
+  assert(S.meterNoiseHistoryStore().get('10%').vals.length === 4, 'Target White edit RETAINS raw samples');
+  assert(S.meterStepNoiseSigma('10%').sigma.every((v) => v === 0),
+    'cross-level identical patches re-derive to zero spread — no fabricated floor');
+  // Genuine scatter under a drifting reference: the robust per-channel σ of
+  // the deviations re-derived under the FINAL common reference.
   S.meterReplaceReadings([]);
   globalThis.__targetWhite = { useMeasured: true, value: null };
-  globalThis.__whiteRef = neutralRaw(100);
-  const a = Object.assign({ X: FIX_WP.X * 10 + 0.004, Y: 10, Z: FIX_WP.Z * 10 }, { timestamp: 70 });
-  globalThis.__whiteRef = neutralRaw(100.3); // drift between the two reads
-  const b = Object.assign({ X: FIX_WP.X * 10 - 0.004, Y: 10, Z: FIX_WP.Z * 10 }, { timestamp: 71 });
-  S.meterRecordReadingNoise(a, { name: '10%' });
-  S.meterRecordReadingNoise(b, { name: '10%' });
+  const dx = [0.03, 0.004, -0.004, 0.002, -0.001];
+  const raws = dx.map((d, i) => ({ X: FIX_WP.X * 10 + d, Y: 10, Z: FIX_WP.Z * 10, timestamp: 70 + i }));
+  raws.forEach((r, i) => {
+    globalThis.__whiteRef = neutralRaw(100 + 0.1 * i); // drift between reads
+    S.meterRecordReadingNoise(r, { name: '10%' });
+  });
   const sig = S.meterStepNoiseSigma('10%');
-  assert(sig > 0, 'genuine scatter survives a reference refresh');
-  assertClose(sig, expectedSigmaOf([a, b]), 1e-9,
-    'sigma is the stdev of deviations re-derived under the CURRENT reference');
+  const want = expectedSigmasOf(raws.slice(1));
+  assert(sig && sig.n === 4, 'burst of 5 uses 4 samples');
+  sig.sigma.forEach((v, ci) => assertClose(v, want[ci], 1e-9, 'channel ' + ci + ' robust σ under the current reference'));
+  assert(sig.sigma[0] > 0, 'genuine scatter survives a reference refresh');
   // Cleanup.
   S.meterReplaceReadings([]);
   globalThis.__targetWhite = null; globalThis.__targetBlack = null;
   globalThis.__blackY = null; globalThis.__whiteRef = null;
   globalThis.__sel = null; globalThis.__greyRef = null;
-  globalThis.__noiseMode = null; globalThis.__noiseFloor = null;
+  globalThis.__noiseMode = null;
 });
+
 test('panel_technology_and_profile_wipe_scatter', () => {
   // Review #22 round 5 P2: changing Display Type resets Meter Profile
   // (CCSS) programmatically — no change event fires — so the CCSS handler's
@@ -1797,8 +981,7 @@ test('panel_technology_and_profile_wipe_scatter', () => {
   // samples and their 0.0828 floor). The fingerprint's tech+ccss tokens
   // catch the reset at record time even with no event; the handler call
   // (structural pin below) wipes eagerly on the user gesture.
-  globalThis.__noiseMode = { value: 'empirical' };
-  globalThis.__noiseFloor = { value: '0.3' };
+  globalThis.__noiseMode = { value: 'measured' };
   globalThis.__sel = { value: 'perceptual' };
   globalThis.__greyRef = 'relative';
   globalThis.__liveBal = { R: 100.5, G: 100, B: 100, gain: 1 };
@@ -1815,7 +998,7 @@ test('panel_technology_and_profile_wipe_scatter', () => {
   S.meterRecordReadingNoise({ X: 0.602, Y: 0.602, Z: 0.682, timestamp: 32 }, { name: '10%' });
   const h = S.meterNoiseHistoryStore().get('10%');
   assert(h && h.vals.length === 1, 'technology change wiped the previous-technology samples');
-  assert(S.meterEmpiricalNoiseFloorFor({ name: '10%' }) === null,
+  assert(S.meterStepNoiseSigma('10%') === null,
     'first reading after the tech change uses the typed fallback, not carried-over scatter');
   // An explicit CCSS selection alone (same technology) also changes the
   // fingerprint — the correction curve is a different quantity.
@@ -1828,7 +1011,7 @@ test('panel_technology_and_profile_wipe_scatter', () => {
   S.meterReplaceReadings([]);
   globalThis.__techEl = null; globalThis.__ccssEl = null;
   globalThis.__sel = null; globalThis.__greyRef = null;
-  globalThis.__noiseMode = null; globalThis.__noiseFloor = null;
+  globalThis.__noiseMode = null;
   globalThis.__liveBal = null;
 });
 
@@ -1885,7 +1068,7 @@ test('round7_raw_store_and_no_level_wipe', () => {
   assert(!setSrc.includes('meterSyncNoiseAnalysisContext'),
     'meterSetTargetLevels no longer wipes — level edits reconcile through re-derivation');
   // Behavior: a recorded sample carries the fields the re-derivation needs.
-  globalThis.__noiseMode = { value: 'empirical' };
+  globalThis.__noiseMode = { value: 'measured' };
   globalThis.__greyRef = 'relative';
   globalThis.__whiteRef = neutralRaw(100);
   S.meterReplaceReadings([]);
@@ -1924,20 +1107,6 @@ test('meter_port_and_ccss_invalidate_scatter', () => {
   const ccssBody = ccssFn.slice(0, ccssFn.indexOf('\nfunction '));
   assert(ccssBody.includes('meterInvalidateAllStepNoise'),
     'CCSS profile change invalidates all scatter');
-});
-
-test('noise_band_segments_at_zero_floor_points', () => {
-  // Review #22 round 4 P2: a point whose effective floor is 0 must break the
-  // band into segments — one polygon spanning a zero-floor point shaded a
-  // band over a point whose own verdict was 'off'. Structural pin on
-  // drawRGBChart: segment accumulation + a break at !(dev>0).
-  const idx = wsText.indexOf('function drawRGBChart(');
-  assert(idx >= 0, 'drawRGBChart anchor present');
-  const body = wsText.slice(idx, wsText.indexOf('\nconst rPts=[]', idx));
-  assert(body.includes('const zoneSegments=[]') && body.includes('zoneSegments.forEach(zone=>'),
-    'band renders as segments, one polygon per contiguous floored run');
-  assert(/if\(!\(dev>0\)\)\{ if\(zoneSeg\.length>1\) zoneSegments\.push\(zoneSeg\); zoneSeg=\[\]; return; \}/.test(body),
-    'zero-floor point closes the current segment (gap stays unshaded)');
 });
 
 // ---------------------------------------------------------------------------
