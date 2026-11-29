@@ -860,6 +860,54 @@ sub video_program_stop {
  }
 }
 
+###############################################
+#      Perl descriptor-count table presize    #
+###############################################
+# Perl keeps one process-wide table of per-descriptor reference counts. When a
+# handle lands on a descriptor past the end of that table, perl realloc()s it
+# while holding its PerlIO mutex. fork() runs the registered atfork prepare
+# handlers: glibc's malloc handler locks the arenas, perl's handler locks the
+# PerlIO mutex. If one daemon thread forks (every backtick/system()) while
+# another is growing the table, each holds what the other wants and the daemon
+# stops answering for good, /api/ping included. Restricting malloc to one
+# arena does not help (the main arena is enough to deadlock), and on the
+# device MALLOC_ARENA_MAX is not even honoured: perl is started with a file
+# capability, so glibc runs it in secure-execution mode and skips the MALLOC_*
+# environment.
+#
+# Growing the table once, before any thread exists, to cover every descriptor
+# the process may open removes the only allocation perl makes under that
+# mutex (the table never shrinks). A descriptor near the soft limit is
+# registered through a perl handle and closed again; nothing stays open and no
+# descriptor in use is touched (F_DUPFD picks a free one). Returns the
+# descriptor the table now reaches, or -1.
+our $perlio_fd_table_reaches=-1;
+sub perlio_fd_table_presize (@) {
+ my $limit=shift;
+ require POSIX;
+ require Fcntl;
+ $limit=eval { POSIX::sysconf(POSIX::_SC_OPEN_MAX()) } if(!defined $limit);
+ return -1 if(!defined $limit || $limit !~ /^\d+$/ || $limit < 1);
+ # A table for 2^20 descriptors is already 4 MiB; do not go further.
+ $limit=1048576 if($limit > 1048576);
+ open(my $src,'<','/dev/null') or return -1;
+ my $reached=-1;
+ for(my $want=$limit-1; $want >= 0 && $want > $limit-65; $want--) {
+  my $fd=fcntl($src,Fcntl::F_DUPFD(),$want);
+  next if(!defined $fd);
+  $fd=int($fd);
+  if(open(my $h,'<&=',$fd)) {
+   $reached=$fd;
+   close($h);
+  } else {
+   POSIX::close($fd);
+  }
+  last;
+ }
+ close($src);
+ return $reached;
+}
+
 sub pattern_generator_is_running () {
  return 1 if((&process_pid("$pattern_generator","get")) ne "");
  return 1 if(-x "${pattern_generator}.dv" && (&process_pid("${pattern_generator}.dv","get")) ne "");

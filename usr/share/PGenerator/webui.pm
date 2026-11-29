@@ -1270,10 +1270,13 @@ sub webui_http (@) {
  # malloc arena creation (see the MALLOC_ARENA_MAX notes in PGeneratord.pl and
  # etc/init.d/PGenerator). $0 assignment in daemon.pm rewrites the process
  # title over /proc/PID/environ, so the environment cannot be read back from
- # outside afterwards -- this line is the only field-visible proof that the
- # mitigation is active in a running daemon.
+ # outside afterwards. The variable being set does not prove glibc honoured
+ # it (a file-capability start ignores it); perlio_fd_table is the descriptor
+ # perl's refcount table was grown to before any thread started (-1 means the
+ # presize failed and the fork wedge guard is NOT in place).
  my $arena=defined($ENV{"MALLOC_ARENA_MAX"}) ? $ENV{"MALLOC_ARENA_MAX"} : "unset";
- &log("WebUI: request lanes started ($WEBUI_WORKER_POOL_SIZE serialized + $WEBUI_FAST_WORKER_COUNT fast + $WEBUI_COMPUTE_WORKER_COUNT compute + $WEBUI_TV_WORKER_COUNT tv + $WEBUI_METER_WORKER_COUNT meter + $WEBUI_RENDERER_WORKER_COUNT renderer, malloc_arena_max=$arena)");
+ my $fd_table=defined($perlio_fd_table_reaches) ? $perlio_fd_table_reaches : -1;
+ &log("WebUI: request lanes started ($WEBUI_WORKER_POOL_SIZE serialized + $WEBUI_FAST_WORKER_COUNT fast + $WEBUI_COMPUTE_WORKER_COUNT compute + $WEBUI_TV_WORKER_COUNT tv + $WEBUI_METER_WORKER_COUNT meter + $WEBUI_RENDERER_WORKER_COUNT renderer, malloc_arena_max=$arena, perlio_fd_table=$fd_table)");
 
  # A worker is committed only once a COMPLETE request header has arrived.
  #
