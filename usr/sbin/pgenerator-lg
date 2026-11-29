@@ -1170,6 +1170,7 @@ sub lg_request (@) {
  my ($failed,$reason)=ref($response) eq 'HASH' ? &response_is_app_failure($response) : (1,$sent?'no response':'send failed');
  PGCalibrationLog::event('TV','request',{request=>$id,route=>'ssap',uri=>$uri,elapsed_ms=>PGCalibrationLog::elapsed_ms($started),
   timeout_s=>$timeout,status=>$failed?'failed':'response',($failed?(reason=>$reason):())});
+ &lg_note_settings_key_denial($uri,$response,$payload) if($failed);
  return $response;
 }
 
@@ -1189,6 +1190,7 @@ sub lg_palm_request (@) {
  my ($failed,$reason)=ref($response) eq 'HASH' ? &response_is_app_failure($response) : (1,$sent?'no response':'send failed');
  PGCalibrationLog::event('TV','request',{request=>$id,route=>'palm',uri=>$service_uri,elapsed_ms=>PGCalibrationLog::elapsed_ms($started),
   timeout_s=>$timeout,status=>$failed?'failed':'response',($failed?(reason=>$reason):())});
+ &lg_note_settings_key_denial($service_uri,$response,$payload) if($failed);
  return $response;
 }
 
@@ -1342,7 +1344,8 @@ sub lg_authenticated_session (@) {
   return &json_error($err,{ ip => $ip, pair_prompted => &json_bool($pair_prompted), needs_pin_pairing => &json_bool($needs_pin_pairing) });
  }
 
- my $context_error=&lg_connected_context_error($session,&lg_generation_info($system_info,$software_info,$hello_info),$connect_timeout + 2,$LG_EXPECTED_TV_INPUT,$LG_EXPECTED_PROFILE_HASH);
+ $LG_SESSION_GENERATION=&lg_generation_info($system_info,$software_info,$hello_info);
+ my $context_error=&lg_connected_context_error($session,$LG_SESSION_GENERATION,$connect_timeout + 2,$LG_EXPECTED_TV_INPUT,$LG_EXPECTED_PROFILE_HASH);
  if($context_error) {&websocket_close($session);return $context_error;}
  return {
   status => "ok",
@@ -3430,12 +3433,16 @@ sub lg_calibration_request (@) {
   $payload->{"dataType"}=$data->{"data_type"}||$data->{"dataType"}||"unsigned char";
   $payload->{"dataOpt"}=defined($data->{"data_opt"}) ? int($data->{"data_opt"}) : (defined($data_opt) ? int($data_opt) : 1);
  }
- return &lg_request($session,$id,"externalpq/setExternalPqData",$payload,$timeout);
+ my $response=&lg_request($session,$id,"externalpq/setExternalPqData",$payload,$timeout);
+ &lg_note_calibration_permission_reply($session,$response,$command,$timeout);
+ return $response;
 }
 
 sub lg_calibration_get (@) {
  my ($session,$id,$command,$timeout)=@_;
- return &lg_request($session,$id,"externalpq/getExternalPqData",{ command => $command },$timeout);
+ my $response=&lg_request($session,$id,"externalpq/getExternalPqData",{ command => $command },$timeout);
+ &lg_note_calibration_permission_reply($session,$response,$command,$timeout);
+ return $response;
 }
 
 sub lg_unity_1d_lut (@) {
@@ -4396,7 +4403,7 @@ sub lg_3d_lut_upload_workflow (@) {
    $result->{"transport_attempts"}=\@transport_attempts;
    return $result;
   }
-  last if($attempt >= $max_attempts || !&lg_3d_lut_upload_retryable_failure($result));
+  last if($attempt >= $max_attempts || !&lg_3d_lut_upload_retryable_failure($result) || &lg_calibration_permission_blocked());
   my $delay=($LG_3D_LUT_UPLOAD_RETRY_DELAY > 0) ? $LG_3D_LUT_UPLOAD_RETRY_DELAY*(2**($attempt-1)) : 0;
   if($LG_3D_LUT_UPLOAD_DEADLINE > 0 && time()+$delay+$longest_attempt > $LG_3D_LUT_UPLOAD_DEADLINE) {
    &diag_log_append("3d_lut_upload:retry_skipped",{ attempt => $attempt, message => "helper timeout budget exhausted" });
@@ -5246,6 +5253,9 @@ sub lg_1d_dpg_upload_workflow (@) {
    $msg=$last_error->{"message"} || "";
   }
   last if(ref($last_error) eq "HASH" && ($last_error->{"error_code"}||"") =~ /^lg-calibration-(?:end-unconfirmed|start-rejected)$/);
+  # A calibration permission refusal is not transient; retrying it only
+  # repeats the refusal.
+  last if(&lg_calibration_permission_blocked());
   last if($attempt >= $max_attempts);
   if($msg =~ /Unable to connect/i
    || $msg =~ /rejected calibration/i
@@ -6424,25 +6434,78 @@ sub lg_generation_calibration_policy (@) {
  return "";
 }
 
-# CAL_START answered 401. Two different situations produce that answer:
+# Calibration permission refusals. Two different situations produce them:
 #  - zero-permission key: the saved key carries no calibration grant, and
 #    clearing the LG Connect Apps entry and pairing again mints a usable one;
 #  - webOS 26 policy: the key works for ordinary commands but LG firmware
 #    refuses calibration to third-party identities, so re-pairing cannot help.
-# The second is only claimed with positive evidence: a webOS 26 / policy
-# marked TV that still answers an ordinary command on this same session.
-sub lg_calibration_permission_error (@) {
- my ($session,$generation,$timeout,$extra)=@_;
- $extra={} if(ref($extra) ne "HASH");
+# The policy case is only claimed with positive evidence: a webOS 26 / policy
+# marked TV that still answers an ordinary command on the same key. A 500
+# "Some keys are not allowed for the request" on a settings write is itself
+# such an answer (a key without grants gets 401, not a key-level refusal).
+#
+# One helper run serves one request for one TV, so the classification is
+# kept for the run: every calibration command (CAL_START, setExternalPqData
+# uploads, reads) and every workflow result reuse the same verdict, and the
+# ordinary-command check is sent at most once per session.
+our $LG_SESSION_GENERATION;
+our %LG_CALIBRATION_PERMISSION_CLASS;
+our $LG_CALIBRATION_PERMISSION_DENIAL;
+our $LG_SETTINGS_KEY_DENIAL="";
+our %LG_SETTINGS_DENIED_KEYS;
+
+sub lg_calibration_permission_reset_state (@) {
+ $LG_SESSION_GENERATION=undef;
+ %LG_CALIBRATION_PERMISSION_CLASS=();
+ $LG_CALIBRATION_PERMISSION_DENIAL=undef;
+ $LG_SETTINGS_KEY_DENIAL="";
+ %LG_SETTINGS_DENIED_KEYS=();
+ return 1;
+}
+
+# Shared classification. $kind is "permission" (a 401 refusal) or
+# "keys-denied" (a 500 key-level refusal of calibration picture keys).
+# Returns { cause, policy, ordinary_ok } or undef when a keys-denied refusal
+# is not attributable to the webOS 26 policy.
+sub lg_calibration_permission_classify (@) {
+ my ($session,$generation,$timeout,$kind)=@_;
+ $generation=$LG_SESSION_GENERATION if(ref($generation) ne "HASH");
+ $kind="permission" if(($kind||"") ne "keys-denied");
  my $policy=&lg_generation_calibration_policy($generation);
+ if($kind eq "keys-denied") {
+  return undef if($policy eq "");
+  return { cause => "webos26-calibration-policy", policy => $policy, ordinary_ok => 1 };
+ }
+ my $cache_key=(ref($session) eq "HASH") ? "$session" : "";
+ return $LG_CALIBRATION_PERMISSION_CLASS{$cache_key} if($cache_key ne "" && ref($LG_CALIBRATION_PERMISSION_CLASS{$cache_key}) eq "HASH");
  my $ordinary_ok=0;
  if($policy ne "" && ref($session) eq "HASH") {
   my $probe=&lg_request($session,"calibration_permission_ordinary_probe","audio/getVolume",{},$timeout);
   $ordinary_ok=(ref($probe) eq "HASH" && !&lg_response_is_permission_denial($probe)) ? 1 : 0;
  }
- if($policy ne "" && $ordinary_ok) {
+ my $class={
+  cause => ($policy ne "" && $ordinary_ok) ? "webos26-calibration-policy" : "zero-permission-key",
+  policy => $policy,
+  ordinary_ok => $ordinary_ok,
+ };
+ $LG_CALIBRATION_PERMISSION_CLASS{$cache_key}=$class if($cache_key ne "");
+ return $class;
+}
+
+# The user-facing error for a classification. $what names the refused
+# request in the message ("CAL_START" or another calibration command).
+sub lg_calibration_permission_error_for (@) {
+ my ($class,$kind,$what,$extra)=@_;
+ $extra={} if(ref($extra) ne "HASH");
+ $class={ cause => "zero-permission-key", policy => "", ordinary_ok => 0 } if(ref($class) ne "HASH");
+ $what="CAL_START" if(!defined($what) || $what eq "");
+ my $policy=$class->{"policy"}||"";
+ if(($class->{"cause"}||"") eq "webos26-calibration-policy") {
+  my $refusal=(($kind||"") eq "keys-denied")
+   ? "it refused the calibration picture keys (Some keys are not allowed for the request)"
+   : "$what returned 401";
   return &json_error(
-   "LG TV is paired and accepts normal commands, but CAL_START returned 401: this webOS 26 firmware does not grant calibration access to third-party apps. Re-pairing will not help; LG firmware blocks third-party calibration on this TV.",
+   "LG TV is paired and accepts normal commands, but $refusal: this webOS 26 firmware does not grant calibration access to third-party apps. Re-pairing will not help; LG firmware blocks third-party calibration on this TV.",
    {
     %{$extra},
     error_code => "lg-calibration-permission",
@@ -6454,17 +6517,97 @@ sub lg_calibration_permission_error (@) {
    });
  }
  return &json_error(
-  "LG TV is paired, but this saved key is not authorized for LG calibration/DDC yet. Pairing completed, but CAL_START returned 401.",
+  "LG TV is paired, but this saved key is not authorized for LG calibration/DDC yet. Pairing completed, but $what returned 401.",
   {
    %{$extra},
    error_code => "lg-calibration-permission",
    permission_cause => "zero-permission-key",
    ($policy ne "" ? (known_policy => $policy) : ()),
-   ordinary_command_ok => &json_bool($ordinary_ok),
+   ordinary_command_ok => &json_bool($class->{"ordinary_ok"}),
    needs_repair => &json_false(),
    repair_hint => "The saved LG key has no calibration/DDC permission. Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again; a fresh pairing usually restores it."
     .($policy ne "" ? " This TV runs webOS 26, which may still deny calibration to third-party apps after re-pairing." : ""),
   });
+}
+
+sub lg_calibration_permission_error (@) {
+ my ($session,$generation,$timeout,$extra,$what)=@_;
+ my $class=&lg_calibration_permission_classify($session,$generation,$timeout,"permission");
+ my $error=&lg_calibration_permission_error_for($class,"permission",$what,$extra);
+ $LG_CALIBRATION_PERMISSION_DENIAL=$error if(ref($LG_CALIBRATION_PERMISSION_DENIAL) ne "HASH");
+ return $error;
+}
+
+# Called for every calibration (externalpq) reply: a 401 is classified once
+# while the session is still open, and recorded for the run.
+sub lg_note_calibration_permission_reply (@) {
+ my ($session,$response,$command,$timeout)=@_;
+ return 0 if(!&lg_response_is_permission_denial($response));
+ &lg_calibration_permission_error($session,undef,$timeout,{},$command) if(ref($LG_CALIBRATION_PERMISSION_DENIAL) ne "HASH");
+ return 1;
+}
+
+# Called for every settings write reply: remember a key-level refusal. The
+# applyToAllInput-only refusal has its own fallback and is not a policy sign.
+sub lg_note_settings_key_denial (@) {
+ my ($uri,$response,$payload)=@_;
+ return 0 if(($uri||"") !~ /setSystemSettings/i || ref($response) ne "HASH");
+ my ($failed,$message)=&response_is_app_failure($response);
+ return 0 if(!$failed || ($message||"") !~ /not allowed for the request/i);
+ return 0 if($message =~ /not allowed for the request\.\s*\(\s*applyToAllInput\s*\)\s*$/i);
+ $LG_SETTINGS_KEY_DENIAL=$message if($LG_SETTINGS_KEY_DENIAL eq "");
+ if(ref($payload) eq "HASH" && ref($payload->{"settings"}) eq "HASH") {
+  $LG_SETTINGS_DENIED_KEYS{$_}=1 foreach(keys(%{$payload->{"settings"}}));
+ }
+ return 1;
+}
+
+# True once this run has established that calibration is refused; retry
+# loops stop instead of repeating a request the TV will refuse again.
+sub lg_calibration_permission_blocked (@) {
+ return (ref($LG_CALIBRATION_PERMISSION_DENIAL) eq "HASH") ? 1 : 0;
+}
+
+# A write whose refused keys later surface as failed settings (the TV may
+# acknowledge an alternative route and then read back the old value).
+sub lg_result_failed_on_denied_keys (@) {
+ my $result=shift;
+ return 0 if(ref($result) ne "HASH" || !%LG_SETTINGS_DENIED_KEYS);
+ my @failed=(ref($result->{"failed_setting_keys"}) eq "ARRAY") ? @{$result->{"failed_setting_keys"}} : ();
+ foreach my $group (qw(reset_keys_failed white_balance_reset_keys_failed)) {
+  push(@failed,keys(%{$result->{$group}})) if(ref($result->{$group}) eq "HASH");
+ }
+ foreach my $key (@failed) { return 1 if(defined($key) && !ref($key) && $LG_SETTINGS_DENIED_KEYS{$key}); }
+ return 0;
+}
+
+# Applied to every workflow result before it is returned to the WebUI: an
+# error caused by a recorded calibration refusal carries the shared
+# classification (error code, cause, message and hint) whichever workflow
+# produced it.
+sub lg_finalize_calibration_permission_result (@) {
+ my $result=shift;
+ return $result if(ref($result) ne "HASH" || ($result->{"status"}||"") ne "error");
+ return $result if(($result->{"permission_cause"}||"") ne "");
+ my $text=eval { &json_encode($result) };
+ $text=($result->{"message"}||"") if(!defined($text));
+ my $replacement;
+ if(ref($LG_CALIBRATION_PERMISSION_DENIAL) eq "HASH"
+    && $text =~ /insufficient permissions|not registered|errorCode\\?"?\s*[:=]\s*"?401\b/i) {
+  $replacement=$LG_CALIBRATION_PERMISSION_DENIAL;
+ } elsif($LG_SETTINGS_KEY_DENIAL ne "" && ($text =~ /not allowed for the request/i || &lg_result_failed_on_denied_keys($result))) {
+  my $class=&lg_calibration_permission_classify(undef,undef,0,"keys-denied");
+  $replacement=&lg_calibration_permission_error_for($class,"keys-denied","",{}) if(ref($class) eq "HASH");
+ }
+ return $result if(ref($replacement) ne "HASH");
+ my %merged=%{$result};
+ $merged{"original_message"}=$result->{"message"} if(defined($result->{"message"}) && $result->{"message"} ne $replacement->{"message"});
+ $merged{"original_error_code"}=$result->{"error_code"} if(($result->{"error_code"}||"") ne "" && $result->{"error_code"} ne $replacement->{"error_code"});
+ foreach my $key (qw(message error_code permission_cause known_policy ordinary_command_ok needs_repair repair_hint)) {
+  if(exists($replacement->{$key})) { $merged{$key}=$replacement->{$key}; } else { delete($merged{$key}); }
+ }
+ $merged{"status"}="error";
+ return \%merged;
 }
 
 sub lg_keys_include_ddc_only_forbidden (@) {
@@ -8883,6 +9026,7 @@ sub lg_connect_workflow (@) {
 ###############################################
 sub main (@) {
  my $request=&request_from_env();
+ &lg_calibration_permission_reset_state();
  local $PGCalibrationLog::CONTEXT=PGCalibrationLog::context($request->{calibration_trace});
  # The daemon captures stderr with the JSON reply. Keep diagnostic failures
  # in the local log so a full archive cannot corrupt a successful TV reply.
@@ -8989,6 +9133,10 @@ sub main (@) {
 	 } else {
   $result=&json_error("Unknown LG helper action: $action",{ action => $action, ip => $ip });
  }
+
+ # Every workflow result passes the shared calibration-permission
+ # classification, so a refusal reads the same in every workflow.
+ $result=&lg_finalize_calibration_permission_result($result);
 
  if($PGAC_LOADED) {
   eval {
