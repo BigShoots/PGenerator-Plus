@@ -1322,6 +1322,37 @@ bool ofxRPI4Window::InitDRM()
 		ofLogError() << "DRM: mode_idx " << ofxRPI4Window::mode_idx << " out of range (" << connector->count_modes
 			<< " modes); falling back to " << mode.hdisplay << "x" << mode.vdisplay;
 	}
+	/* The video= cmdline mode (USERDEF) can repeat a CEA timing with the
+	   opposite sync polarity: 1920x1080M@60 comes out -hsync/-vsync while
+	   CEA 1080p60 is +/+. The kernel then matches no VIC, sends VIC 0 and
+	   defaults the AVI quantisation to full range, and sinks refuse Dolby
+	   Vision on it (TV stays SDR and shows the tunnel/LLDV signal green).
+	   When the chosen mode is a user-defined one, use the EDID mode with
+	   identical timing instead. */
+	{
+		bool is_userdef = (mode.type & DRM_MODE_TYPE_USERDEF) != 0;
+		for (int i = 0; !is_userdef && i < connector->count_modes; i++) {
+			const drmModeModeInfo &u = connector->modes[i];
+			if ((u.type & DRM_MODE_TYPE_USERDEF) && u.clock == mode.clock && u.htotal == mode.htotal &&
+			    u.vtotal == mode.vtotal && u.hdisplay == mode.hdisplay && u.vdisplay == mode.vdisplay &&
+			    u.flags == mode.flags)
+				is_userdef = true;
+		}
+		for (int i = 0; is_userdef && i < connector->count_modes; i++) {
+			const drmModeModeInfo &m = connector->modes[i];
+			if (m.type & DRM_MODE_TYPE_USERDEF) continue;
+			if (m.clock == mode.clock && m.hdisplay == mode.hdisplay && m.hsync_start == mode.hsync_start &&
+			    m.hsync_end == mode.hsync_end && m.htotal == mode.htotal && m.vdisplay == mode.vdisplay &&
+			    m.vsync_start == mode.vsync_start && m.vsync_end == mode.vsync_end && m.vtotal == mode.vtotal &&
+			    (m.flags & DRM_MODE_FLAG_INTERLACE) == (mode.flags & DRM_MODE_FLAG_INTERLACE)) {
+				if (m.flags != mode.flags)
+					ofLog() << "DRM: user-defined mode " << mode.name << " replaced by EDID mode #" << i
+						<< " with identical timing (CEA sync polarity)";
+				mode = m;
+				break;
+			}
+		}
+	}
 
 
 	//End BiasiLinux patch for compatiblity with old version
