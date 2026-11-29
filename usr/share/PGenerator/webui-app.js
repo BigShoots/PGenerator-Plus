@@ -6613,6 +6613,24 @@ function meterDecodeSignalChannel(code){
  return Math.pow(norm,2.4);
 }
 
+// Code triplet -> display-linear RGB relative to the chart peak. HLG cannot be
+// decoded channel by channel (the BT.2100 OOTF works on the triplet's scene
+// luminance), so it goes through hlgRgbEotf; its result is BT.2020 container
+// RGB (see meterDecodeSignalGamut). Other modes decode each channel alone.
+function meterDecodeSignalRgb(r,g,b){
+ if(meterChartIsHlg()){
+  const peak=meterChartHdrPeak();
+  const scale=peak>0?peak:1000;
+  const signal=[r,g,b].map(code=>meterSignalFractionFromCode(code));
+  return hlgRgbEotf(signal,meterChartMasterMin(),scale).map(v=>v/scale);
+ }
+ return [r,g,b].map(code=>meterDecodeSignalChannel(code));
+}
+
+function meterDecodeSignalGamut(){
+ return meterChartIsHlg()?GAMUT_PRESETS.bt2020:meterStimulusSolveGamut();
+}
+
 function meterEncodeSignalChannel(linear){
  const min=meterRangeMin();
  const span=meterRangeSpan();
@@ -7742,6 +7760,11 @@ function meterTargetLinearToSignal(v){
   if(meterDvUsesPqTargetCurve()) return meterChartPqEncodeNormalized(c*10000);
   return c;
  }
+ // HLG authors codes from scene light (the OETF, as the server's ColorChecker
+ // encoder does). meterTargetSignalToLinear decodes to display light (the
+ // EOTF, OOTF included), so for HLG the two are deliberately not inverses:
+ // OETF then EOTF gives E^gamma. Round trips that must return the requested
+ // signal use hlgInverseOetf (meterGamutStimulusEncodeLevel).
  if(meterChartIsHlg()) return hlgOetf(c);
  const sel=(typeof meterGreyTargetGammaSelection==='function')?meterGreyTargetGammaSelection():(((document.getElementById('meterTargetGamma')||{}).value||'bt1886'));
  if(sel==='srgb') return c<=0.0031308 ? 12.92*c : 1.055*Math.pow(c,1/2.4)-0.055;
@@ -7758,6 +7781,8 @@ function meterTargetSignalToLinear(v){
   return c;
  }
  if(meterChartIsHlg()){
+  // Display light of a NEUTRAL signal only. Coloured triplets need the
+  // OOTF on their combined scene luminance (hlgRgbEotf).
   const peak=meterChartHdrPeak();
   const minY=meterChartMasterMin();
   return hlgSignalToDisplayLinear(c,minY,peak);
@@ -7892,6 +7917,21 @@ function meterSaturationStimulusLinearLevel(colorName){
  return meterTargetSignalToLinear(actualPercent);
 }
 
+// The levels above are display light (the HLG EOTF for HLG), which is what
+// targets need. Codes are authored by meterEncodeSaturationLinear, whose HLG
+// curve is the OETF (scene light), so feeding it a display level sent less
+// than the requested signal: a 75% level went out as ~70%. For authoring,
+// HLG takes the scene light that the OETF maps back onto the level itself.
+function meterGamutStimulusEncodeLevel(){
+ if(meterChartIsHlg()) return hlgInverseOetf(meterColorLevelPercent()/100);
+ return meterGamutStimulusLinearLevel();
+}
+
+function meterSaturationStimulusEncodeLevel(colorName){
+ if(meterChartIsHlg()) return hlgInverseOetf(meterActualSignalPercent(meterColorLevelPercent())/100);
+ return meterSaturationStimulusLinearLevel(colorName);
+}
+
 function meterDvRelativeSaturationFraction(sat){
  const s=Math.max(0,Math.min(1,sat||0));
  return s-(0.8*s*s*(1-s));
@@ -7976,7 +8016,7 @@ function meterBuildColorCheckerEndpointStepRgb(colorName){
  if(!(y>0)) return [0,0,0];
  const coeffs=xyzToLinRgb(x/y,1,(1-x-y)/y,solveGamut.xyzToRgb);
  const maxCoeff=Math.max(coeffs[0],coeffs[1],coeffs[2],1e-9);
- const level=absolutePq ? 100/10000 : meterGamutStimulusLinearLevel();
+ const level=absolutePq ? 100/10000 : meterGamutStimulusEncodeLevel();
  return coeffs.map(v=>meterEncodeSaturationLinear(Math.max(0,v/maxCoeff)*level,colorName));
 }
 
@@ -8074,7 +8114,7 @@ function meterBuildSaturationStimulusLinearRgb(colorName,satPercent){
  const x=wp.x+sat*(endpoint.x-wp.x);
  const y=wp.y+sat*(endpoint.y-wp.y);
  if(y<=0) return [0,0,0];
- const level=meterSaturationStimulusLinearLevel(colorName);
+ const level=meterSaturationStimulusEncodeLevel(colorName);
  const stimulus=saturationStimulusForGamuts({
   chromaticity:[x,y],level:level,
   target_xyz_to_rgb:axisGamut.xyzToRgb,
@@ -8214,7 +8254,57 @@ function meterDecodeColorTargetChannel(code,opts){
  return meterTargetSignalToLinear(norm)*meterColorSeriesReferenceNits();
 }
 
+// HLG target for a code triplet: what a BT.2100 display shows for those codes
+// (hlgRgbEotf, OOTF on the triplet's scene luminance), scaled to the series
+// white the way the per-channel decode is. HLG codes are BT.2020 container
+// RGB, so XYZ comes from that matrix. Returns null outside HLG, where the
+// per-channel decode below applies.
+function meterHlgCodeTargetXYZ(r,g,b){
+ if(!meterChartIsHlg()) return null;
+ const rng=meterColorTargetCodeRange();
+ if(!(rng&&rng.span>0)) return null;
+ const codes=[r,g,b].map(Number);
+ if(!codes.every(Number.isFinite)) return null;
+ const peakValue=Number(meterChartHdrPeak());
+ const peak=peakValue>0?peakValue:1000;
+ const scale=meterColorSeriesReferenceNits()/peak;
+ const signal=codes.map(v=>Math.max(0,Math.min(1,(v-rng.min)/rng.span)));
+ const display=hlgRgbEotf(signal,meterChartMasterMin(),peak).map(v=>v*scale);
+ return linRgbToXyz(display[0],display[1],display[2],GAMUT_PRESETS.bt2020.rgbToXyz);
+}
+
+// Client-built HLG colour and saturation steps: target_Yn (relative to white)
+// and, for coloured patches, target_x/y become what a BT.2100 display shows
+// for the step's codes, matching webui_hlg_retarget_colour_steps on the
+// server. The builders stamp the luminance of their authoring curve instead.
+// Black is 0 here; the chart adds its own black floor. Operator-entered
+// targets and MacLeod-Boynton steps are left alone.
+function meterApplyHlgCodeTargets(steps){
+ if(!Array.isArray(steps)||!meterChartIsHlg()) return steps;
+ const min=meterChromaPatchRangeMin(),span=meterChromaPatchRangeSpan();
+ if(!(span>0)) return steps;
+ const peakValue=Number(meterChartHdrPeak());
+ const peak=peakValue>0?peakValue:1000;
+ return steps.map(step=>{
+  if(!step||step.target_Yn==null||step.custom_target_nits!=null||step.mb_target_l!=null) return step;
+  const codes=[step.r,step.g,step.b].map(Number);
+  if(!codes.every(Number.isFinite)) return step;
+  const signal=codes.map(v=>Math.max(0,Math.min(1,(v-min)/span)));
+  const display=hlgRgbEotf(signal,0,peak).map(v=>v/peak);
+  const xyz=linRgbToXyz(display[0],display[1],display[2],GAMUT_PRESETS.bt2020.rgbToXyz);
+  const out={...step,target_Yn:Math.max(0,xyz.Y||0)};
+  const sum=xyz.X+xyz.Y+xyz.Z;
+  if(sum>0&&!(codes[0]===codes[1]&&codes[1]===codes[2])){
+   out.target_x=xyz.X/sum;
+   out.target_y=xyz.Y/sum;
+  }
+  return out;
+ });
+}
+
 function targetColorXYZAbs(r,g,b){
+ const hlg=meterHlgCodeTargetXYZ(r,g,b);
+ if(hlg) return hlg;
  // Analysis targets must follow the selected target gamut, not the transport
  // container. This keeps the CIE triangle and the target chromaticities in
  // sync with the Target Colorspace dropdown even in HDR/DV workflows.
@@ -8232,7 +8322,7 @@ function targetChromaticityXY(r,g,b){
  // ratios (see meterDecodeColorTargetChannel). Luminance targets stay on the
  // clamped path via targetColorXYZAbs.
  const gamut=meterAnalysisGamut();
- const xyz=linRgbToXyz(
+ const xyz=meterHlgCodeTargetXYZ(r,g,b)||linRgbToXyz(
   meterDecodeColorTargetChannel(r,{unclamped:true}),
   meterDecodeColorTargetChannel(g,{unclamped:true}),
   meterDecodeColorTargetChannel(b,{unclamped:true}),
@@ -9810,12 +9900,8 @@ function meterSignalPreviewColor(r,g,b){
   const v=Math.round((isHdrCurve?Math.pow(f,1/2.2):f)*255);
   return 'rgb('+v+','+v+','+v+')';
  }
- const xyz=linRgbToXyz(
-  meterDecodeSignalChannel(r),
-  meterDecodeSignalChannel(g),
-  meterDecodeSignalChannel(b),
-  meterStimulusSolveGamut().rgbToXyz
- );
+ const linear=meterDecodeSignalRgb(r,g,b);
+ const xyz=linRgbToXyz(linear[0],linear[1],linear[2],meterDecodeSignalGamut().rgbToXyz);
  return meterPreviewCssFromXYZ(xyz.X,xyz.Y,xyz.Z,true);
 }
 
@@ -12366,6 +12452,42 @@ function hlgSignalToDisplayLinear(stim,minY,maxY){
  const peak=maxY>0?maxY:1000;
  if(!(peak>0)) return 0;
  return Math.max(0,Math.min(1,hlgEotf(stim,minY,peak)/peak));
+}
+
+// HLG EOTF of an R'G'B' triplet (ITU-R BT.2100). Each channel is lifted and
+// passed through the inverse OETF to scene light E; the OOTF then scales all
+// three by the same factor Lw*Ys^(gamma-1), where Ys is the luminance of the
+// scene-linear RGB in the BT.2020 container (HLG always rides one, whatever
+// the target gamut). Applying the curve per channel instead gets the
+// luminance of every coloured patch wrong; it is only right for R'=G'=B',
+// which is what hlgEotf handles. Returns display R,G,B in cd/m2.
+function hlgRgbEotf(rgb,minY,maxY){
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ const e=[0,1,2].map(i=>{
+  const v=Math.max(0,Math.min(1,Number(rgb&&rgb[i])||0));
+  return hlgInverseOetf(Math.max(0,(1-beta)*v+beta));
+ });
+ const ys=0.2627*e[0]+0.6780*e[1]+0.0593*e[2];
+ if(!(ys>0)) return [0,0,0];
+ const k=peak*Math.pow(ys,gamma-1);
+ return e.map(v=>k*v);
+}
+
+// Inverse of hlgRgbEotf: display R,G,B in the BT.2020 container (cd/m2) ->
+// R'G'B' signal 0..1. Display luminance Yd = Lw*Ys^gamma gives Ys, which
+// undoes the common OOTF gain before the OETF and the black lift.
+function hlgRgbInverseEotfSignal(rgb,minY,maxY){
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ if(!(beta<1)) return [0,0,0];
+ const d=[0,1,2].map(i=>Math.max(0,Number(rgb&&rgb[i])||0)/peak);
+ const yd=0.2627*d[0]+0.6780*d[1]+0.0593*d[2];
+ if(!(yd>0)) return [0,0,0];
+ const gain=Math.pow(yd,(1-gamma)/gamma);
+ return d.map(v=>Math.max(0,Math.min(1,(hlgOetf(Math.min(1,v*gain))-beta)/(1-beta))));
 }
 
 function meterChartHdrStimulusLuminance(v){
@@ -15569,8 +15691,12 @@ function meterLiveXyzRgbCodes(xyz,step){
  if(meterChartIsPq() && (!meterChartIsDv() || meterDvUsesPqTargetCurve())){
   signal=linear.map(channel=>meterLivePqEquivalentSignal(channel,step));
  }else if(meterChartIsHlg()){
+  // Invert the BT.2100 EOTF on the triplet, in the BT.2020 container the
+  // codes are carried in: the OOTF gain depends on the luminance of all three
+  // channels, so a per-channel inverse reports wrong codes for any colour.
   const peak=Math.max(1,meterColorSeriesReferenceNits());
-  signal=linear.map(channel=>hlgInverseEotfSignal(Math.max(0,channel),meterChartMasterMin(),peak));
+  const container=xyzToLinRgb(xyz.X,xyz.Y,xyz.Z,GAMUT_PRESETS.bt2020.xyzToRgb);
+  signal=hlgRgbInverseEotfSignal(container,meterChartMasterMin(),peak);
  }else{
   const reference=Math.max(0.0001,meterColorSeriesReferenceNits());
   // DV outside the PQ target curve encodes linear -> signal with 2.2, the
