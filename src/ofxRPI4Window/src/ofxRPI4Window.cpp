@@ -2220,7 +2220,8 @@ void ofxRPI4Window::HDRWindowSetup()
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	  if (!gbmDevice)
 	{
 		ofLogError() << "GBM: - failed to create device: " << gbmDevice; 
@@ -2478,7 +2479,8 @@ void ofxRPI4Window::Bit10_16WindowSetup()
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	  if (!gbmDevice)
 	{
 		ofLogError() << "GBM: - failed to create device: " << gbmDevice; 
@@ -2756,7 +2758,8 @@ int ret;
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	
 	if (!gbmDevice)
 	{
@@ -4171,10 +4174,13 @@ void ofxRPI4Window::gbmClean()
     gbm_surface_destroy(gbmSurface);
 	gbmSurface = NULL;
   }
-  if (gbmDevice != NULL) {
-  //  gbm_device_destroy(gbmDevice);
-	gbmDevice = NULL;
-  }
+  /* gbmDevice is deliberately kept for the next window setup. It owns
+     the driver screen, whose buffer cache still holds the destroyed
+     context's buffers (the textures on screen at the setup); creating a
+     new device each time and never destroying the old one stranded that
+     cache, tens of MB per in-place signal change (more at 2160p with a
+     picture on screen). Reusing it lets the driver reclaim those buffers, and the
+     EGL display looked up from it stays the same native display. */
 }
 
 
