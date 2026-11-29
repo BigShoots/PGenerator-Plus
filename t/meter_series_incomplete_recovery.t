@@ -10,8 +10,11 @@ use Test::More;
 # usr/bin/meter_series.sh: an incomplete read retires the spotread child,
 # re-reads the patch once at double timeout, and stops the series only if
 # that fails or the per-series recovery cap is hit. The block is extracted
-# from the shipped script verbatim and driven with a fake clock (the sleep
-# stub advances SECONDS) so every branch is exercised without hardware.
+# from the shipped script verbatim and driven with a fake clock so every
+# branch is exercised without hardware. The block's SECONDS reads are
+# rewritten to a harness-owned FAKE_CLOCK that only the sleep() stub
+# advances: bash's SECONDS keeps ticking with wall time after assignment,
+# which made the elapsed pin load-dependent (issue #101).
 
 open my $fh,'<',"$Bin/../usr/bin/meter_series.sh" or die $!;
 my $source=do {local $/;<$fh>};
@@ -60,10 +63,30 @@ ok($pos_clear>$pos_restart,'READ_INCOMPLETE cleared only after the restart call'
 my $pos_cap=index($block,'INCOMPLETE_RECOVERIES > INCOMPLETE_RECOVERY_MAX');
 ok($pos_cap>0 && $pos_cap<$pos_restart,'recovery cap is checked before restarting');
 
+# Fake clock: every SECONDS read in the block becomes FAKE_CLOCK. Each known
+# form is count-asserted, and so is the total, so an upstream edit that adds,
+# drops or reshapes a SECONDS read fails here instead of silently escaping
+# the rewrite (and reading wall time again).
+my %seconds_forms=(
+ '$((SECONDS - READ_CYCLE_START))'=>1,
+ 'READ_START=$SECONDS'=>2,
+ '(( SECONDS - READ_START < RETRY_TIMEOUT ))'=>1,
+);
+my $seconds_known=0;
+for my $form (sort keys %seconds_forms) {
+ my $n=()=$block=~/\Q$form\E/g;
+ is($n,$seconds_forms{$form},"block contains '$form' exactly $seconds_forms{$form} time(s)");
+ $seconds_known+=$seconds_forms{$form};
+}
+my $seconds_total=()=$block=~/\bSECONDS\b/g;
+is($seconds_total,$seconds_known,'block has no SECONDS read outside the count-asserted forms');
+(my $fake_block=$block)=~s/\bSECONDS\b/FAKE_CLOCK/g;
+unlike($fake_block,qr/\bSECONDS\b/,'fake-clock block no longer reads wall-clock SECONDS');
+
 sub run_scenario {
  my %s=@_;
  my $dir=tempdir(CLEANUP=>1);
- my $b=$block;
+ my $b=$fake_block;
  $b=~s{/tmp/meter_series_debug\.log}{$dir/debug.log}g;
  local $ENV{D}=$dir;
  $ENV{SC_RESTART}=$s{SC_RESTART};$ENV{SC_READ}=$s{SC_READ};
@@ -77,8 +100,9 @@ OUTFILE="$D/output"; touch "$OUTFILE"
 exec 3>"$D/keys"
 STEP_NUM=7; IRE=100; NAME='Red 100%'; SERIES_ID=t; TOTAL=21; READINGS=''; WHITE_READING='null'
 R=255; G=0; B=0; INPUT_MAX=255; i=6; IRE=100
-READ_TIMEOUT=10; READ_START=$SECONDS; SECONDS=0; READ_POLL_SEC=1
-READ_CYCLE_START=$((SECONDS - ${INIT_SECONDS:-0}))
+FAKE_CLOCK=0
+READ_TIMEOUT=10; READ_START=$FAKE_CLOCK; READ_POLL_SEC=1
+READ_CYCLE_START=$((FAKE_CLOCK - ${INIT_SECONDS:-0}))
 PATTERN_DELAY_SEC=0; STEP_DELAY=0; STEP_PATCH_SIZE=10; SIGNAL_MODE=tv; MAX_LUMA=100
 PATTERN_SIGNAL_RANGE=''; TRANSPORT_SIGNAL_RANGE=''
 COMM_RETRY_SEEN=$INIT_COMM
@@ -87,7 +111,7 @@ INCOMPLETE_RECOVERIES=$INIT_RECOVERIES
 INCOMPLETE_RECOVERY_MAX=5
 SR_CMD_BASE="$SR_CMD_BASE_VAL"; REQUIRE_DEVICE_READY=$REQUIRE_RDY
 NO_READING_RETRIES=$NO_READ
-sleep() { SECONDS=$((SECONDS + ${1:-1})); }
+sleep() { FAKE_CLOCK=$((FAKE_CLOCK + ${1:-1})); }
 series_stop_requested() { return 1; }
 series_meter_read_failure_exit() { echo "FATAL: $1 [t=${RETRY_TIMEOUT:-}]"; exit 0; }
 restart_spotread_session() { echo RESTART-CALLED >> "$D/events"; if [[ "$SC_RESTART" == fail ]]; then SPOTREAD_RESTART_ERROR='no device found'; return 1; fi; return 0; }
@@ -163,7 +187,7 @@ unlike($out,qr/DONE/,'cap scenario stops before continuing');
 ($out,$errs,$dbg,$rc)=run_scenario(
  SC_RESTART=>'fail',SC_READ=>'fail',INIT_INCOMPLETE=>1,INIT_COMM=>0,
  INIT_RECOVERIES=>0,INIT_SECONDS=>3,SR_CMD_BASE=>'spotread -x',REQUIRE_RDY=>0,NO_READ=>1);
-like($dbg,qr/read timeout:.*elapsed=3s/,'timeout log elapsed is measured from the cycle start');
+like($dbg,qr/read timeout:.*[^0-9]elapsed=3s(?=[^0-9])/,'timeout log elapsed is measured from the cycle start');
 
 ($out,$errs,$dbg,$rc)=run_scenario(
  SC_RESTART=>'ok',SC_READ=>'fail',INIT_INCOMPLETE=>1,INIT_COMM=>0,
