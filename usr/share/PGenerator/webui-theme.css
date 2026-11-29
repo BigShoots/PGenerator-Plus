@@ -410,24 +410,34 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 .noise-floor-preset{appearance:none;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:.74rem;line-height:1;min-height:28px;min-width:28px;padding:4px 8px;cursor:pointer;outline:none;transition:border .2s,box-shadow .2s}
 .noise-floor-preset:hover{border-color:var(--accent)}
 .noise-floor-preset:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
-#meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:12px 14px;align-items:start}
+#meterSettingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,750px),1fr));gap:12px 14px;align-items:stretch}
 /* Two labelled groups: Patterns & Measurement (what is shown and how it is
-   read) and Targets (what readings are judged against). auto-fit stacks them
-   when the card is too narrow for both side by side. No overflow clipping on
-   the groups: the gear popovers are absolutely positioned inside them. */
+   read) and Targets (what readings are judged against). The two panes mirror
+   each other: a field row, a divider, then a two-line section, at equal pane
+   height. They sit side by side only when the Targets field row fits on one
+   line (750px), otherwise they stack. No overflow clipping on the groups: the
+   gear popovers are absolutely positioned inside them. */
 #meterSettingsGrid > #customCcssPanel{grid-column:1/-1}
-#meterSettingsGrid .meter-settings-group{min-width:0;padding:10px 12px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-inset)}
+#meterSettingsGrid .meter-settings-group{display:flex;flex-direction:column;min-width:0;padding:10px 12px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-inset)}
 #meterSettingsGrid .meter-settings-group-title{font-size:.65rem;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.6px;margin-bottom:8px}
 #meterSettingsGrid .meter-settings-group-fields{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:flex-start}
-#meterSettingsGrid .meter-settings-group-toggles{align-items:center;gap:6px 18px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+/* Second section, identical in both panes: two 30px lines under a divider.
+   Patterns: Pattern Insertion + Stabilization, then Series Complete Beep.
+   Targets: Target White, then Target Black. */
+#meterSettingsGrid .meter-settings-group-toggles,
+#meterSettingsGrid .meter-settings-target-levels{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+#meterSettingsGrid .meter-settings-group-toggles{display:grid;grid-template-columns:repeat(2,max-content);grid-auto-rows:30px;column-gap:28px;row-gap:6px;align-items:center}
 #meterSettingsGrid .meter-settings-group-toggles .meter-note-toggle,
 #meterSettingsGrid .meter-settings-group-toggles .meter-toggle{min-height:24px}
-#meterSettingsGrid .meter-settings-target-levels{display:flex;flex-wrap:wrap;gap:8px 24px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+#meterSettingsGrid .meter-settings-target-levels{display:grid;grid-auto-rows:30px;row-gap:6px;align-items:center}
 #meterSettingsGrid .meter-settings-target-levels .meter-target-white-row,
 #meterSettingsGrid .meter-settings-target-levels .meter-target-black-row{margin-top:0}
-/* Custom D65 leads the target levels on its own line (JS hides it entirely
-   when the gamut does not use D65, so it must not own a bordered row). */
-#meterSettingsGrid .meter-settings-target-levels > #meterCustomD65ToggleWrap{flex:1 1 100%}
+/* Custom D65 is a field in the Targets row: caption above, toggle and gear on
+   the same 29px control line as the selects beside it. JS sets display:flex/none
+   on the wrapper. */
+#meterSettingsGrid .meter-settings-d65-field{flex-direction:column;align-items:flex-start;gap:3px;flex:0 0 auto}
+#meterSettingsGrid .meter-settings-field-caption{font-size:.65rem;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;min-height:18px;display:flex;align-items:center;white-space:nowrap}
+#meterSettingsGrid .meter-settings-d65-control{display:inline-flex;align-items:center;gap:6px;height:29px;white-space:nowrap}
 /* A gear only appears once its toggle is on; keep its slot reserved while it
    is hidden so turning a toggle on never shifts the controls beside it. */
 #meterSettingsGrid .meter-settings-group .meter-pattern-insert-wrap.is-hidden{display:inline-block;visibility:hidden}
@@ -463,8 +473,9 @@ padding:4px 24px 4px 8px;border-radius:6px;font-size:.74rem;outline:none;transit
 #meterSettingsGrid #meterHdrDiffuseWhite{width:84px}
 #meterSettingsGrid .field-hdr{width:auto}
 /* BT.2390 sits beside the Diffuse White row: centre box and text on the same
-   30px line and use the same caption style as that row's AUTO label. */
-#meterSettingsGrid #meterHdrConfig label.meter-toggle{align-items:center;height:30px;min-height:30px;font-size:.68rem;color:var(--text2);text-transform:uppercase !important;letter-spacing:.5px !important;line-height:1}
+   29px line as the selects and use the same caption style as that row's AUTO
+   label. */
+#meterSettingsGrid #meterHdrConfig label.meter-toggle{align-items:center;height:29px;min-height:29px;font-size:.68rem;color:var(--text2);text-transform:uppercase !important;letter-spacing:.5px !important;line-height:1}
 #meterSettingsGrid .field-delay{width:auto}
 #meterSettingsGrid .field-patch{width:150px}
 #meterSettingsGrid .field-refresh{width:170px}
