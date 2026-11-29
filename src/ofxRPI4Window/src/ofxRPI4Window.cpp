@@ -1379,9 +1379,42 @@ int foundHDR=0;
 	ofLog() << "DRM: Using FB_ID: " << crtc->buffer_id;					
 	ofLog() << "DRM: Using CRTC_ID: " << crtc->crtc_id;
 	ofLog() << "DRM: Using HDR PLANE_ID: " << HDRplaneId;
-	ofLog() << "DRM: Using SDR PLANE_ID: " << SDRplaneId;	
+	ofLog() << "DRM: Using SDR PLANE_ID: " << SDRplaneId;
 
+    /* Root DRM helpers run by the daemon right after it spawns us (modetest
+     * property writes, pgsethdr) hold master for a moment. EBUSY: a helper
+     * holds it now, so wait. EACCES/EPERM: a helper held it when this fd
+     * was opened, so the fd was never granted master and an unprivileged
+     * SET_MASTER on it keeps failing; open the node again (with the client
+     * caps InitDRM set) and retry. About 2 s in total, then the authorize
+     * fallback below runs as before. Nothing fd-scoped (blobs, buffers)
+     * exists yet, so swapping the fd here is safe. */
     ret = drmSetMaster(device);
+    for (int attempt = 1; ret < 0 && attempt <= 40; attempt++)
+    {
+      int err = errno;
+      if (err != EBUSY && err != EACCES && err != EPERM)
+        break;
+      usleep(50000);
+      if (err == EACCES || err == EPERM)
+      {
+        char *node = drmGetDeviceNameFromFd2(device);
+        int fd = node ? open(node, O_RDWR | O_CLOEXEC) : -1;
+        free(node);
+        if (fd >= 0)
+        {
+          ::close(device);
+          device = fd;
+          drmSetClientCap(device, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
+          drmSetClientCap(device, DRM_CLIENT_CAP_ATOMIC, 1);
+          drmSetClientCap(device, DRM_CLIENT_CAP_STEREO_3D, 0);
+          drmSetClientCap(device, DRM_CLIENT_CAP_ASPECT_RATIO, 0);
+        }
+      }
+      ret = drmSetMaster(device);
+      if (ret == 0)
+        ofLog() << "DRM: got drm master after " << attempt << " retries";
+    }
     if (ret < 0)
     {
       ofLogError() << "DRM: - failed to set drm master, will try to authorize instead: " << strerror(errno);
