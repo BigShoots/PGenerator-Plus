@@ -523,16 +523,33 @@ sub hostapd_conf_value(@) {
  return $default;
 }
 
+# hostapd.conf is one directive per line, so a value carrying a line break
+# (or any other control byte) would write extra directives into a file
+# hostapd reads as root (oldman #98). Values must be single-line text.
+sub hostapd_value_ok(@) {
+ my $value=shift;
+ return 1 if(!defined $value);
+ return ($value=~/[\x00-\x1f\x7f]/) ? 0 : 1;
+}
+
+# Returns "OK" after writing, or an "ERR:" line without touching the file.
+# The validation lives here as well as in the callers so the writer does
+# not depend on them; the substitutions use /e so each value is appended as
+# plain text, never re-read as replacement syntax.
 sub update_hostapd_conf(@) {
  my ($ssid,$password,$interface)=@_;
+ foreach my $value ($ssid,$password,$interface) {
+  return "ERR:SSID and password must not contain control characters" if(!&hostapd_value_ok($value));
+ }
  my $content=&read_from_file($hostapd_conf);
- $content="interface=$interface\ndriver=nl80211\nhw_mode=g\nchannel=11\nssid=$ssid\nwpa_passphrase=$password\n" if($content eq "");
- $content=~s/^interface=.*/interface=$interface/m if(defined $interface && $interface ne "");
- $content=~s/^ssid=.*/ssid=$ssid/m if(defined $ssid && $ssid ne "");
- $content=~s/^wpa_passphrase=.*/wpa_passphrase=$password/m if(defined $password && $password ne "");
+ $content="interface=".$interface."\ndriver=nl80211\nhw_mode=g\nchannel=11\nssid=".$ssid."\nwpa_passphrase=".$password."\n" if($content eq "");
+ $content=~s/^interface=.*/"interface=".$interface/me if(defined $interface && $interface ne "");
+ $content=~s/^ssid=.*/"ssid=".$ssid/me if(defined $ssid && $ssid ne "");
+ $content=~s/^wpa_passphrase=.*/"wpa_passphrase=".$password/me if(defined $password && $password ne "");
  $content=&normalize_hostapd_ap_security($content);
  mkpath(dirname($hostapd_conf)) if(!-d dirname($hostapd_conf));
  &write_file("$hostapd_conf.tmp",$hostapd_conf,$content);
+ return "OK";
 }
 
 sub configure_dnsmasq_ap(@) {
@@ -612,10 +629,14 @@ sub wifi_ap_apply_conf (@) {
  $ssid=$ARGV[1];
  $password=$ARGV[2];
  return print "ERR:SSID required" if($ssid eq "");
+ # Refuse before anything is written: the socket carrier reaches this
+ # handler without the WebUI's control-byte guard (oldman #98).
+ return print "ERR:SSID and password must not contain control characters" if(!&hostapd_value_ok($ssid) || !&hostapd_value_ok($password));
  return print "ERR:Password must be at least 8 characters" if(length($password)<8);
  return print "ERR:hostapd not installed" if(!&pgen_cmd_exists($hostapd_bin) && !&pgen_service_exists("hostapd.service"));
  my $interface=&hostapd_conf_value("interface","wlan0");
- &update_hostapd_conf($ssid,$password,$interface);
+ my $written=&update_hostapd_conf($ssid,$password,$interface);
+ return print $written if($written!~/^OK/);
  my $restart=&wifi_ap_enable_impl("wlan0");
  if($restart !~ /^OK/) {
   print $restart;
@@ -655,7 +676,8 @@ sub wifi_ap_enable_impl (@) {
  return "ERR:hostapd not installed" if(!&pgen_cmd_exists($hostapd_bin) && !&pgen_service_exists("hostapd.service"));
  return "ERR:AP password must be at least 8 characters" if(length($password)<8);
  my ($ap_interface,$ap_net)=&wifi_ap_prepare_interface($base_interface);
- &update_hostapd_conf($ssid,$password,$ap_interface);
+ my $written=&update_hostapd_conf($ssid,$password,$ap_interface);
+ return $written if($written!~/^OK/);
  &configure_dnsmasq_ap($ap_interface,$ap_net);
  my $start=&pgen_service_action($hostapd_init,"hostapd","restart");
  &wifi_ap_ensure_gateway($ap_interface,$ap_net);
