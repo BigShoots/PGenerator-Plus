@@ -1099,10 +1099,24 @@ sub set_scaling_governor(@) {
 ###############################################
 #            Set Net To Use Function          #
 ###############################################
+# SET_NET_TO_USE arrives from the network (port 85 / 2100). The values end
+# up in /etc/default/rcPGenerator and the pand defaults file, which init
+# scripts source as root at boot, so every part must be a decimal octet:
+# start, 3 or 4 comma separated subnets, and the network octet.
+sub net_to_use_args_ok(@) {
+ my ($net_start,$net_subclass,$net_to_use)=@_;
+ my $octet=sub { my $v=shift; return (defined $v && $v=~/\A[0-9]{1,3}\z/ && $v<=255) ? 1 : 0; };
+ return 0 if(!$octet->($net_start) || !$octet->($net_to_use) || !defined $net_subclass);
+ my @subclass=split(/,/,$net_subclass,-1);
+ return 0 if(@subclass<3 || @subclass>4 || grep { !$octet->($_) } @subclass);
+ return 1;
+}
+
 sub set_net_to_use(@) {
  my $net_start=$ARGV[1];
  my $net_subclass=$ARGV[2];
  my $net_to_use=$ARGV[3];
+ return print $error_response if(!&net_to_use_args_ok($net_start,$net_subclass,$net_to_use));
  my @subclass=split(",",$net_subclass);
  # change pand default file
  open(DEFAULT_PAND_FILE,">$pand_default_file");
@@ -1113,7 +1127,7 @@ sub set_net_to_use(@) {
  $content=~s/.*AP_NET=.*/AP_NET=\"$net_start.$net_to_use.$subclass[0]\"/;
  $content=~s/.*PAND_NET=.*/PAND_NET=\"$net_start.$net_to_use.$subclass[1]\"/;
  $content=~s/.*USB_NET=.*/USB_NET=\"$net_start.$net_to_use.$subclass[2]\"/;
- $content=~s/.*DIRECT_NET=.*/DIRECT_NET=\"$net_start.$net_to_use.$subclass[3]\"/ if($subclass[3] ne "");
+ $content=~s/.*DIRECT_NET=.*/DIRECT_NET=\"$net_start.$net_to_use.$subclass[3]\"/ if(defined $subclass[3] && $subclass[3] ne "");
  &write_file("$rcPGenerator_default_file.tmp",$rcPGenerator_default_file,$content);
  # reboot
  &reboot();

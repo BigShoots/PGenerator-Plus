@@ -269,12 +269,34 @@ sub modetest_connector_write(@) {
  if(!defined $modetest_atomic_writes) {
   $modetest_atomic_writes=(&kms_connector_has_property("Colorspace") && !&kms_connector_has_property("Colorimetry")) ? 1 : 0;
  }
- my $primary=$modetest_atomic_writes ? "-a" : "";
- my $fallback=$modetest_atomic_writes ? "" : "-a";
- system("timeout 3 $modetest $primary -w '$connector_id:$prop_name:$value' 2>/dev/null");
- return 1 if($? == 0);
- system("timeout 3 $modetest $fallback -w '$connector_id:$prop_name:$value' 2>/dev/null");
- return ($? == 0) ? 1 : 0;
+ # The value is read from PGenerator.conf, which network clients can
+ # write. Only numeric connector ids/values and plain property names are
+ # passed, and modetest runs from an argv list (no shell quoting to break).
+ return 0 if(!defined $value || $value!~/\A[0-9]{1,10}\z/);
+ return 0 if($connector_id!~/\A[0-9]+\z/ || $prop_name!~/\A[A-Za-z_ ]+\z/);
+ my $spec="$connector_id:$prop_name:$value";
+ return 1 if(&modetest_write_quiet(($modetest_atomic_writes ? ("-a") : ()),"-w",$spec) == 0);
+ return (&modetest_write_quiet(($modetest_atomic_writes ? () : ("-a")),"-w",$spec) == 0) ? 1 : 0;
+}
+
+# Runs "timeout 3 $modetest ARGS" without a shell. stderr is silenced in
+# the child only (daemon threads share fd 2). Returns the wait status.
+sub modetest_write_quiet(@) {
+ my @cmd=("timeout","3",split(' ',$modetest),@_);
+ my $pid=fork();
+ if(!defined $pid) {
+  system(@cmd);
+  return $?;
+ }
+ if($pid==0) {
+  open(STDOUT,">","/dev/null");
+  open(STDERR,">","/dev/null");
+  exec { $cmd[0] } @cmd;
+  require POSIX;
+  POSIX::_exit(127);
+ }
+ waitpid($pid,0);
+ return $?;
 }
 
 sub map_kms_colorspace(@) {
@@ -866,7 +888,14 @@ sub pgenerator_cmd (@) {
  if($cmd =~/SET_NET_TO_USE:(.*)/) {
   $set_net_to_use=$1;
   ($net_start,$net_subclass,$net_to_use)=split("-",$set_net_to_use);
-  &sudo("SET_NET_TO_USE","$net_start",$net_subclass,$net_to_use);
+  # Octets only; the root helper checks again. What it writes is sourced
+  # by init scripts at boot.
+  if($set_net_to_use=~/\A[0-9]{1,3}-[0-9]{1,3}(?:,[0-9]{1,3}){2,3}-[0-9]{1,3}\z/ && !grep { $_>255 } split(/[-,]/,$set_net_to_use)) {
+   &sudo("SET_NET_TO_USE","$net_start",$net_subclass,$net_to_use);
+  } else {
+   &log("CMD: SET_NET_TO_USE refused (octets only)");
+   $response=$error_response;
+  }
  }
  if($cmd =~/SET_WIFI_AP_APPLY_CONF:(.*)/) {
   $response=wpa_cli("WIFI_AP_APPLYCONF:$1");
