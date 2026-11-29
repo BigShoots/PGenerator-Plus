@@ -1499,6 +1499,11 @@ ZERO_READ_RETRIES=2
 # Issue #59: an incomplete read retires the child and re-reads once, but a
 # dying meter must not stretch a series forever with endless restarts. The
 # Nth incomplete read beyond this cap stops the series instead of recovering.
+# One recovery costs at most two restart attempts (each waiting up to 40s
+# for the reading prompt, plus the 1.5s USB release sleep) plus one doubled
+# read timeout -- roughly 3-4 minutes on a wedged meter. At this cap the
+# whole-series worst-case stretch stays near 15-20 minutes, then the hard
+# stop fires with the stall count in the message.
 INCOMPLETE_RECOVERY_MAX=5
 
 daemon_elapsed_sec() {
@@ -1590,6 +1595,12 @@ restart_spotread_session() {
  write_state_json << EOJSON
 {"status":"running","series_id":"$SERIES_ID","current_step":${STEP_NUM:-0},"total_steps":${TOTAL:-0},"current_name":"$restart_label","readings":[${READINGS:-}],"white_reading":${WHITE_READING:-null}}
 EOJSON
+# Truncate only now, after series_quit_spotread's Q->TERM->KILL ladder: a
+# wedged child flushed in the gap between a truncation and its death would
+# count as the fresh child's first result. The window is still open for a
+# child stuck in uninterruptible USB I/O (KILL deferred); accepted, as the
+# ordinary comm-retry path has always had the same exposure, and the ladder
+# makes an ordinary late flush land before the truncate.
  touch "$OUTFILE"
  mkfifo "$CMDPIPE"
  cat "$CMDPIPE" | script -qfc "$SR_CMD" /dev/null > "$OUTFILE" 2>&1 &
