@@ -897,21 +897,94 @@ sub lg_message_register (@) {
 # signed-probe, socket teardown, and full re-handshake on EVERY subsequent
 # command. A different TV appearing on the same address re-probes; a failed
 # memoized registration clears its entry so the next attempt re-probes too.
-my %_lg_registration_manifest_for;
+our %_lg_registration_manifest_for;
+
+# Field diagnostic override: force the generic PGenerator identity regardless
+# of what the hello metadata says. Either PGEN_LG_MANIFEST=generic in the
+# helper environment or an (empty) marker file enables it.
+our $LG_FORCE_GENERIC_MANIFEST_MARKER="/etc/PGenerator/lg_force_generic_manifest";
+# A zero-permission legacy key is detected once and the generic identity is
+# remembered per ip+model across helper runs, because each helper invocation
+# is a fresh process and the in-memory memo alone would re-probe every time.
+our $LG_REGISTRATION_MANIFEST_DIR="/var/lib/PGenerator/lg/manifest";
+
+sub lg_force_generic_manifest (@) {
+ my $env=lc($ENV{"PGEN_LG_MANIFEST"}||"");
+ $env =~ s/^\s+|\s+$//g;
+ return 1 if($env eq "generic");
+ return 1 if(($LG_FORCE_GENERIC_MANIFEST_MARKER||"") ne "" && -e $LG_FORCE_GENERIC_MANIFEST_MARKER);
+ return 0;
+}
+
+sub lg_registration_manifest_memo_path (@) {
+ my $memo_key=shift;
+ return "" if(($LG_REGISTRATION_MANIFEST_DIR||"") eq "");
+ return $LG_REGISTRATION_MANIFEST_DIR."/".&lg_ddc_token($memo_key).".json";
+}
+
+sub lg_registration_manifest_memo_load (@) {
+ my $memo_key=shift;
+ my $path=&lg_registration_manifest_memo_path($memo_key);
+ return "" if($path eq "" || !-f $path);
+ my $record=eval { &file_read_json($path) };
+ return "" if(ref($record) ne "HASH");
+ return (($record->{"manifest"}||"") eq "generic") ? "generic" : "";
+}
+
+sub lg_registration_manifest_memo_store (@) {
+ my ($memo_key,$manifest,$reason)=@_;
+ my $path=&lg_registration_manifest_memo_path($memo_key);
+ return 0 if($path eq "");
+ return &file_write_json($path,{ memo_key => $memo_key, manifest => $manifest, reason => $reason||"", recorded_at => time() });
+}
+
+sub lg_registration_manifest_memo_clear (@) {
+ my $memo_key=shift;
+ my $path=&lg_registration_manifest_memo_path($memo_key);
+ unlink($path) if($path ne "" && -f $path);
+ return 1;
+}
+
+# webOS answers a request from a key that carries no grants with
+# "401 insufficient permissions" (sometimes worded "not registered").
+sub lg_response_is_permission_denial (@) {
+ my $response=shift;
+ return 0 if(ref($response) ne "HASH");
+ my ($failed,$message)=&response_is_app_failure($response);
+ return 0 if(!$failed);
+ my $payload=(ref($response->{"payload"}) eq "HASH") ? $response->{"payload"} : {};
+ return 1 if(defined($payload->{"errorCode"}) && "$payload->{errorCode}" =~ /^-?401$/);
+ my $text=join(" ",grep { defined($_) && !ref($_) } ($message,$response->{"error"},$payload->{"errorText"},$payload->{"errorMessage"}));
+ return ($text =~ /\b401\b|insufficient permissions|not registered/i) ? 1 : 0;
+}
+
+# One cheap ordinary command on an already-registered session. Returns 1 when
+# the TV refused it for lack of permission, 0 otherwise (including no reply:
+# an inconclusive probe must never change the identity on its own).
+sub lg_registration_permission_probe (@) {
+ my ($session,$timeout)=@_;
+ my $response=&lg_request($session,"registration_permission_probe","audio/getVolume",{},$timeout);
+ return &lg_response_is_permission_denial($response) ? 1 : 0;
+}
 
 # Older LG generations need the certified registration manifest for calibration
 # and DDC permissions. webOS 26 selects the generic PGenerator identity from
 # hello metadata. An unclassified TV that rejects the certificate still gets
-# one bounded fresh-socket retry with the minimal unsigned manifest.
+# one bounded fresh-socket retry with the minimal unsigned manifest. A TV that
+# accepts the certificate but answers with a zero-permission key (webOS 26
+# reporting no usable release) gets one bounded fresh-socket retry with the
+# generic identity.
 sub lg_register_session_with_compatibility (@) {
  my ($ip,$session,$client_key,$pairing_type,$force_pairing,$connect_timeout,$hello_info,$system_info)=@_;
  $hello_info={} if(ref($hello_info) ne "HASH");
  $system_info={} if(ref($system_info) ne "HASH");
  my $response;
  my $memo_key=$ip."|".($system_info->{"modelName"}||"");
- my $memo_manifest=$_lg_registration_manifest_for{$memo_key}||"";
+ my $forced_manifest=&lg_force_generic_manifest() ? "generic" : "";
+ my $memo_manifest=$_lg_registration_manifest_for{$memo_key}||&lg_registration_manifest_memo_load($memo_key);
  my $hello_manifest=(&lg_registration_manifest_style($hello_info) eq "generic") ? "generic" : "";
- my $direct_manifest=$memo_manifest || $hello_manifest;
+ my $direct_manifest=$forced_manifest || $memo_manifest || $hello_manifest;
+ my $manifest_reason=$forced_manifest ? "forced" : $memo_manifest ? "memo" : $hello_manifest ? "hello" : "legacy";
 
  if($direct_manifest eq "unsigned" || $direct_manifest eq "generic") {
   if(!&websocket_send_json($session,&lg_message_register($client_key,$pairing_type,$force_pairing,$direct_manifest))) {
@@ -921,6 +994,7 @@ sub lg_register_session_with_compatibility (@) {
   $response=&websocket_recv_json($session,$connect_timeout + 2,"");
   if(ref($response) ne "HASH" || ($response->{"type"}||"") eq "error") {
    delete($_lg_registration_manifest_for{$memo_key});
+   &lg_registration_manifest_memo_clear($memo_key) if($manifest_reason eq "memo");
    my $unsigned_error=(ref($response) eq "HASH") ? ($response->{"error"}||"LG registration failed") : "No LG registration response";
    &websocket_close($session);
    return &json_error($unsigned_error,{ unsigned_registration_error => $unsigned_error });
@@ -932,6 +1006,7 @@ sub lg_register_session_with_compatibility (@) {
    hello_info => $hello_info,
    system_info => $system_info,
    registration_manifest => $direct_manifest,
+   registration_manifest_reason => $manifest_reason,
    registration_fallback => ($direct_manifest eq "unsigned") ? &json_true() : &json_false(),
   });
  }
@@ -946,6 +1021,11 @@ sub lg_register_session_with_compatibility (@) {
   return &json_error("No LG registration response");
  }
  if(($response->{"type"}||"") ne "error") {
+  # Only a completed registration has a key to probe; a pairing prompt is
+  # still waiting for the operator and has not minted one yet.
+  if(($response->{"type"}||"") eq "registered" && &lg_registration_permission_probe($session,$connect_timeout + 2)) {
+   return &lg_register_generic_after_zero_permission_key($ip,$session,$client_key,$pairing_type,$force_pairing,$connect_timeout,$memo_key);
+  }
   $_lg_registration_manifest_for{$memo_key}="legacy_signed";
   return &json_ok({
    session => $session,
@@ -953,6 +1033,7 @@ sub lg_register_session_with_compatibility (@) {
    hello_info => $hello_info,
    system_info => $system_info,
    registration_manifest => "legacy_signed",
+   registration_manifest_reason => "legacy",
    registration_fallback => &json_false(),
   });
  }
@@ -1012,6 +1093,53 @@ sub lg_register_session_with_compatibility (@) {
   system_info => $system_info,
   registration_manifest => "unsigned",
   registration_fallback => &json_true(),
+ });
+}
+
+# The legacy certificate registered, but the TV refused an ordinary command
+# with the resulting key: the silent webOS 26 blacklist outcome. Re-register
+# once on a fresh socket under the generic identity and remember that choice
+# for this ip+model. No further fallback is attempted from here.
+sub lg_register_generic_after_zero_permission_key (@) {
+ my ($ip,$session,$client_key,$pairing_type,$force_pairing,$connect_timeout,$memo_key)=@_;
+ &diag_log_append("register:zero-permission-key",{ ip => $ip, memo_key => $memo_key, retry_manifest => "generic" });
+ &websocket_close($session);
+ my $legacy_error="LG accepted the signed registration manifest but the key has no permissions";
+ $session=&websocket_open($ip,$connect_timeout + 2);
+ return &json_error("LG issued a zero-permission key for the signed registration manifest and the generic retry could not reconnect.",{ legacy_registration_error => $legacy_error, zero_permission_key => &json_true() }) if(ref($session) ne "HASH");
+ if(!&websocket_send_json($session,&lg_message_hello())) {
+  &websocket_close($session);
+  return &json_error("Unable to send LG hello request for generic registration retry",{ legacy_registration_error => $legacy_error, zero_permission_key => &json_true() });
+ }
+ my $response=&websocket_recv_json($session,$connect_timeout + 2,"");
+ if(ref($response) ne "HASH" || ($response->{"type"}||"") ne "hello") {
+  &websocket_close($session);
+  return &json_error("LG did not acknowledge the generic registration retry hello",{ legacy_registration_error => $legacy_error, zero_permission_key => &json_true() });
+ }
+ my $hello_info=(ref($response->{"payload"}) eq "HASH") ? $response->{"payload"} : {};
+ my $system_info={};
+ $response=&lg_request($session,"get_sys_info_generic_retry","system/getSystemInfo",{},$connect_timeout + 2);
+ $system_info=$response->{"payload"} if(ref($response) eq "HASH" && ref($response->{"payload"}) eq "HASH" && ($response->{"type"}||"") ne "error");
+ if(!&websocket_send_json($session,&lg_message_register($client_key,$pairing_type,$force_pairing,"generic"))) {
+  &websocket_close($session);
+  return &json_error("Unable to send generic LG registration retry",{ legacy_registration_error => $legacy_error, zero_permission_key => &json_true() });
+ }
+ $response=&websocket_recv_json($session,$connect_timeout + 2,"");
+ if(ref($response) ne "HASH" || ($response->{"type"}||"") eq "error") {
+  my $generic_error=(ref($response) eq "HASH") ? ($response->{"error"}||"LG registration failed") : "No response to generic LG registration retry";
+  &websocket_close($session);
+  return &json_error($generic_error,{ legacy_registration_error => $legacy_error, generic_registration_error => $generic_error, zero_permission_key => &json_true() });
+ }
+ $_lg_registration_manifest_for{$memo_key}="generic";
+ &lg_registration_manifest_memo_store($memo_key,"generic","zero-permission-legacy-key");
+ return &json_ok({
+  session => $session,
+  response => $response,
+  hello_info => $hello_info,
+  system_info => $system_info,
+  registration_manifest => "generic",
+  registration_manifest_reason => "zero-permission-legacy-key",
+  registration_fallback => &json_false(),
  });
 }
 
@@ -1154,6 +1282,7 @@ sub lg_authenticated_session (@) {
  my $response;
  my $registration_manifest="legacy_signed";
  my $registration_fallback=0;
+ my $registration_manifest_reason="";
 
  eval {
   &websocket_send_json($session,&lg_message_hello()) or die "Unable to send hello request\n";
@@ -1171,6 +1300,7 @@ sub lg_authenticated_session (@) {
   $response=$registration->{"response"};
   $hello_info=$registration->{"hello_info"};
   $system_info=$registration->{"system_info"};
+  $registration_manifest_reason=$registration->{"registration_manifest_reason"}||"";
   $registration_manifest=$registration->{"registration_manifest"}||"legacy_signed";
   $registration_fallback=$registration->{"registration_fallback"} ? 1 : 0;
 
@@ -1225,6 +1355,7 @@ sub lg_authenticated_session (@) {
   system_info => $system_info,
   software_info => $software_info,
   registration_manifest => $registration_manifest,
+  registration_manifest_reason => $registration_manifest_reason,
   registration_fallback => &json_bool($registration_fallback),
   message => $message,
  };
