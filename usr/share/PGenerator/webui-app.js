@@ -615,6 +615,7 @@ function applyConfigState(nextConfig){
  updateModeVisibility();
  updateDropdowns();
  refreshSavedSettingsSnapshot();
+ pgRenderDvDisplayInfo();
 }
 
 async function syncRemoteConfig(){
@@ -1028,6 +1029,76 @@ function applyMeterTargetGammaDefault(force){
   updateDropdowns();
  });
 })();
+// Dolby Vision: what the display declares in the Dolby Vision block of its
+// EDID (caps.dv_vsvdb, PGEdidDolby.pm). DV should be mastered to that peak:
+// in Low Latency the display clips codes above it, and in Standard a higher
+// Max Luma makes the display tone-map the top end.
+function pgDvDisplayBlock(){
+ const d=caps&&caps.dv_vsvdb;
+ return d&&!d.error&&Number(d.max_nits)>0?d:null;
+}
+// The Min Luma field takes 0.0001 cd/m2 steps.
+function pgDvDisplayMinLuma(d){
+ return Math.round(Number(d.min_nits||0)*10000)/10000;
+}
+// Factory Max/Min Luma (etc/PGenerator/PGenerator.conf). Only these are
+// replaced by the display's values when DV is chosen; anything else was set
+// on purpose (e.g. mastering above the peak to test the tone mapping).
+const PG_DV_FACTORY_LUMA={max:1000,min:0.005};
+function pgDvLumaIsFactory(){
+ return Number(getVal('dv_max_luma'))===PG_DV_FACTORY_LUMA.max&&Number(getVal('dv_min_luma'))===PG_DV_FACTORY_LUMA.min;
+}
+function pgDvLumaMatchesDisplay(d){
+ return Math.abs(Number(getVal('dv_max_luma'))-Number(d.max_nits))<1&&Math.abs(Number(getVal('dv_min_luma'))-pgDvDisplayMinLuma(d))<0.00005;
+}
+function pgRenderDvDisplayInfo(){
+ const box=document.getElementById('dvDisplayInfo');
+ if(!box) return;
+ const d=pgDvDisplayBlock();
+ box.hidden=!d;
+ if(!d) return;
+ // en-US like the rest of the English UI text (no "1.000" for 1000).
+ const fmt=v=>Number(v).toLocaleString('en-US',{maximumFractionDigits:Number(v)<1?4:0});
+ const facts=document.getElementById('dvDisplayFacts');
+ if(facts) facts.textContent='Display (EDID): peak '+fmt(d.max_nits)+' cd/m\u00B2 \u00B7 black '+fmt(pgDvDisplayMinLuma(d))+' cd/m\u00B2'+(d.interface?' \u00B7 '+d.interface:'');
+ const warn=[];
+ const transport=dvTransportDefaults(getVal('dv_transport')).dv_transport;
+ if(transport==='lldv'&&!d.low_latency) warn.push('The display declares no Low Latency Dolby Vision. Use the Standard transport.');
+ if(transport==='standard'&&!d.standard) warn.push('The display declares Low Latency Dolby Vision only. Use the Low Latency transport.');
+ const maxLuma=Number(getVal('dv_max_luma'));
+ if(maxLuma>0&&Math.abs(maxLuma-Number(d.max_nits))>=1) warn.push('Max Luma ('+fmt(maxLuma)+') is not the display\u2019s peak ('+fmt(d.max_nits)+' cd/m\u00B2). Calibrate with the peak; a different value tests the display\u2019s tone mapping'+(transport==='lldv'?', and Low Latency codes above the peak are clipped':'')+'.');
+ const list=document.getElementById('dvDisplayWarn');
+ if(list){
+  list.innerHTML='';
+  warn.forEach(text=>{ const li=document.createElement('li'); li.textContent=text; list.appendChild(li); });
+  list.hidden=!warn.length;
+ }
+ const btn=document.getElementById('dvUseDisplayBtn');
+ if(btn) btn.disabled=pgDvLumaMatchesDisplay(d);
+}
+// Fill Max/Min Luma through their input/change events so the HDR10 mirrors
+// and the meter targets follow, exactly as typing them would.
+function pgDvSetDisplayValues(d){
+ [['dv_max_luma',String(Number(d.max_nits))],['dv_min_luma',String(pgDvDisplayMinLuma(d))]].forEach(([id,value])=>{
+  const el=document.getElementById(id);
+  if(!el) return;
+  el.value=value;
+  el.dispatchEvent(new Event('input',{bubbles:true}));
+  el.dispatchEvent(new Event('change',{bubbles:true}));
+ });
+ pgRenderDvDisplayInfo();
+}
+function pgDvUseDisplayValues(){
+ const d=pgDvDisplayBlock();
+ if(!d) return;
+ pgDvSetDisplayValues(d);
+ toast('Dolby Vision Max/Min Luma set to the display\u2019s peak and black. Click Apply to output them.');
+}
+['dv_transport','dv_max_luma','dv_min_luma'].forEach(id=>{
+ const el=document.getElementById(id);
+ if(el){ el.addEventListener('input',pgRenderDvDisplayInfo); el.addEventListener('change',pgRenderDvDisplayInfo); }
+});
+
 document.getElementById('signal_mode').addEventListener('change',function(){
  const sm=this.value;
  // Set sensible defaults per mode. Users can still adjust the fields after
@@ -1036,6 +1107,7 @@ document.getElementById('signal_mode').addEventListener('change',function(){
  // BT.709 for SDR) and stays user-editable after the auto-set; the
  // next /api/config poll respects whatever the server has stored.
  const autoColorimetry=webuiAutoColorimetryForSignalMode(sm);
+ let lumaFromDisplay=false;
  if(sm==='sdr'){
   setVal('eotf','0');
   setVal('colorimetry',autoColorimetry);
@@ -1072,6 +1144,13 @@ document.getElementById('signal_mode').addEventListener('change',function(){
   setVal('primaries','1');
   setVal('max_bpc',dvTransport.max_bpc);
   setVal('rgb_quant_range',dvTransport.rgb_quant_range);
+  // Carry the HDR10 Max/Min Luma over first (it would otherwise run on the
+  // first input event below and overwrite the display's values), then use
+  // the display's peak and black while the fields hold the factory values.
+  meterSyncHdrMetadataFieldMirrors();
+  const display=pgDvDisplayBlock();
+  if(display&&pgDvLumaIsFactory()){ pgDvSetDisplayValues(display); lumaFromDisplay=true; }
+  pgRenderDvDisplayInfo();
 	 }
 	 if(sm!=='dv') webuiApplyRememberedOutputProfile(sm);
 	 applyMeterTargetGamutDefault(true);
@@ -1087,6 +1166,7 @@ document.getElementById('signal_mode').addEventListener('change',function(){
  checkSettingsChanged();
  meterUpdateCardMode();
  meterQueueOutputSettingsRefresh(true);
+ if(lumaFromDisplay) toast('Dolby Vision Max/Min Luma set to the display’s peak and black from its EDID. Click Apply to output them.');
 });
 
 document.getElementById('dv_map_mode').addEventListener('change',function(){
@@ -1260,6 +1340,7 @@ function syncModeSelectValue(){
 
 async function loadCapabilities(quiet){
  caps=await fetchJSON('/api/capabilities',{_quiet:!!quiet,_timeoutMs:10000});
+ pgRenderDvDisplayInfo();
 }
 
 // Determine which color formats are valid for a given mode + bit depth

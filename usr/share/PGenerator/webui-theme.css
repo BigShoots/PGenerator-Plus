@@ -897,5 +897,11 @@ body.layout-desktop #meter3dLutWorkspaceCard #meterLutToolsModal>.meter-modal-sc
 .idle-card-status[data-state="error"]::before{background:var(--status-error)}
 .idle-card-actions{min-height:32px;align-items:center}
 .idle-card-actions [hidden]{display:none}
+.dv-display{margin-top:10px}
+.dv-display[hidden],.dv-display-warn[hidden]{display:none}
+.dv-display-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.dv-display-facts{font-size:.78rem;color:var(--text-muted);line-height:1.35}
+.dv-display-row .btn{margin-left:4px}
+.dv-display-warn{margin:6px 0 0;padding-left:18px;font-size:.72rem;line-height:1.4;color:var(--status-warning)}
 .idle-card-note{margin-top:10px;font-size:.65rem;color:var(--text-muted);line-height:1.4}
 @media (prefers-reduced-motion:reduce){.idle-card-stage img{transition:none}}

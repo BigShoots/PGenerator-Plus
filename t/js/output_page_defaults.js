@@ -15,7 +15,8 @@ function page(){
   setTimeout:(fn)=>{timers.push(fn);return timers.length;},clearTimeout(){},toast(){},syncModeSelectValue(){},
   dvTransportDefaults:()=>({dv_transport:'',dv_interface:'0',color_format:'0',max_bpc:'12'}),
   applyMeterTargetGamutDefault(){},applyMeterTargetGammaDefault(){},meterApplyPatternInsertionDefaults(){},saveMeterSettings(){},updateModeVisibility(){},
-  meterWarnTargetWhiteAboveHdrMax(){},updateDropdowns(){},checkSettingsChanged(){},meterUpdateCardMode(){},meterQueueOutputSettingsRefresh(){}};
+  meterWarnTargetWhiteAboveHdrMax(){},updateDropdowns(){},checkSettingsChanged(){},meterUpdateCardMode(){},meterQueueOutputSettingsRefresh(){},
+  meterSyncHdrMetadataFieldMirrors(){},pgDvDisplayBlock:()=>null,pgDvLumaIsFactory:()=>true,pgDvSetDisplayValues(){},pgRenderDvDisplayInfo(){},toast(){}};
  vm.createContext(ctx);
  const listener=app.match(/document\.getElementById\('signal_mode'\)\.addEventListener\('change',(function\(\)\{[^]*?\n\})\);/)?.[1];
  assert.ok(listener,'signal mode change handler found');

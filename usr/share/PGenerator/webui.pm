@@ -19,6 +19,7 @@ BEGIN {
 }
 use PGMath ();
 use PGIdleCard ();
+use PGEdidDolby ();
 use PGCalibrationMath qw(
  calibration_target_context hlg_display_rgb_relative hlg_inverse_oetf hlg_oetf
  saturation_stimulus_for_gamuts
@@ -11874,6 +11875,18 @@ sub webui_capabilities_json (@) {
   }
  }
 
+ # Dolby Vision VSVDB from the raw EDID (PGEdidDolby.pm): the display's own
+ # peak and black, which the DV card offers as Max/Min Luma. Read directly so
+ # it works without edid-decode too.
+ my $dv_vsvdb;
+ if($edid_path ne "" && open(my $edid_fh,'<:raw',$edid_path)) {
+  local $/;
+  my $raw_edid=<$edid_fh>;
+  close($edid_fh);
+  $dv_vsvdb=PGEdidDolby::dolby_vsvdb_from_edid($raw_edid);
+  $has_dv=1 if($dv_vsvdb && !$dv_vsvdb->{error});
+ }
+
  # Build 4:2:0 VIC array
  $dc_420_10=0;
  $dc_420_12=0;
@@ -11903,6 +11916,7 @@ sub webui_capabilities_json (@) {
   .",\"has_hdr_hlg\":".($has_hlg?"true":"false")
 		  .",\"has_dv\":".($has_dv?"true":"false")
 		  .",\"dv_444_10b12b\":".($dv_444_10b12b?"true":"false")
+		  .",\"dv_vsvdb\":".PGEdidDolby::dolby_vsvdb_json($dv_vsvdb)
 		  .",\"dv_transport_is_ll_dovi\":\"$dv_transport_is_ll\""
 		  .",\"dv_transport_is_std_dovi\":\"$dv_transport_is_std\""
 		  .",\"dv_transport_interface\":\"$dv_transport_interface\""

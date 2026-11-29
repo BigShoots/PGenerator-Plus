@@ -249,6 +249,15 @@ __PG_LOGO_DARK__
       <input type="number" id="dv_max_fall" min="0" max="10000" step="1">
      </div>
   </div>
+  <!-- What the display declares in its EDID Dolby Vision block (webui-app.js pgRenderDvDisplayInfo). -->
+  <div class="dv-display" id="dvDisplayInfo" hidden>
+   <div class="dv-display-row">
+    <span class="dv-display-facts" id="dvDisplayFacts"></span>
+    <span class="meter-help-tip" tabindex="0" title="From the Dolby Vision block in the display's EDID. Dolby Vision should be mastered to this peak: in Low Latency the display clips codes above it, and in Standard a higher Max Luma makes the display tone-map the top end. When you pick Dolby Vision, Max/Min Luma still at the factory 1000 / 0.005 are replaced with these values; values you set yourself are kept." aria-label="Display Dolby Vision values help">?</span>
+    <button type="button" class="btn btn-sm btn-secondary" id="dvUseDisplayBtn" onclick="pgDvUseDisplayValues()">Use display peak &amp; black</button>
+   </div>
+   <ul class="dv-display-warn" id="dvDisplayWarn" hidden></ul>
+  </div>
  </div>
 
  <!-- Idle Information Card -->
