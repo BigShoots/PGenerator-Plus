@@ -10638,7 +10638,10 @@ function rgbBalanceLstar(reading,whiteRef,modeOrIncl,blackLevel,shadowWeighted){
   R:(ynToLstar(mRgb[0])-ynToLstar(tRgb[0]))*shadowGain+100,
   G:(ynToLstar(mRgb[1])-ynToLstar(tRgb[1]))*shadowGain+100,
   B:(ynToLstar(mRgb[2])-ynToLstar(tRgb[2]))*shadowGain+100,
-  gain:shadowGain
+  gain:shadowGain,
+  // Inputs the meter-noise conversion needs (meterRgbBalanceModelNoise):
+  // the plotted channels' normalized values and the white they share.
+  noiseBasis:{kind:'lstar',Y:readingXYZ.Y,whiteY:whiteXYZ.Y,lin:[mRgb[0],mRgb[1],mRgb[2]]}
  };
 }
 
@@ -10684,7 +10687,7 @@ function rgbBalanceHCFR(reading,whiteRef,modeOrIncl,blackLevel){
  const Xn = (x/y)*fact, Yn = 1.0*fact, Zn = ((1-x-y)/y)*fact;
  const gamut = meterAnalysisGamut();
  const [r,g,b] = xyzToLinRgb(Xn,Yn,Zn, gamut.xyzToRgb);
- return { R:r*100, G:g*100, B:b*100 };
+ return { R:r*100, G:g*100, B:b*100, noiseBasis:{kind:'pct',Y:readingXYZ.Y} };
 }
 
 // Direction a balance value sits outside the VISIBLE y-window in normalized
@@ -10732,213 +10735,204 @@ function meterRgbBalancePlotIdentity(gs,greyMode,blackLevel,whiteRef){
   whiteRef||null,new Set(gs.map(r=>r&&r.ire)).size);
 }
 
-// Operator-selectable noise floor in L* points (pre-gain deviation), read from
-// the meterRgbBalanceNoiseFloor select next to the RGB bal picker. Off (empty
-// value) disables the 'within meter noise' annotation entirely. The floor
-// never changes plotted values — the tooltip annotates them, so the operator
-// keeps the full trace and only gains context.
-function meterRgbBalanceNoiseFloor(){
- const input=document.getElementById('meterRgbBalanceNoiseFloor');
- const floor=Number(input&&input.value);
- // Cap at the control's declared max (10): a stored pref can be out of
- // range (hand-edited config, or a future change to max), and the
- // band/hover annotations would scale to an absurd envelope. Sub-0.01
- // values are below any meter's repeatability and render an invisible
- // band: resolve them to Off so the control never claims 'on' while
- // annotating nothing (and never rewrites the field as '1e-7').
- // Out-of-range garbage still resolves to Off below (Math.min(10,NaN)
- // is NaN, so it is the >0 test, not the cap, that rejects junk).
- const capped=Math.min(10,floor);
- return (capped>=0.01)?capped:0;
+// ── Meter noise model for the RGB balance chart ─────────────────────────────
+// 'Within meter noise' has to mean the connected meter's actual repeatability
+// expressed in the units the RGB balance chart plots. A single operator L*
+// number cannot do that: meter noise is roughly constant in cd/m² near black
+// and proportional to Y higher up, so its size in L* (and then x the
+// Perceptual shadow gain) changes by orders of magnitude along the greyscale.
+//
+// Model: one reading's luminance noise σY(Y) = a + b·Y, with a the absolute
+// dark/offset noise in cd/m² and b the relative noise. The numbers below are
+// TYPICAL ESTIMATES for one default spotread reading of a settled patch
+// (ArgyllCMS default integration: adaptive on i1d3 and the i1Pro family),
+// taken from published repeatability specs and bench repeat reads. They are
+// not per-unit calibrations; Measured mode refines them from the connected
+// meter's own repeat reads and never goes below them.
+//  - i1d3 family (i1Display Pro / Plus / HL, ColorMunki Display, Calibrite,
+//    ColorChecker Display, C6): ~0.002 cd/m² dark noise, ~0.25% relative.
+//  - Klein K-10: lowest noise of the supported colorimeters.
+//  - Spyder (4/5/X/X2): shorter fixed integration and a noisier dark
+//    reference, between the i1d3 and the spectros.
+//  - i1Pro / i1Pro 2 / i1Pro 3: ~0.03 cd/m² dark noise; unusable for
+//    balance much below ~0.5 cd/m², which the band now shows honestly.
+//  - ColorMunki Design/Photo: the noisiest supported spectro.
+//  - Reference spectroradiometers (JETI, Konica Minolta CS/CR, Colorimetry
+//    Research): long integration; low noise, but not colorimeter-low.
+//  - Simulated meter: matches usr/bin/spotread_sim (0.0015 absolute jitter,
+//    ~0.35-0.75% multiplicative plus 0.0006 xy jitter, ~0.6% per channel).
+// Unknown meters fall back by meter_type, then to a middle-of-the-road
+// generic estimate.
+const METER_NOISE_K=2; // coverage factor: ±2σ holds ~95% of repeat reads
+const METER_NOISE_MODELS={
+ i1d3:{label:'i1Display Pro family',short:'i1D3',a:0.002,b:0.0025},
+ klein:{label:'Klein K-10',short:'K-10',a:0.0005,b:0.001},
+ spyder:{label:'Spyder',short:'Spyder',a:0.005,b:0.004},
+ i1pro:{label:'i1Pro family',short:'i1Pro',a:0.03,b:0.004},
+ colormunki:{label:'ColorMunki spectro',short:'ColorMunki',a:0.05,b:0.005},
+ refspectro:{label:'reference spectroradiometer',short:'ref. spectro',a:0.01,b:0.002},
+ colorimeter:{label:'colorimeter',short:'colorimeter',a:0.003,b:0.003},
+ spectro:{label:'spectrophotometer',short:'spectro',a:0.03,b:0.005},
+ simulated:{label:'Simulated Meter',short:'simulated',a:0.0015,b:0.006},
+ generic:{label:'unidentified meter',short:'generic',a:0.005,b:0.004}
+};
+// Pure meter -> model-family mapping (name, USB id, meter_type). The name
+// patterns follow the spotread device names; USB ids cover renamed OEM units.
+function meterNoiseModelKey(meter,simulated){
+ if(simulated) return 'simulated';
+ if(!meter) return 'generic';
+ const name=String(meter.name||'').toLowerCase();
+ const usb=String(meter.usb_id||'').toLowerCase();
+ if(/simulat/.test(name)) return 'simulated';
+ if(/^085c:/.test(usb)||/spyder/.test(name)) return 'spyder';
+ if(usb==='0765:5020'||/i1\s*display|i1display|display\s*pro|display\s*plus|colormunki\s*display|colorchecker\s*display|calibrite|i1d3|(?:^|[^a-z0-9])c6(?:[^a-z0-9]|$)/.test(name)) return 'i1d3';
+ if(/klein/.test(name)) return 'klein';
+ if(usb==='0971:2000'||/i1\s*pro|i1pro/.test(name)) return 'i1pro';
+ if(usb==='0971:2007'||/colormunki/.test(name)) return 'colormunki';
+ if(/jeti|specbos|spectroradi|konica|minolta|(?:^|[^a-z0-9])(?:cs|cr)-?\d{3,4}(?:[^a-z0-9]|$)/.test(name)) return 'refspectro';
+ const kind=String(meter.meter_type||'').trim().toLowerCase();
+ if(kind==='colorimeter'||kind==='spectro') return kind;
+ return 'generic';
 }
-// Flat vs empirical mode (meterNoiseFloorMode select). 'flat' (default) is
-// the historic single operator number applied at every IRE. 'empirical' lets
-// each point's floor come from k·σ of its own repeat-reading scatter
-// (meterRgbBalanceEffectiveNoiseFloor); the typed flat value stays as the
-// fallback for points without enough history yet.
-function meterRgbBalanceNoiseFloorMode(){
+// Model for the meter that takes the measurement readings right now.
+function meterActiveNoiseModel(){
+ let meter=null,sim=false;
+ try{ sim=(typeof meterSimulatedActive!=='undefined')&&!!meterSimulatedActive; }catch(e){}
+ try{ meter=(typeof meterSelectedMeasurementMeter==='function')?meterSelectedMeasurementMeter():null; }catch(e){}
+ const key=meterNoiseModelKey(meter,sim);
+ const m=METER_NOISE_MODELS[key]||METER_NOISE_MODELS.generic;
+ return {key:key,label:m.label,short:m.short,a:m.a,b:m.b};
+}
+// Physical reads averaged into one reading. The Low Light Handler averages
+// 2/3/5 reads in linear XYZ when the patch is below its trigger; averaging N
+// independent reads divides σ by √N. The server compares the EXPECTED target
+// luminance with the trigger; the measured Y stands in for it here.
+function meterNoiseAveragedReads(Y){
+ try{
+  const st=(typeof meterLowLightReadState==='function')?meterLowLightReadState():null;
+  if(!st||!st.enabled) return 1;
+  const n={a:2,aa:3,aaa:5}[String(st.mode||'')]||1;
+  const trigger=Number(st.trigger);
+  return (n>1&&Number.isFinite(trigger)&&Number(Y)<trigger)?n:1;
+ }catch(e){ return 1; }
+}
+// One reading's luminance σ in cd/m² at absolute luminance Y.
+function meterModelSigmaY(Y,model,reads){
+ const y=Math.max(0,Number(Y)||0);
+ const n=Math.max(1,Number(reads)||1);
+ return (model.a+model.b*y)/Math.sqrt(n);
+}
+// dL*/dYn: the slope of ynToLstar (linear segment below the CIE knee).
+function meterLstarSlope(yn){
+ const a=Math.abs(Number(yn)||0);
+ if(a<=0.008856451679) return 903.2963;
+ return (116/3)*Math.pow(a,-2/3);
+}
+// k·σ in PLOTTED units per channel for one balance result, from the
+// noiseBasis the balance core attaches:
+//  - L* views (Perceptual/Absolute): each channel's normalized value is
+//    relative to the same white the chart divides by (whiteY), so
+//    k · dL*/dYn(channel) · σY/whiteY, times the shadow gain the plotted value
+//    got (1 for Absolute). HDR/DV follow automatically: whiteY is whatever
+//    white reference the chart normalized by.
+//  - Chromaticity (HCFR) view: plain percentages of a unit-Y channel, so the
+//    relative noise k · σY/Y · 100 on every channel.
+function meterRgbBalanceModelNoise(bal,model,reads){
+ if(!bal||bal.noChroma||!model) return null;
+ const nb=bal.noiseBasis;
+ if(!nb) return null;
+ const Y=Number(nb.Y);
+ if(!(Y>0)) return null;
+ const sigY=meterModelSigmaY(Y,model,reads);
+ if(nb.kind==='pct'){
+  const pct=METER_NOISE_K*sigY/Y*100;
+  return [pct,pct,pct];
+ }
+ const W=Number(nb.whiteY);
+ if(!(W>0)||!Array.isArray(nb.lin)||nb.lin.length!==3) return null;
+ const gain=(Number.isFinite(bal.gain)&&bal.gain>0)?bal.gain:1;
+ return nb.lin.map(c=>METER_NOISE_K*meterLstarSlope(c)*(sigY/W)*gain);
+}
+// Noise source select (meterNoiseFloorMode): 'auto' (meter model, default),
+// 'measured' (repeat-read scatter when available, else the model) or 'off'.
+function meterRgbBalanceNoiseSource(){
  const sel=document.getElementById('meterNoiseFloorMode');
- if(sel&&sel.value==='empirical') return 'empirical';
- return 'flat';
+ const v=sel?String(sel.value||'').trim():'';
+ return (v==='measured'||v==='off')?v:'auto';
 }
-// 'The annotation can be live at all': a flat floor is on once a number is
-// set; empirical mode is on whenever history exists, so the flat field may
-// stay empty in empirical mode (it only serves as the fallback value).
+// Saved-pref migration. The old control stored a flat L* number plus a
+// 'flat'/'empirical' mode; flat numbers were 10-50x the real repeatability,
+// so every legacy flat value becomes Auto and legacy Empirical becomes
+// Measured.
+function meterNormalizeSavedNoiseSource(source,legacyMode){
+ const s=String(source==null?'':source).trim().toLowerCase();
+ if(s==='auto'||s==='measured'||s==='off') return s;
+ if(String(legacyMode==null?'':legacyMode).trim().toLowerCase()==='empirical') return 'measured';
+ return 'auto';
+}
 function meterRgbBalanceNoiseFloorActive(){
- return meterRgbBalanceNoiseFloor()>0||meterRgbBalanceNoiseFloorMode()==='empirical';
+ return meterRgbBalanceNoiseSource()!=='off';
 }
-// Display format for an EFFECTIVE (possibly empirical) floor: empirical k·σ
-// values are irrational-ish and must not print at float precision; the flat
-// operator value prints as typed (0.35 -> '0.35', not '0.35000000000000003').
+// The annotation now works in every RGB balance view (each converts the
+// noise to its own plotted units), so 'live' is simply 'not Off'.
+function meterRgbBalanceNoiseFloorAnnotationLive(){
+ return meterRgbBalanceNoiseFloorActive();
+}
+// Plotted-unit noise values are small and irregular: two decimals above 0.1,
+// two significant figures below so 0.038 does not print as 0.04 or 0.
 function meterFormatNoiseFloorValue(v){
  const n=Number(v);
- if(!Number.isFinite(n)||n<=0) return 'Off';
- return (Math.abs(n-Math.round(n))<1e-9)?String(Math.round(n)):String(Math.round(n*100)/100);
+ if(!Number.isFinite(n)||n<=0) return '0';
+ if(n>=10) return n.toFixed(1);
+ if(n>=0.1) return n.toFixed(2);
+ return String(Number(n.toPrecision(2)));
 }
-// chValue is a balance channel result (100-centered), gain the perceptual gain
-// applied to it (1 for the unweighted formula), point the reading/step the
-// value belongs to (empirical floor lookup; omit/unknown -> flat floor).
-// Returns true when the raw L* deviation is inside the effective meter noise
-// floor (false when the floor is Off or the value is not finite).
-function meterRgbBalanceWithinNoise(chValue,gain,point){
- const floor=meterRgbBalanceEffectiveNoiseFloor(point);
- if(!(floor>0)) return false;
+// True when a plotted channel value sits inside its noise half-width
+// (|value-100| <= half). The chart whisker for the channel spans exactly
+// 100±half, so 'inside the whisker' and 'flagged' are the same test.
+function meterRgbBalanceWithinNoise(chValue,half){
+ if(!(Number(half)>0)) return false;
  if(!Number.isFinite(chValue)) return false;
- return Math.abs((chValue-100)/(Number.isFinite(gain)&&gain>0?gain:1))<=floor;
+ return Math.abs(chValue-100)<=half;
 }
-// The 'within meter noise' annotation is a Perceptual-view affordance: the
-// floor divides out the shadow gain, which only exists in that formula. When
-// another formula is selected the control would silently do nothing, so it
-// dims (but stays editable — the operator's saved value survives the toggle).
-function meterRgbBalanceNoiseFloorApplies(){
- return meterRgbBalanceFormula()==='perceptual';
+function meterRgbBalanceNoiseFlags(bal,band){
+ if(!bal||!band) return [false,false,false];
+ return [meterRgbBalanceWithinNoise(bal.R,band.R),meterRgbBalanceWithinNoise(bal.G,band.G),meterRgbBalanceWithinNoise(bal.B,band.B)];
 }
-// The single predicate 'the annotation is live on the panels right now':
-// Perceptual must be selected AND a floor source must be capable of
-// annotating. In empirical mode the flat field may legitimately be empty
-// (points annotate from their own σ as history accumulates), so 'a floor
-// source exists' is Active(), not the flat number. Every panel gate uses
-// this; per-point values still resolve through EffectiveNoiseFloor().
-function meterRgbBalanceNoiseFloorAnnotationLive(){
- return meterRgbBalanceNoiseFloorApplies()&&meterRgbBalanceNoiseFloorActive();
+// Where a band came from, for tooltips and bar titles.
+function meterRgbBalanceNoiseNote(band){
+ if(!band) return '';
+ if(band.source==='measured'){
+  return 'measured n='+band.n+(band.atModel?', not below the '+band.short+' model':'')+', k='+band.k;
+ }
+ return 'model: '+band.label+(band.reads>1?', '+band.reads+' reads averaged':'')+', k='+band.k;
 }
+function meterRgbBalanceNoiseMax(band){
+ return band?Math.max(band.R,band.G,band.B):0;
+}
+// Drawn whisker geometry for one point. One neutral whisker when the three
+// channel half-widths land within a pixel of each other, otherwise one per
+// channel (offset sideways so they stay distinguishable). Every half-width
+// here is a channel's own band value, so whisker and flag agree exactly.
+function meterRgbBalanceNoiseWhiskers(band,pxPerUnit){
+ if(!band) return [];
+ const halves=[band.R,band.G,band.B];
+ if(!halves.every(v=>Number.isFinite(v)&&v>0)) return [];
+ const scale=Number(pxPerUnit)>0?Number(pxPerUnit):1;
+ const spread=(Math.max.apply(null,halves)-Math.min.apply(null,halves))*scale;
+ if(spread<1) return [{ch:'N',half:Math.max.apply(null,halves),dx:0}];
+ return [{ch:'R',half:halves[0],dx:-3},{ch:'G',half:halves[1],dx:0},{ch:'B',half:halves[2],dx:3}];
+}
+// Select title and the status chip next to it say which source is live.
 function meterUpdateNoiseFloorControlAvailability(){
- const input=document.getElementById('meterRgbBalanceNoiseFloor');
- if(!input) return;
- const applies=meterRgbBalanceNoiseFloorApplies();
- const applied=meterRgbBalanceNoiseFloor();
- const label=input.closest('label');
- const target=label||input;
- // The row keeps the normal theme look whether or not the floor applies.
- // Perceptual is not the default formula, so dimming it while inert left
- // the controls looking disabled for most operators; the hover title below
- // and the inline 'Perceptual only' hint say when the floor is inactive.
- target.style.opacity='';
- input.style.opacity='';
- // The authored active-state tooltip lives in webui-body.html; cache it on
- // first run so the long sentence exists in exactly one place and a second
- // JS copy can never drift from it.
- if(target.dataset&&!target.dataset.activeTitle) target.dataset.activeTitle=target.title;
- target.title=(applies&&target.dataset&&target.dataset.activeTitle)?target.dataset.activeTitle
-  :'Noise floor applies to the Perceptual RGB bal formula only — switch RGB bal to Perceptual to use it. The saved value is kept.';
- // One-tap return to Off: clearing a typed number by hand is fiddly on a
- // touch screen, so show a × whenever the annotation CAN be live. Gate on
- // every activation source, not the typed field (the round-4 lesson applied
- // to this sibling): Empirical mode with an EMPTY field annotates from
- // scatter alone, and a field-only gate hid the only one-tap Off — the
- // operator had to discover the mode select to stop the annotation.
- const empiricalMode=(meterRgbBalanceNoiseFloorMode()==='empirical');
- const clear=document.getElementById('meterRgbBalanceNoiseFloorClear');
- if(clear&&clear.style){
-  clear.style.display=(applied>0||empiricalMode)?'':'none';
-  clear.style.opacity='';
-  // In Empirical mode the button does more than empty the field (see
-  // meterOnRgbBalanceNoiseFloorClear), so the hover text must describe the
-  // actual action. Cache the authored HTML title once — one source of truth,
-  // same pattern as the field label's activeTitle above.
-  if(clear.dataset){
-   if(!clear.dataset.authoredTitle) clear.dataset.authoredTitle=clear.title;
-   clear.title=empiricalMode
-    ? 'Turns the noise annotation off: clears the typed floor and switches the mode back to Flat (scatter history is kept).'
-    : (clear.dataset.authoredTitle||'');
-  }
- }
- // Highlight the preset whose value equals the applied floor, so the button
- // row answers 'which one is in play' (a typed 0.35 matches none, which is
- // itself information). aria-pressed carries the same state to AT. No
- // try/catch: a literal querySelectorAll either returns Elements or an empty
- // NodeList — a throw here is a real bug and must stay loud.
- const btns=document.querySelectorAll('.noise-floor-preset');
- for(let i=0;i<btns.length;i++){
-  const btn=btns[i];
-  const v=Number(btn.dataset&&btn.dataset.value);
-  const on=applied>0&&Number.isFinite(v)&&Math.abs(v-applied)<1e-9;
-  btn.style.opacity='';
-  btn.style.borderColor=on?'var(--accent,#5b7fff)':'';
-  btn.style.color=on?'var(--accent,#5b7fff)':'';
-  btn.setAttribute('aria-pressed',on?'true':'false');
- }
- // Floor set but formula not Perceptual: only the hover title would say the
- // floor is inactive, and touch screens never hover. Show an inline hint
- // that doubles as a one-tap switch to the formula that uses the floor.
- const hint=document.getElementById('meterRgbBalanceNoiseFloorHint');
- // Gate on Active(), not the flat field: empirical mode with an EMPTY
- // typed field is a legitimate way to turn annotation on, and under a
- // non-Perceptual formula it silently does nothing — the exact state the
- // hint exists to expose. Field-only gating hid the repair in that case.
- if(hint&&hint.style) hint.style.display=(meterRgbBalanceNoiseFloorActive()&&!applies)?'':'none';
-}
-// One-tap repair for the inline hint: select Perceptual RGB bal and run the
-// shared change path, exactly as if the operator had used the formula picker.
-function meterSwitchToPerceptualRgbBalance(){
- const sel=document.getElementById('meterRgbBalanceFormula');
- if(sel) sel.value='perceptual';
- meterOnRgbBalanceFormulaChange();
-}
-// Apply a preset button value through the same path a typed edit takes:
-// write the field, commit-normalize, redraw, persist. Buttons must never
-// annotate a value the field does not show. Tapping the ACTIVE preset turns
-// the floor Off — the buttons carry aria-pressed, so they must behave like
-// real toggles (a pressed control that cannot be released breaks AT users'
-// expectations and the × button's job on touch screens).
-function meterApplyNoiseFloorPreset(value){
- // Tapping the active preset is exactly the × button's action — delegate so
- // 'turn the floor Off' has one definition. Without an input,
- // meterRgbBalanceNoiseFloor() is 0, so no positive v matches and the clear
- // path's own missing-element guard returns identically.
- const v=Number(value);
- if(Number.isFinite(v)&&v>0&&Math.abs(v-meterRgbBalanceNoiseFloor())<1e-9) return meterOnRgbBalanceNoiseFloorClear();
- const input=document.getElementById('meterRgbBalanceNoiseFloor');
- if(!input) return;
- input.value=String(value);
- meterOnRgbBalanceNoiseFloorChange();
-}
-// Clear the noise floor back to Off and redraw the annotation (chart band,
-// hover tooltips, live bars) exactly like an operator edit would. 'Off' must
-// mean the ANNOTATION stops, not just the field empties: in Empirical mode a
-// field-only clear leaves every point annotating from its own scatter, so the
-// × — whose whole promise is one-tap Off — would visibly do nothing. Switch
-// the mode back to Flat too (field empty + flat = annotation off). Scatter
-// history is deliberately NOT wiped: returning to Empirical later keeps the
-// measured points, and the invalidation paths own history lifecycle.
-function meterOnRgbBalanceNoiseFloorClear(){
- const input=document.getElementById('meterRgbBalanceNoiseFloor');
- if(!input) return;
- input.value='';
- const mode=document.getElementById('meterNoiseFloorMode');
- if(mode&&mode.value==='empirical') mode.value='flat';
- meterOnRgbBalanceNoiseFloorChange();
- // The mode may have just flipped to Flat outside the mode select's own
- // handler: refresh the coverage status or '· N points measured' lingers
- // under a Flat mode that shows nothing.
+ const sel=document.getElementById('meterNoiseFloorMode');
+ if(!sel) return;
+ if(sel.dataset&&!sel.dataset.authoredTitle) sel.dataset.authoredTitle=sel.title||'';
+ const model=meterActiveNoiseModel();
+ const base=(sel.dataset&&sel.dataset.authoredTitle)||'';
+ sel.title=base+(base?' ':'')+'Connected meter model: '+model.label
+  +' (σ = '+model.a+' cd/m² + '+(model.b*100).toFixed(2)+'% of Y per reading).';
  try{ meterUpdateNoiseFloorModeStatus(); }catch(e){}
-}
-// Commit-time normalization: the effective floor (meterRgbBalanceNoiseFloor)
-// caps at 10 and resolves non-positive/non-finite input to Off, but the field
-// used to keep whatever was typed — '20' annotated the chart with ±10 while
-// the input read 20. Rewrite the field to the applied value at commit time
-// (change/Enter/blur) so the number shown always matches the band, tooltip,
-// and bar dimming. Mid-typing (oninput) is deliberately untouched.
-function meterCommitRgbBalanceNoiseFloorInput(){
- const input=document.getElementById('meterRgbBalanceNoiseFloor');
- if(!input) return;
- const raw=String(input.value==null?'':input.value);
- const trimmed=raw.trim();
- // Whitespace-only text is Off like empty — and must be erased from the
- // field so the display never shows blank-space instead of the placeholder.
- if(!trimmed){ if(raw!=='') input.value=''; return; }
- const n=Number(trimmed);
- // Sub-0.01 values resolve to Off in meterRgbBalanceNoiseFloor (invisible
- // band, below meter repeatability, and String() would print exponential
- // notation) — so commit must blank the field for them, or the display and
- // the applied annotation disagree again.
- if(!Number.isFinite(n)||n<=0||Math.min(10,n)<0.01){ input.value=''; return; }
- const capped=Math.min(10,n);
- const norm=String(capped);
- // Whitespace-padded text always rewrites to the clean form even when the
- // numeric value matches (type=number hides this today; prefs restore and
- // programmatic callers can still land here with padded text).
- if(trimmed!==raw||norm!==trimmed) input.value=norm;
 }
 
 // Dispatcher — keeps every existing caller working while honoring the
@@ -11010,22 +11004,16 @@ function meterColorPatchRgbBalance(reading,whiteRef,blackRef,includeLuminance){
 
 function meterLiveRgbData(reading){
  if(!reading) return {mode:'balance',R:100,G:100,B:100};
- // Per-channel 'within meter noise' flags for balance results, computed the
- // same way the chart-hover tooltip does it: pre-gain L* deviation vs the
- // operator floor. The live bar charts carry the flag per bar from here.
+ // Per-channel 'within meter noise' flags for balance results, from the same
+ // per-point band the chart whiskers and the hover tooltip use
+ // (meterRgbBalanceNoiseBand). The live bar charts carry the flag per bar.
  const tagBalNoise=bal=>{
-  // Exclude the noChroma sentinel: {R:100,G:100,B:100,noChroma} has finite
-  // channels and deviation exactly 0, so without this gate a patch that
-  // emitted no measurable light is annotated 'within meter noise — not a
-  // real error' on the live bars and the LG TV columns. Same reasoning as
-  // the hover and band exclusions.
-  if(meterRgbBalanceNoiseFloorActive()&&meterRgbBalanceFormula()==='perceptual'&&!bal.noChroma&&Number.isFinite(bal.R)){
-   // Divide by the gain that was actually APPLIED to this balance result
-   // (the core reports it on the object). The neutral-color branch balances
-   // a rewritten clone, so the outer reading's gain can differ; fall back to
-   // it only for balance objects that predate the gain field.
-   const g=(Number.isFinite(bal.gain)&&bal.gain>0)?bal.gain:meterPerceptualRgbBalanceGain(reading);
-   bal.noise=[meterRgbBalanceWithinNoise(bal.R,g,reading),meterRgbBalanceWithinNoise(bal.G,g,reading),meterRgbBalanceWithinNoise(bal.B,g,reading)];
+  // noChroma sentinels {R:100,G:100,B:100} carry no noise basis, so the band
+  // is null and a patch that emitted no light is never 'within noise'.
+  const band=(bal&&!bal.noChroma&&Number.isFinite(bal.R))?meterRgbBalanceNoiseBand(bal,reading):null;
+  if(band){
+   bal.noiseBand=band;
+   bal.noise=meterRgbBalanceNoiseFlags(bal,band);
   }
   return bal;
  };
@@ -12749,34 +12737,11 @@ function meterQueueGreyAnalysisRefresh(){
 // its hit zones, and the live RGB companion immediately from one formula state
 // so the plotted lines cannot lag behind the hover values while the general
 // two-frame analysis refresh queue is yielding to browser input.
-// Changing the noise floor is also presentation-only, and the redraw effect
-// is identical to a formula change (chart band, hover annotations, live bars),
-// so reuse it. The shared handler redraws synchronously (it cancels the
-// queued two-frame analysis refresh); typing is not rate-limited here.
-function meterOnRgbBalanceNoiseFloorChange(){
- // Normalize the field first so the redraw and the displayed number agree.
- // No try/catch on purpose: a commit failure must abort BEFORE the redraw
- // annotates with the applied value while the field still shows something
- // else (the desync this function exists to prevent), and it must be loud.
- meterCommitRgbBalanceNoiseFloorInput();
- meterOnRgbBalanceFormulaChange();
- // The shared path only refreshes the live panels when the current patch
- // step has a real measurement. Floor edits carry interpolated floor text
- // into the bar titles and the LG TV columns at draw time, so reviewing a
- // finished series (no live patch) would leave bars dimmed with a stale
- // floor value asserted. Re-render from the last measured reading instead.
- try{
-  const live=meterCurrentPatchStep?meterFindReadingForStep(meterCurrentPatchStep):null;
-  if(!(live&&meterReadingIsRealMeasurement(live))){
-   const last=[...(meterReadings||[])].reverse().find(rd=>rd&&meterReadingHasLuminance(rd));
-   if(last&&typeof updateLiveReading==='function') updateLiveReading(last);
-  }
- }catch(e){}
-}
-
-// Flat <-> Empirical mode switch: identical presentation-only redraw to a
-// floor edit (band, hover, live bars re-resolve through the effective-floor
-// accessor). No commit normalization — the mode select is whole values only.
+// Switching the meter-noise source (Auto / Measured / Off) is presentation
+// only too: whiskers, hover lines and the live-bar dimming re-resolve through
+// meterRgbBalanceNoiseBand, so reuse the formula redraw. The live panels are
+// re-rendered from the last measured reading when no live patch exists, so a
+// finished series never keeps bars dimmed by the previous source.
 function meterOnNoiseFloorModeChange(){
  meterOnRgbBalanceFormulaChange();
  try{
@@ -12788,57 +12753,44 @@ function meterOnNoiseFloorModeChange(){
  }catch(e){}
  try{ meterUpdateNoiseFloorModeStatus(); }catch(e){}
 }
-// Empirical mode on an empty scatter store behaves EXACTLY like flat mode
-// (every point falls back to the typed floor) — with no visible difference
-// until you hover each point. The row must answer "is Empirical doing
-// anything?" without hovering: 'N points measured', or a named repair when
-// nothing has scatter yet. Called on mode change, after each recorded
-// sample, and on both invalidation paths so the count can never lag the
-// store it describes.
+// Status chip beside the source select: which model is live in Auto, how many
+// steps have a usable repeat-read burst in Measured, nothing when Off.
+// Called on source change, after each recorded sample, and on both
+// invalidation paths so it never lags the store it describes.
 function meterUpdateNoiseFloorModeStatus(){
  const el=document.getElementById('meterNoiseFloorModeStatus');
  if(!el) return;
  let text='';
  let title='';
  try{
-  if(meterRgbBalanceNoiseFloorMode()==='empirical'){
-   let n=0, n1=0;
-   meterNoiseHistoryStore().forEach(h=>{
-    if(!h||!Array.isArray(h.vals)) return;
-    if(h.vals.length>=2) n++;
-    else if(h.vals.length===1) n1++;
-   });
-   // Glance text must fit the span's own 22ch cap (measured: 121px box,
-   // each string below <=110px). Three truthful states: measured, has
-   // pass-1 samples (the operator DID read the patch — saying 'no
-   // scatter, re-read' there is wrong and was bench-confusing), and
-   // nothing yet.
-   text=n>0?('· '+n+(n===1?' point measured':' points measured'))
-       :(n1>0?'· pass 1 done — re-run':'· no scatter — re-read');
-   title=n>0?('Per-point noise floors are live for '+n+' step'+(n===1?'':'s')+' this session'
-     +(n1>0?('; '+n1+' '+(n1===1?'step has':'steps have')+' 1 reading and '+(n1===1?'needs':'need')+' one more'):'')
-     +'. Points without >=2 repeat readings use the typed floor.')
-    :(n1>0?('First pass recorded one reading per step. One more pass over these steps gives each point its scatter; until then they use the typed floor.')
-           :'Empirical mode with no repeat readings behaves like Flat. Re-read patches (or run a series twice) to build each point\'s scatter.');
+  const source=meterRgbBalanceNoiseSource();
+  const model=meterActiveNoiseModel();
+  if(source==='auto'){
+   text='· '+model.short+' model';
+   title='Noise from the '+model.label+' model: σ = '+model.a+' cd/m² + '+(model.b*100).toFixed(2)
+    +'% of Y per reading, shown at k='+METER_NOISE_K+' (≈95%).';
+  } else if(source==='measured'){
+   let n=0;
+   meterNoiseHistoryStore().forEach((h,key)=>{ if(meterStepNoiseSigma(key)) n++; });
+   text=n>0?('· '+n+(n===1?' step measured':' steps measured')):('· '+model.short+' model');
+   title=(n>0?('Measured repeatability is live for '+n+' step'+(n===1?'':'s')+'. '):'No step has enough repeat reads yet. ')
+    +'A step is measured after '+METER_NOISE_MIN_BURST+' or more consecutive reads of the same patch (the first is dropped as warm-up); '
+    +'other steps use the '+model.label+' model, and a measured step is never shown below it.';
   }
  }catch(e){}
  el.textContent=text;
  el.title=title;
  // inline-block, not the default inline: max-width and the ellipsis are
- // no-ops on inline boxes (measured live: 22ch cap declared, 150px
- // rendered). Round-2 cap only works once the box honors it.
+ // no-ops on inline boxes.
  el.style.display=text?'inline-block':'none';
 }
 
 function meterOnRgbBalanceFormulaChange(){
  try{ meterSaveColorPrefs(); }catch(e){}
- // Formula switch changes what meterLiveRgbData returns: samples recorded
- // under the previous formula are a different quantity (HCFR linear-RGB %
- // vs perceptual L* deviations) and must not survive into the new view's
- // sigma. Wipe on change even when there are no readings to redraw.
+ // A formula switch is an analysis-context change: wipe the repeat-read
+ // bursts even when there are no readings to redraw, so no burst spans two
+ // views (see meterSyncNoiseAnalysisContext).
  meterSyncNoiseAnalysisContext();
- // The noise floor only annotates the Perceptual view; refresh its dimmed
- // state first so it stays correct even when there are no readings to redraw.
  try{ meterUpdateNoiseFloorControlAvailability(); }catch(e){}
  if(!Array.isArray(meterReadings)||!meterReadings.length) return;
  const isColor=meterActiveSeriesType==='colors'||meterActiveSeriesType==='saturations';
@@ -12915,8 +12867,7 @@ function meterSaveColorPrefs(){
    grey_ref_mode: v('meterGreyRefMode'),
    gray_world:    v('meterGrayWorld'),
    rgb_formula:   v('meterRgbBalanceFormula'),
-   rgb_noise_floor: v('meterRgbBalanceNoiseFloor'),
-   rgb_noise_mode:  v('meterNoiseFloorMode'),
+   rgb_noise_source: v('meterNoiseFloorMode'),
    de_form:       v('meterDeltaEForm'),
    color_de_form: v('meterColorDeltaEForm'),
   color_incl_lum:cb('meterColorIncludeLumError'),
@@ -12970,20 +12921,11 @@ function meterLoadColorPrefs(){
     setVal('meterGreyRefMode', greyMode);
   setVal('meterGrayWorld',   p.gray_world);
   setVal('meterRgbBalanceFormula', p.rgb_formula);
-  setVal('meterRgbBalanceNoiseFloor', p.rgb_noise_floor);
-  setVal('meterNoiseFloorMode', p.rgb_noise_mode);
-  // Normalize immediately so the field never displays a stale out-of-range
-  // value — but do NOT save here: meterSaveColorPrefs serializes the live DOM
-  // for ALL prefs, and everything below this line has not been restored yet,
-  // so a mid-load save writes HTML defaults over the operator's stored EOTF/
-  // chart/gamma preferences (silent loss on the next reload). The re-save of
-  // the committed value happens after the last restore below.
-  try{ meterCommitRgbBalanceNoiseFloorInput(); }catch(e3){}
+  // rgb_noise_source replaced the flat floor + Flat/Empirical mode pair;
+  // meterNormalizeSavedNoiseSource migrates the legacy keys (flat -> Auto,
+  // empirical -> Measured) and the final re-save below drops them.
+  setVal('meterNoiseFloorMode', meterNormalizeSavedNoiseSource(p.rgb_noise_source,p.rgb_noise_mode));
   try{ meterUpdateNoiseFloorControlAvailability(); }catch(e2){}
-  // Reload in Empirical mode: the scatter store starts EMPTY (session
-  // memory), so without this the row silently shows 'Empirical σ' with no
-  // coverage state until the first new reading records a sample.
-  try{ meterUpdateNoiseFloorModeStatus(); }catch(e4){}
   setVal('meterDeltaEForm',  meterNormalizeSavedGreyDeltaEForm(p.de_form));
   setVal('meterColorDeltaEForm', p.color_de_form);
   setChk('meterColorIncludeLumError', p.color_incl_lum);
@@ -13004,12 +12946,10 @@ function meterLoadColorPrefs(){
   setVal('meterHdrDiffuseWhite', p.hdr_diffuse_white);
   setChk('meterHdrDiffuseWhiteAuto', p.hdr_diffuse_white_auto==null?'1':p.hdr_diffuse_white_auto);
   meterSyncHdrDiffuseWhiteControl();
-  // All controls are restored now: re-commit the noise floor (a stored pref
-  // can be out of range or garbage — hand-edited config, or a future cap
-  // change) and re-persist the clean value. Saving here is safe because the
-  // DOM now mirrors the full saved prefs object; saving earlier would
-  // serialize un-restored defaults.
-  try{ meterCommitRgbBalanceNoiseFloorInput(); meterSaveColorPrefs(); }catch(e3){}
+  // All controls are restored now: re-persist so migrated legacy noise keys
+  // are rewritten in the current form. Saving earlier would serialize
+  // un-restored defaults over the operator's stored preferences.
+  try{ meterSaveColorPrefs(); }catch(e3){}
   try{ meterUpdateCie3dLabel(); meterApplyCie3dLayout(); }catch(e2){}
  }catch(e){}
 }
@@ -13398,6 +13338,9 @@ function meterPopulateRoleSelects(meters,detectedPort){
  meterRenderCcssCreateChoices();
  meterUpdateProfileFieldVisibility();
  meterUpdateMeterCapabilityControls();
+ // The meter-noise model follows the measurement meter: refresh the source
+ // select title and status chip whenever the inventory or selection changes.
+ try{ meterUpdateNoiseFloorControlAvailability(); }catch(e){}
 }
 
 function meterSelectedMeasurementPort(){
@@ -15033,41 +14976,34 @@ function meterReadingHasLuminance(rd){
  return !!rd&&((rd.luminance!=null&&rd.luminance>=0)||(rd.Y!=null&&rd.Y>=0));
 }
 
-// ── Empirical per-step noise history ────────────────────────────────────────
-// The 'within meter noise' annotation judged every point against one FLAT
-// pre-gain L* floor, which assumes the meter's repeatability is constant in
-// L* across the greyscale. It is not: colorimeter noise grows toward black
-// (first-order σ(L*) ∝ 1/√Y, plus TV black instability), so one flat number
-// is always simultaneously too forgiving at mid IRE and too strict near
-// black. Empirical mode replaces the guess with measurement: every accepted
-// reading of a step records its balance channels in a session ring buffer
-// keyed by the step; the per-point floor is k·σ (sample stdev) of that
-// history. The floor therefore adapts per IRE to the actual meter, target,
-// brightness and settle behaviour, and it keeps improving as the operator
-// re-reads points during a trim session (re-measuring the SAME step name is
-// what builds the history; reading every point once yields σ=0, i.e. no
-// annotation — the same inert behaviour as floor Off).
+// ── Measured per-step noise (repeat-read bursts) ────────────────────────────
+// Measured mode refines the meter model with the connected meter's actual
+// repeatability on THIS patch. Only a burst counts: consecutive reads of one
+// step with no other step read in between and no long pause (continuous
+// reads, or Read Once pressed repeatedly). Reads of a step spread across
+// series runs fold display drift and meter warm-up into the spread, so a
+// burst restarts whenever another step is read or the gap exceeds
+// METER_NOISE_BURST_GAP_MS. Within a burst the first sample is dropped (the
+// patch/meter settle read), at least METER_NOISE_MIN_BURST samples are
+// required, and the spread is robust (1.4826·MAD per channel) so one
+// glitched read cannot set the floor. The measured k·σ is never shown below
+// the model (meterRgbBalanceNoiseBand).
 // Session-scoped on purpose: noise is a property of the meter + target +
 // panel state; a mode/series reload must not carry old noise into a new
 // state. Stamps on the stored reading object cannot work — series reads
 // replace the whole readings array wholesale.
-const METER_NOISE_HISTORY_K=2;    // flag within ±2σ of the step's scatter
-const METER_NOISE_HISTORY_MAX=12; // samples per step (ring buffer)
+const METER_NOISE_HISTORY_MAX=16;      // samples kept per step (ring buffer)
+const METER_NOISE_MIN_BURST=4;         // reads in one burst before it is used
+const METER_NOISE_BURST_GAP_MS=120000; // a longer pause starts a new burst
 let meterNoiseHistory=null;
-// Analysis-context fingerprint for the scatter store: the recorder stores
-// meterLiveRgbData OUTPUT, which follows the selected RGB-balance formula
-// and Grey ref mode (HCFR's linear-RGB percentages and the eotf target are
-// DIFFERENT quantities from the perceptual pre-gain L* deviations; dividing
-// by shadow gain cannot reconcile them). Samples recorded under two
-// different analysis views must never share a sigma, so a context change
-// observed at record time wipes the store before the new sample lands
-// (review #22 round 4, P1: switching views between repeats fabricated a
-// 10-cap floor). The fingerprint covers EVERY input that changes the
-// recorded deviation quantity, not just the two view selectors (review
-// #22 round 5, P1: Target Gamma 2.2->2.4 between two identical continuous
-// reads folded the L* target shift — 2.1 L* at 10 IRE — into sigma). The
-// Flat/Empirical mode select stays OUT: a judgment switch, not a
-// measurement context.
+let meterNoiseLastKey='';
+// Analysis-context fingerprint for the scatter store. Samples are re-derived
+// under the current view at judgment time, but a burst must still never span
+// two analysis contexts: a context change observed at record time (or by a
+// view-change handler) wipes the store before the new sample lands, so a
+// Target Gamma 2.2->2.4 edit between two continuous reads can never fold the
+// L* target shift into the spread. The Auto/Measured/Off source select stays
+// OUT: a judgment switch, not a measurement context.
 let meterNoiseAnalysisContext=null;
 // The full fingerprint. Members beyond formula|grey-ref, with why:
 //  - gamma:   the resolved grey target gamma (meterGreyTargetGammaSelection
@@ -15146,41 +15082,39 @@ function meterRecordReadingNoise(reading,step){
   if(!reading||reading.noChroma) return;
   if(!meterReadingIsGreyscale(reading)) return;
   if(typeof meterReadingIsRealMeasurement==='function'&&!meterReadingIsRealMeasurement(reading)) return;
-  // Analysis-view change => every stored sample is a different quantity:
-  // wipe BEFORE recording so a cross-view pair can never form a sigma
-  // (see meterSyncNoiseAnalysisContext above).
+  // Analysis-context change => wipe BEFORE recording so no burst spans two
+  // contexts (see meterSyncNoiseAnalysisContext above).
   meterSyncNoiseAnalysisContext();
   const key=meterStepNoiseKey(step||reading);
   if(!key) return;
-  // RAW readings, not derived deviations (review #22 round 7): the floor
-  // question is 'how does THIS patch repeat', and a deviation embeds the
-  // white/black reference and target levels at record time — re-measuring
-  // white between two runs would then either wipe the store (round-6
-  // fingerprint: any float drift killed the run-it-twice workflow) or mix
-  // samples computed on two scales (round-6 P2: false floors under a manual
-  // Target White). Storing the raw XYZ + the patch's own identity fields
-  // lets meterStepNoiseSigma re-derive every sample under ONE common,
-  // current reference at judgment time, so both failure modes go away:
-  // reference refresh is reconciled, and identical patch XYZ always
-  // recomputes to identical deviation (σ==0) whatever white each sample
-  // happened to be recorded against.
+  // RAW readings, not derived deviations: a deviation embeds the white/black
+  // reference and target levels at record time. Storing raw XYZ plus the
+  // patch's identity fields lets meterStepNoiseSigma re-derive every sample
+  // under ONE current reference, so a reference refresh mid-burst moves all
+  // samples together instead of faking spread.
   const X=Number(reading.X),Y=Number(reading.Y),Z=Number(reading.Z);
   if(!(Number.isFinite(X)&&Number.isFinite(Y)&&Number.isFinite(Z)&&Y>0)) return;
   const store=meterNoiseHistoryStore();
   let h=store.get(key);
-  if(!h){ h={vals:[]}; store.set(key,h); }
+  if(!h){ h={vals:[],dropped:0}; store.set(key,h); }
   // Collapse poll RE-DELIVERY only: identical XYZ AND identical timestamp is
   // the same measurement served again by the series cache. Identical XYZ
-  // with a NEW timestamp is a genuine repeat measurement — bench-proven on
-  // a settled panel+colorimeter that a full second series run is bit-
-  // identical to the first, so timestamp-blind dedupe silently discarded
-  // the operator's 'run it twice' evidence and pinned the UI at 'pass 1'.
+  // with a NEW timestamp is a genuine repeat measurement (a settled
+  // colorimeter can repeat bit-identically).
   const lastXYZ=h.lastXYZ;
   const xyz=[X,Y,Z];
   const ts=Number(reading.timestamp)||0;
   if(lastXYZ&&lastXYZ.length===3&&lastXYZ.every((v,i)=>v===xyz[i])&&h.lastTS===ts) return;
+  // Burst boundary: another step was read since this one, or the pause was
+  // long enough for the display/meter to drift. The previous burst is
+  // discarded; its spread described a different moment.
+  const now=Date.now();
+  if(meterNoiseLastKey!==key||!(now-(h.lastAt||0)<=METER_NOISE_BURST_GAP_MS)){
+   h.vals=[];
+   h.dropped=0;
+  }
   // Sample = raw XYZ + the fields the balance re-derivation reads (IRE slot,
-  // wire code, worker target stamp). Tiny: 12 per step at most.
+  // wire code, worker target stamp).
   const sample={X:X,Y:Y,Z:Z};
   if(reading.ire!=null) sample.ire=reading.ire;
   if(reading.nominal_ire!=null) sample.nominal_ire=reading.nominal_ire;
@@ -15190,23 +15124,22 @@ function meterRecordReadingNoise(reading,step){
   h.vals.push(sample);
   h.lastXYZ=xyz;
   h.lastTS=ts;
-  if(h.vals.length>METER_NOISE_HISTORY_MAX) h.vals.shift();
-  // Keep the row's live 'N points measured' count honest as it grows.
+  h.lastAt=now;
+  meterNoiseLastKey=key;
+  // Ring buffer: once the oldest sample has rolled out, the warm-up read is
+  // already gone and no further sample is dropped (see meterStepNoiseSigma).
+  if(h.vals.length>METER_NOISE_HISTORY_MAX){ h.vals.shift(); h.dropped=(h.dropped||0)+1; }
   try{ meterUpdateNoiseFloorModeStatus(); }catch(e){}
  }catch(e){}
 }
-// Re-evaluate one stored raw sample as a PRE-GAIN perceptual L* deviation
-// under the CURRENT common reference (white reference + black floor + target
-// levels resolved live). The judgment surfaces are Perceptual-gated, so
-// rgbBalancePerceptual is exactly the quantity the flag compares against;
-// dividing its own shadow gain out keeps samples comparable across slot
-// gains (the round-6 pre-gain rule, now applied at derivation instead of
-// at record). Returns null when the current reference cannot evaluate the
-// sample (no white measured yet); sigma() then ignores that sample, so a
-// partially-available reference degrades to the typed fallback instead of
-// mixing scales. Direct call into the balance core (not meterLiveRgbData)
-// also keeps this out of the tagBalNoise -> within-noise -> floor -> sigma
-// chain: no recursion by construction.
+// Re-evaluate one stored raw sample as plotted channel deviations (value-100)
+// in the CURRENT RGB balance view under the current common reference (white
+// reference + black floor + target levels resolved live), so the measured
+// spread is in exactly the units the model band and the chart use. Returns
+// null when the current reference cannot evaluate the sample (no white
+// measured yet). Direct call into the balance dispatcher (not
+// meterLiveRgbData) keeps this out of the tagBalNoise -> band -> sigma chain:
+// no recursion by construction.
 function meterNoiseSampleDeviation(sample){
  try{
   if(!sample) return null;
@@ -15221,38 +15154,42 @@ function meterNoiseSampleDeviation(sample){
   if(sample.plot_ire!=null) rd.plot_ire=sample.plot_ire;
   if(sample.r_code!=null) rd.r_code=sample.r_code;
   if(sample.target_Yn!=null) rd.target_Yn=sample.target_Yn;
-  const bal=rgbBalancePerceptual(rd,ref,meterGreyRefMode(),black);
+  const bal=rgbBalance(rd,ref,meterGreyRefMode(),black);
   if(!bal||bal.noChroma) return null;
-  const g=(Number.isFinite(bal.gain)&&bal.gain>0)?bal.gain:1;
-  const d=[(bal.R-100)/g,(bal.G-100)/g,(bal.B-100)/g];
+  const d=[bal.R-100,bal.G-100,bal.B-100];
   return d.every(Number.isFinite)?d:null;
  }catch(e){ return null; }
 }
+// Robust σ estimate: 1.4826 x the median absolute deviation from the median
+// (equals σ for Gaussian noise; one wild read barely moves it).
+function meterRobustSigma(values){
+ const v=(values||[]).filter(Number.isFinite).slice().sort((a,b)=>a-b);
+ if(!v.length) return null;
+ const med=arr=>{ const m=arr.length>>1; return arr.length%2?arr[m]:(arr[m-1]+arr[m])/2; };
+ const center=med(v);
+ const dev=v.map(x=>Math.abs(x-center)).sort((a,b)=>a-b);
+ return 1.4826*med(dev);
+}
+// Per-channel measured σ (plotted units) for one step's current burst, or
+// null until the burst holds METER_NOISE_MIN_BURST reads. The first read of a
+// burst is the warm-up and is excluded unless the ring buffer already rolled
+// it out. Returns {sigma:[R,G,B], n} with n the samples actually used.
 function meterStepNoiseSigma(key){
  try{
   const h=key?meterNoiseHistoryStore().get(key):null;
-  if(!h||!Array.isArray(h.vals)||h.vals.length<2) return null;
-  // Derive every sample's deviation under the current common reference
-  // first (see meterNoiseSampleDeviation), THEN take the scatter: drift in
-  // the measured white/black between series runs moves all samples
-  // together, so it contributes zero fake σ.
+  if(!h||!Array.isArray(h.vals)) return null;
+  const dropped=Number(h.dropped)||0;
+  if(h.vals.length+dropped<METER_NOISE_MIN_BURST) return null;
+  const used=dropped>0?h.vals:h.vals.slice(1);
   const devs=[];
-  for(let i=0;i<h.vals.length;i++){
-   const d=meterNoiseSampleDeviation(h.vals[i]);
+  for(let i=0;i<used.length;i++){
+   const d=meterNoiseSampleDeviation(used[i]);
    if(d) devs.push(d);
   }
-  if(devs.length<2) return null;
-  const sigmas=devs[0].map((_,ci)=>{
-   const v=devs.map(d=>d[ci]).filter(Number.isFinite);
-   if(v.length<2) return 0;
-   const mean=v.reduce((a,b)=>a+b,0)/v.length;
-   return Math.sqrt(v.reduce((a,b)=>a+(b-mean)*(b-mean),0)/(v.length-1));
-  });
-  // Dominant channel σ: the noisiest channel governs the flag, because the
-  // within-noise annotation is per-channel and any channel flagged must sit
-  // inside its own scatter.
-  const dom=Math.max.apply(null,sigmas);
-  return (Number.isFinite(dom)&&dom>0)?dom:0;
+  if(devs.length<METER_NOISE_MIN_BURST-1) return null;
+  const sigma=[0,1,2].map(ci=>meterRobustSigma(devs.map(d=>d[ci])));
+  if(!sigma.every(s=>Number.isFinite(s)&&s>=0)) return null;
+  return {sigma:sigma,n:devs.length};
  }catch(e){ return null; }
 }
 // Which generic picture-settings keys represent a change to what a patch
@@ -15299,65 +15236,34 @@ function meterInvalidateStepNoise(step){
 function meterInvalidateAllStepNoise(){
  try{ meterNoiseHistoryStore().clear(); try{ meterUpdateNoiseFloorModeStatus(); }catch(e){} }catch(e){}
 }
-// The empirical floor in pre-gain L* points for a reading/step: k·σ of the
-// step's own balance scatter, capped at the control's 10-point maximum.
-// null (not a number) when there is not enough history — callers then fall
-// back to the flat operator floor, so a partially-measured series behaves
-// exactly like the old annotation instead of silently going blind. σ==0 is
-// also null: a quantized colorimeter can repeat identical readings over two
-// distinct XYZ samples near black, and a 0-wide floor would blind the
-// annotation at exactly the points where the operator needs context —
-// the typed flat value is the safer default there.
-// Same sub-resolution bound the flat control enforces (see
-// meterRgbBalanceNoiseFloor: floors < 0.01 L* render an invisible band and
-// flag points at a resolution no meter can defend). A low-noise meter with
-// two near-identical samples yields a tiny positive σ; k·σ below this bound
-// is quantization noise, not characterized scatter, so the point falls back
-// to the typed floor exactly like the σ==0 case.
-const METER_NOISE_FLOOR_MIN=0.01;
-function meterEmpiricalNoiseFloorFor(stepOrReading){
- if(meterRgbBalanceNoiseFloorMode()!=='empirical') return null;
- const sigma=meterStepNoiseSigma(meterStepNoiseKey(stepOrReading));
- if(sigma==null||sigma===0) return null;
- const floor=METER_NOISE_HISTORY_K*sigma;
- if(floor<METER_NOISE_FLOOR_MIN) return null;
- return Math.min(10,floor);
-}
-// Single definition of the EFFECTIVE pre-gain floor for one point:
-// empirical k·σ once that step has history, else the flat operator floor.
-// Every annotation site (hover, live bars, LG columns, chart band, off-scale
-// titles) and the flag itself must resolve their floor through this so the
-// band drawn and the flag computed can never disagree per point.
-function meterRgbBalanceEffectiveNoiseFloor(stepOrReading){
- const empirical=meterEmpiricalNoiseFloorFor(stepOrReading);
- if(empirical!=null) return empirical;
- return meterRgbBalanceNoiseFloor();
-}
-// Says WHERE the point's displayed floor came from. Same-number ambiguity is
-// the defect: in empirical mode a point with <2 samples silently falls back
-// to the typed constant, and the tooltip rendered "±0.30 floor" identically
-// for a measured scatter and for the operator's own guess — the operator
-// cannot tell which points the meter has actually characterized. Pure
-// (returns '' in flat mode), so the harness pins all three states.
-function meterNoiseFloorSourceNote(stepOrReading){
- if(meterRgbBalanceNoiseFloorMode()!=='empirical') return '';
- const n=(()=>{try{
-  const h=meterNoiseHistoryStore().get(meterStepNoiseKey(stepOrReading));
-  return h&&Array.isArray(h.vals)?h.vals.length:0;
- }catch(e){return 0;}})();
- if(n>=2){
-  // '2 identical readings' is not 'measured scatter': σ==0 (or a k·σ below
-  // the meter-resolution bound) falls back to the typed floor — quantization,
-  // not repeatability — so say exactly that instead of implying the point
-  // earned its own floor.
-  const sig=(()=>{try{return meterStepNoiseSigma(meterStepNoiseKey(stepOrReading));}catch(e){return null;}})();
-  if(!(sig>0)||METER_NOISE_HISTORY_K*sig<METER_NOISE_FLOOR_MIN) return ' · '+n+' near-identical readings — meter cannot resolve its noise here; using typed floor';
-  return ' · measured scatter ('+n+' readings)';
+// The ONE per-point noise half-width every surface uses (chart whiskers,
+// hover tooltip, live R/G/B bars, LG columns): k·σ of the connected meter in
+// the plotted units of the balance result `bal`, per channel. Measured mode
+// replaces a channel's model value with k·σ of the step's repeat-read burst
+// when one exists, but never goes below the model. null when the
+// annotation is Off or the result has no balance (noChroma / no basis).
+function meterRgbBalanceNoiseBand(bal,point){
+ if(!meterRgbBalanceNoiseFloorActive()) return null;
+ if(!bal||bal.noChroma||!bal.noiseBasis) return null;
+ const model=meterActiveNoiseModel();
+ const reads=meterNoiseAveragedReads(bal.noiseBasis.Y);
+ const modelNoise=meterRgbBalanceModelNoise(bal,model,reads);
+ if(!modelNoise||!modelNoise.every(v=>Number.isFinite(v)&&v>0)) return null;
+ const band={R:modelNoise[0],G:modelNoise[1],B:modelNoise[2],source:'model',
+  label:model.label,short:model.short,k:METER_NOISE_K,reads:reads,n:0,atModel:false};
+ if(meterRgbBalanceNoiseSource()==='measured'&&point){
+  const emp=meterStepNoiseSigma(meterStepNoiseKey(point));
+  if(emp&&Array.isArray(emp.sigma)){
+   const kSig=emp.sigma.map(s=>METER_NOISE_K*s);
+   band.R=Math.max(modelNoise[0],kSig[0]);
+   band.G=Math.max(modelNoise[1],kSig[1]);
+   band.B=Math.max(modelNoise[2],kSig[2]);
+   band.source='measured';
+   band.n=emp.n;
+   band.atModel=kSig.every((v,i)=>v<=modelNoise[i]);
+  }
  }
- // 1 sample is NOT 'no history': the patch has been read, it needs ONE
- // more. Same bench-confusion as the row status, per-point flavor.
- if(n===1) return ' · 1 reading so far — one more gives this point its own floor; using typed floor';
- return ' · no history at this point yet — using typed floor; re-read this patch to measure it';
+ return band;
 }
 
 function meterReadingHasChromaticity(rd){
@@ -15963,18 +15869,15 @@ function meterRgbDeltasForLive(reading,bal,includeDeltaE){
  // noise' flags; the bar renderer dims a flagged bar (0.4 alpha on canvas,
  // .45 opacity in the HTML LG columns).
  const noise=Array.isArray(bal.noise)?bal.noise:null;
- // The effective pre-gain floor for THIS point (empirical k·σ once the step
- // has repeat-reading scatter, else the flat operator number). Carried per
- // entry so every dimming surface (canvas title, LG column title) states the
- // floor it actually judged against instead of re-reading the flat field.
- const liveFloor=meterRgbBalanceEffectiveNoiseFloor(reading);
- // Where that floor came from ('' in flat mode): the dimming-title surfaces
- // append it so 'measured scatter' and 'typed fallback' read differently.
- const liveFloorNote=meterNoiseFloorSourceNote(reading);
+ // The per-point noise band (meterRgbBalanceNoiseBand, set by tagBalNoise)
+ // travels on each entry so every dimming surface (canvas title, LG column
+ // title) states the half-width it actually judged against and its source.
+ const band=bal.noiseBand||null;
+ const liveFloorNote=band?meterRgbBalanceNoiseNote(band):'';
  const entries=[
-  {key:'R',label:'R',color:'#f44',v:(bal.R!=null)?bal.R-center:null,labelV:(bal.R!=null)?(isDelta?(bal.R-center):bal.R):null,showPlus:isDelta,noise:!!(noise&&noise[0]),floor:liveFloor,floorNote:liveFloorNote},
-  {key:'G',label:'G',color:'#4caf50',v:(bal.G!=null)?bal.G-center:null,labelV:(bal.G!=null)?(isDelta?(bal.G-center):bal.G):null,showPlus:isDelta,noise:!!(noise&&noise[1]),floor:liveFloor,floorNote:liveFloorNote},
-  {key:'B',label:'B',color:'#42a5f5',v:(bal.B!=null)?bal.B-center:null,labelV:(bal.B!=null)?(isDelta?(bal.B-center):bal.B):null,showPlus:isDelta,noise:!!(noise&&noise[2]),floor:liveFloor,floorNote:liveFloorNote}
+  {key:'R',label:'R',color:'#f44',v:(bal.R!=null)?bal.R-center:null,labelV:(bal.R!=null)?(isDelta?(bal.R-center):bal.R):null,showPlus:isDelta,noise:!!(noise&&noise[0]),floor:band?band.R:0,floorNote:liveFloorNote},
+  {key:'G',label:'G',color:'#4caf50',v:(bal.G!=null)?bal.G-center:null,labelV:(bal.G!=null)?(isDelta?(bal.G-center):bal.G):null,showPlus:isDelta,noise:!!(noise&&noise[1]),floor:band?band.G:0,floorNote:liveFloorNote},
+  {key:'B',label:'B',color:'#42a5f5',v:(bal.B!=null)?bal.B-center:null,labelV:(bal.B!=null)?(isDelta?(bal.B-center):bal.B):null,showPlus:isDelta,noise:!!(noise&&noise[2]),floor:band?band.B:0,floorNote:liveFloorNote}
  ];
  if(includeDeltaE&&reading){
   let de=null;
@@ -16067,9 +15970,9 @@ function drawDeltaBarsVertical(canvasId,spec){
   if(spec&&spec.kind==='rgb'&&Array.isArray(spec.entries)){
    const flagged=spec.entries.filter(e=>e.noise&&e.v!=null);
    c.title=flagged.length
-    ? flagged.map(e=>e.label).join(', ')+' within meter noise floor (±'+meterFormatNoiseFloorValue(flagged[0].floor)+' L* pre-gain'+(flagged[0].floorNote||'')+') — noise, not a real error.'
+    ? flagged.map(e=>e.label+' ±'+meterFormatNoiseFloorValue(e.floor)).join(', ')+' within meter noise ('+(flagged[0].floorNote||'')+') — noise, not a real error.'
     : '';
-  } else if(c.title&&c.title.indexOf('within meter noise floor')>=0){
+  } else if(c.title&&c.title.indexOf('within meter noise')>=0){
    c.title='';
   }
  }catch(e){}
@@ -16357,8 +16260,8 @@ function meterApplySingleReadResult(result,requestedStep){
    // If a series is loaded and a patch is selected, store reading in series results
    if(meterSeriesSteps&&requestedStep){
     meterUpsertSeriesReading(rd,requestedStep);
-    // Feed the empirical per-point noise history (no-op unless building
-    // scatter samples; self-gated on greyscale + real measurement).
+    // Feed the measured-noise repeat-read history (self-gated on greyscale
+    // + real measurement; Measured mode uses it once a burst is long enough).
     // Recorder sites are exactly the three commit paths (here, continuous
     // read below, series poll in webui-workspace); the structural pins
     // series_poll_feeds_and_keeps_noise_scatter / run_start_keeps_noise_scatter

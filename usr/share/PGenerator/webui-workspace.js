@@ -3868,17 +3868,16 @@ function syncMeterLgRgbBusyIndicator(){
 function meterGreyTvColumnHtml(channelKey,label,color,tvValue,liveEntry,halfRange,disabled,readOnly){
 	 const delta=(liveEntry&&liveEntry.v!=null)?Number(liveEntry.v):null;
  const magnitude=(delta!=null&&halfRange>0)?Math.min(50,Math.abs(delta)/halfRange*50):0;
-	 // liveEntry.noise: deviation is inside the meter noise floor (Perceptual)
-	 // — dim the fill so it reads as "not a real error", same convention as the
-	 // canvas live-RGB bars. The dim alone is cryptic, so also carry a hover
-	 // title naming the floor: without it the faded bar looks like a render
-	 // bug. liveEntry.floor is the EFFECTIVE floor this point was judged
-	 // against (empirical k·σ once history exists, else the flat number).
+	 // liveEntry.noise: the channel sits inside its meter-noise half-width
+	 // (meterRgbBalanceNoiseBand) — dim the fill so it reads as "not a real
+	 // error", same convention as the canvas live-RGB bars, and carry a hover
+	 // title naming the half-width and its source so the faded bar never
+	 // looks like a render bug.
 	 const isNoise=!!(liveEntry&&liveEntry.noise);
 	 const noiseOpacity=isNoise?'opacity:.45;':'';
 	 // Hover explanation for a dimmed fill; plain text, no quotes introduced.
 	 const noiseTitleAttr=isNoise
-	 	 ? ' title="Deviation is within the meter noise floor (±'+meterFormatNoiseFloorValue(liveEntry.floor)+' L* pre-gain'+(liveEntry.floorNote||'')+') — noise, not a real error."'
+	 	 ? ' title="Deviation is within meter noise (±'+meterFormatNoiseFloorValue(liveEntry.floor)+', '+(liveEntry.floorNote||'')+') — noise, not a real error."'
 	 	 : '';
 	 const fillStyle=(delta==null)
 	 	  ? 'display:none;'
@@ -4315,8 +4314,8 @@ async function meterGreyAdjustCurrentStepChannel(channel,deltaStep){
 			  if(response.calibration_picture_mode) window.lgStatusState.calibrationPictureMode=response.calibration_picture_mode;
 			  }
 			  // The write changed what this patch measures: drop the step's
-			  // scatter history so the old-setting samples cannot skew the
-			  // empirical floor of the new setting (re-reads rebuild σ).
+			  // repeat-read history so old-setting samples cannot skew the
+			  // measured noise of the new setting (re-reads rebuild σ).
 			  if(typeof meterInvalidateStepNoise==='function') meterInvalidateStepNoise(targetStep);
 			  return true;
 	 }catch(e){
@@ -12772,15 +12771,13 @@ async function meterPollSeries(){
 	  }else{
 	   meterReplaceReadings(incoming,true);
 	  }
-  // Empirical noise history: a series IS a repeat-reading source — the
-  // operator's 'run the series twice' affordance only exists if each
-  // delivered measurement feeds the scatter store. The consecutive-XYZ
-  // dedupe inside the recorder collapses the per-second poll re-delivery
-  // of unchanged readings into one sample per actual measurement, while a
-  // second run's fresh meter variance records as genuine scatter.
-  // (Bench-reported defect: two full 21-pt runs left the coverage count
-  // at zero — the recorder was wired only to single-read and continuous
-  // paths, and the poll's wholesale replace wiped any history it saw.)
+  // Measured-noise history: every delivered series measurement is recorded
+  // (the recorder's XYZ+timestamp dedupe collapses the per-second poll
+  // re-delivery). A series moves to another step after each read, so each
+  // step only ever forms a one-read burst here and never sets a measured
+  // floor by itself (series-to-series spread is drift, not meter noise);
+  // the last step's read does seed the burst when the operator then
+  // re-reads that same patch.
   try{
    incoming.forEach(rd=>{ if(rd&&!rd.error&&meterReadingHasLuminance(rd)) meterRecordReadingNoise(rd,rd); });
   }catch(e){}
@@ -16199,6 +16196,55 @@ function meterGreyscaleRgbBalanceReference(gs){
  return effectiveWhiteRGB;
 }
 
+// Meter-noise error bars on the RGB balance chart: one thin whisker per
+// measured step, centred on the 100% line and spanning 100±(k·σ in plotted
+// units). Geometry comes from meterRgbBalanceNoiseWhiskers (one neutral bar,
+// or one per channel when their widths differ by a pixel or more). Drawn
+// under the traces at low alpha in theme colours; an end beyond the visible
+// axis is left open (no cap) so a clipped whisker never reads as its size.
+function meterDrawRgbBalanceNoiseWhiskers(ctx,chart,xSteps,noiseBands,yMin,yMax){
+ const span=yMax-yMin;
+ if(!(span>0)) return;
+ const toNorm=v=>(v-yMin)/span;
+ const vLo=chart.view?chart.view.y0:0, vHi=chart.view?chart.view.y1:1;
+ const pxPerUnit=chart.h/(span*Math.max(1e-9,vHi-vLo));
+ const colors={N:pgThemeColor('--chart-annotation','#aaa'),R:'#f44',G:'#4caf50',B:'#42a5f5'};
+ let anyMeasured=false,anyModel=false,first=null;
+ ctx.save();
+ ctx.beginPath();ctx.rect(chart.pad.l,chart.pad.t,chart.w,chart.h);ctx.clip();
+ ctx.lineWidth=1.5;
+ xSteps.forEach((step,idx)=>{
+  const band=noiseBands[step.ire];
+  if(!band) return;
+  if(!first) first=band;
+  if(band.source==='measured') anyMeasured=true; else anyModel=true;
+  const px=chart.toX(meterGreyCategoryChartX(xSteps,idx));
+  meterRgbBalanceNoiseWhiskers(band,pxPerUnit).forEach(w=>{
+   const hiN=toNorm(100+w.half), loN=toNorm(100-w.half);
+   const x=px+w.dx;
+   const yHi=chart.toY(hiN), yLo=chart.toY(loN);
+   ctx.globalAlpha=0.5;
+   ctx.strokeStyle=colors[w.ch]||colors.N;
+   ctx.beginPath();ctx.moveTo(x,yHi);ctx.lineTo(x,yLo);
+   if(hiN<=vHi){ ctx.moveTo(x-3,yHi);ctx.lineTo(x+3,yHi); }
+   if(loN>=vLo){ ctx.moveTo(x-3,yLo);ctx.lineTo(x+3,yLo); }
+   ctx.stroke();
+  });
+ });
+ // Small legend (top right, clear of the near-black whiskers on the left)
+ // so the bars are never an unexplained watermark.
+ if(first){
+  const src=anyMeasured?(anyModel?'measured + '+first.short+' model':'measured'):first.short+' model';
+  const text='↕ meter noise, k='+first.k+' ('+src+')';
+  ctx.globalAlpha=0.85;
+  ctx.font='9px sans-serif';
+  ctx.textAlign='right';ctx.textBaseline='alphabetic';
+  ctx.fillStyle=pgThemeColor('--chart-label','#888898');
+  ctx.fillText(text,chart.pad.l+chart.w-6,chart.pad.t+11);
+ }
+ ctx.restore();
+}
+
 function drawRGBChart(gs,allSteps,readingMap){
  const ctx=getChartCtx('chartRGB');
  if(!ctx) return;
@@ -16222,18 +16268,36 @@ function drawRGBChart(gs,allSteps,readingMap){
  // readings generation, white ref, entry count), not the formula alone —
  // see meterRgbBalancePlotKey.
  ctx.canvas._meterRgbBalancePlot={key:meterRgbBalancePlotIdentity(gs,greyMode,blackLevel,effectiveWhiteRGB),balanceByIre:balMap};
+ // Per-point meter noise (meterRgbBalanceNoiseBand): the connected meter's
+ // k·σ converted to this view's plotted units at each measured step. The
+ // band object is the same one the hover tooltip and live bars judge
+ // against, so a whisker and a 'within noise' flag can never disagree.
+ const noiseBands={};
+ if(meterRgbBalanceNoiseFloorAnnotationLive()){
+  Object.keys(balMap).forEach(ire=>{
+   const band=meterRgbBalanceNoiseBand(balMap[ire],readingMap?readingMap[ire]:null);
+   if(band) noiseBands[ire]=band;
+  });
+ }
  // Auto-scale Y axis based on actual data, but keep the chart centered on 100
  // with the conventional +/-5% minimum span in every RGB balance mode.
  const allVals=Object.values(balMap).filter(b=>b&&!b.noChroma).flatMap(b=>[b.R,b.G,b.B]);
  let yMin,yMax;
+ let halfRange=5;
  if(allVals.length>0){
   const dataMin=Math.min(...allVals),dataMax=Math.max(...allVals);
   const margin=Math.max(1,(dataMax-dataMin)*0.15);
   const needed=Math.max(100-(dataMin-margin),(dataMax+margin)-100);
-  const halfRange=Math.max(5,Math.ceil(needed));
-  yMin=100-halfRange;
-  yMax=100+halfRange;
- } else {yMin=95;yMax=105;}
+  halfRange=Math.max(5,Math.ceil(needed));
+ }
+ // Noise whiskers may widen the axis, but at most to twice the span the data
+ // itself needs: a noisy meter near black must not flatten the traces into
+ // the 100% line. Whiskers beyond the axis are clipped with open ends.
+ const bandList=Object.values(noiseBands);
+ const noiseMax=bandList.length?Math.max(...bandList.map(b=>meterRgbBalanceNoiseMax(b))):0;
+ if(noiseMax>0) halfRange=Math.max(halfRange,Math.min(Math.ceil(noiseMax*1.1),halfRange*2));
+ yMin=100-halfRange;
+ yMax=100+halfRange;
  ({min:yMin,max:yMax}=meterApplyLinearYZoom('chartRGB',yMin,yMax,100));
    const rotateX=meterGreyscaleRotateXLabels(xSteps.length);
  const chart=drawChartGrid(ctx,{
@@ -16248,84 +16312,7 @@ function drawRGBChart(gs,allSteps,readingMap){
  const refY=(100-yMin)/(yMax-yMin);
  drawDashedLine(ctx,chart,[[0,refY],[1,refY]],'#555');
  meterLivePlotPublish(ctx,chart,{steps:xSteps,target:[[0,refY],[1,refY]]});
- // Noise-floor zone: under Perceptual the 'within meter noise' threshold at
- // each IRE is that point's effective floor x its shadow gain, so the zone
- // widens toward black — from the flat operator number, or in empirical mode
- // from k·σ of the point's own repeat-reading scatter once history exists.
- // Shading it shows where the hover tooltip will say 'within meter
- // noise' before the operator has to hover. Pure annotation — plotted values
- // and the axis scale are untouched; clipping keeps it inside the plot under
- // a box-zoom.
- const noiseFloorLive=meterRgbBalanceNoiseFloorAnnotationLive();
- if(noiseFloorLive){
-  // chart.toX/toY take NORMALIZED [0,1] view coordinates (same convention as
-  // refY and the rPts/gPts/bPts points above), not data values — convert.
-  const toNorm=v=>(v-yMin)/(yMax-yMin);
-  // Segments, not one list: a point whose effective floor is 0 (empirical
-  // mode, no usable scatter, empty typed fallback) has NOTHING to annotate
-  // — connecting across it would shade a band over a point whose accessor
-  // verdict was 'off' (review #22 round 4 P2: band and per-point judgement
-  // disagreed on partially characterised series). Each contiguous run of
-  // floored points gets its own polygon; the gaps stay clear.
-  const zoneSegments=[];
-  let zoneSeg=[];
-  xSteps.forEach((step,idx)=>{
-   const bal=balMap[step.ire];
-   // Same point set as the trace: a noChroma (zero-light) step has no
-   // balance, so its noise threshold would annotate nothing.
-   if(!bal||bal.noChroma) return;
-   // Gain must come from the READING (the analysis_ire/patch stamps live on
-   // readings), same object rgbBalance and the hover tooltip divide by — a
-   // step definition can carry a different slot IRE and skew the envelope,
-   // so a point with no reading is skipped, not graded against the step.
-   const rdZone=readingMap&&readingMap[step.ire];
-   if(!rdZone) return;
-   const gain=meterPerceptualRgbBalanceGain(rdZone);
-   const dev=meterRgbBalanceEffectiveNoiseFloor(rdZone)*gain;
-   if(!(dev>0)){ if(zoneSeg.length>1) zoneSegments.push(zoneSeg); zoneSeg=[]; return; }
-   zoneSeg.push({x:meterGreyCategoryChartX(xSteps,idx),hi:toNorm(100+dev),lo:toNorm(100-dev)});
-  });
-  if(zoneSeg.length>1) zoneSegments.push(zoneSeg);
-  zoneSegments.forEach(zone=>{
-   ctx.save();
-   ctx.beginPath();ctx.rect(chart.pad.l,chart.pad.t,chart.w,chart.h);ctx.clip();
-   ctx.beginPath();
-   zone.forEach((p,i)=>{const X=chart.toX(p.x),Y=chart.toY(p.hi);if(i)ctx.lineTo(X,Y);else ctx.moveTo(X,Y);});
-   for(let i=zone.length-1;i>=0;i--)ctx.lineTo(chart.toX(zone[i].x),chart.toY(zone[i].lo));
-   ctx.closePath();
-   ctx.fillStyle='rgba(160,190,255,0.14)';
-   ctx.fill();
-   // Hairline edges so the band edge stays readable over the grid lines.
-   ctx.strokeStyle='rgba(160,190,255,0.35)';
-   ctx.lineWidth=1;
-   [ 'hi','lo' ].forEach(edge=>{
-    ctx.beginPath();
-    zone.forEach((p,i)=>{const X=chart.toX(p.x),Y=chart.toY(p[edge]);if(i)ctx.lineTo(X,Y);else ctx.moveTo(X,Y);});
-    ctx.stroke();
-   });
-   // Name the band where it is widest (the leftmost plotted step sits toward
-   // black): without this the shading reads as an unexplained watermark until
-   // the operator hovers a point. Pill style matches the EOTF '0% =' label.
-   // Text names the mode: flat mode shows the operator constant (it is the
-   // same for every point); empirical stays generic because per-point floors
-   // vary with σ and the exact number lives in each point's tooltip.
-   const zp=zone[0];
-   const zText=(meterRgbBalanceNoiseFloorMode()==='empirical')
-    ? 'noise floor'
-    : '±'+meterFormatNoiseFloorValue(meterRgbBalanceNoiseFloor())+' L* noise';
-   ctx.font='bold 9px sans-serif';
-   const zW=ctx.measureText(zText).width;
-   // Clamp keeps the whole pill inside the plot rect on both axes.
-   const zx=Math.min(chart.pad.l+chart.w-zW-6,chart.toX(zp.x)+6);
-   const zy=Math.max(chart.pad.t+10,Math.min(chart.pad.t+chart.h-6,chart.toY(zp.hi)-6));
-   ctx.fillStyle='rgba(160,190,255,0.9)';
-   ctx.fillRect(zx-3,zy-9,zW+6,12);
-   ctx.fillStyle='#1a1a22';
-   ctx.textAlign='left';ctx.textBaseline='alphabetic';
-   ctx.fillText(zText,zx,zy+1);
-   ctx.restore();
-  });
- }
+ if(Object.keys(noiseBands).length) meterDrawRgbBalanceNoiseWhiskers(ctx,chart,xSteps,noiseBands,yMin,yMax);
  const rPts=[],gPts=[],bPts=[];
  // Off-scale tracking: a clamped point must never read as "error == axis
  // limit". The marker shows DIRECTION of the overflow; hover keeps the exact
@@ -19693,27 +19680,18 @@ function chartHandleHover(e,canvasId){
  if(meterRgbBalanceFormula()==='perceptual'){
   const perceptualGain=meterPerceptualRgbBalanceGain(rd);
   if(perceptualGain>1.0005) html+='<br>Perceptual gain: '+perceptualGain.toFixed(2)+'x';
-  // Noise annotation applies at EVERY gain, including 1x at 100% IRE: an
-  // operator who selected a floor wants small deviations contextualized on
-  // all points, not just the shadow-magnified ones. Show the pre-gain L*
-  // deviation next to the flag so the operator can judge HOW deep into the
-  // noise the point sits instead of trusting the floor blindly.
-  // noChroma (zero-light) points are excluded: their 100/100/100 sentinel
-  // computes deviation 0 and would read "within meter noise" for a patch
-  // that emitted no measurable light — the chart omits the point for the
-  // same reason (PR-16 review finding).
-  // The floor is the point's EFFECTIVE floor: empirical k·σ of its own
-  // repeat-reading scatter once history exists, else the flat operator
-  // number — so the tooltip states what THIS point was judged against.
-  if(meterRgbBalanceNoiseFloorAnnotationLive()&&!bal.noChroma){
-   const pointFloor=meterRgbBalanceEffectiveNoiseFloor(rd);
-   const pg=(Number.isFinite(perceptualGain)&&perceptualGain>0)?perceptualGain:1;
-   if(pointFloor>0){
-    const parts=[['R',bal.R],['G',bal.G],['B',bal.B]]
-     .map(e=>{const d=Math.abs(e[1]-100)/pg;return (Number.isFinite(e[1])&&d<=pointFloor)?e[0]+' '+d.toFixed(2):null;})
-     .filter(Boolean);
-    if(parts.length) html+='<br><span style="opacity:.75">'+parts.join(' · ')+' L* pre-gain — within meter noise (±'+meterFormatNoiseFloorValue(pointFloor)+' floor'+meterNoiseFloorSourceNote(rd)+')</span>';
-   }
+ }
+ // Meter noise at this point, in the plotted units of the active view, from
+ // the same band the chart whisker is drawn with; channels inside it are
+ // named so the operator sees which deviations the meter cannot resolve.
+ // noChroma (zero-light) points have no band.
+ if(meterRgbBalanceNoiseFloorAnnotationLive()&&!bal.noChroma){
+  const band=meterRgbBalanceNoiseBand(bal,rd);
+  if(band){
+   const within=['R','G','B'].filter((ch,i)=>meterRgbBalanceNoiseFlags(bal,band)[i]);
+   html+='<br><span style="opacity:.75">Meter noise ±'+meterFormatNoiseFloorValue(meterRgbBalanceNoiseMax(band))
+    +' ('+meterRgbBalanceNoiseNote(band)+')'
+    +(within.length?' — '+within.join(', ')+' within noise':'')+'</span>';
   }
  }
  if(gammaAtClip) html+='<br>Gamma: at panel clip (excluded)';

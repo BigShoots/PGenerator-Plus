@@ -170,7 +170,7 @@ body.meter-stop-active.layout-desktop .desktop-sidebar{filter:grayscale(.25);opa
 [data-theme="light"] select option{background:var(--surface-field);color:var(--text-primary)}
 [data-theme="light"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
 [data-theme="light"] select,[data-theme="light"] textarea,[data-theme="light"] .meter-card-header-select,
-[data-theme="light"] .inline-select,[data-theme="light"] .noise-floor-preset,[data-theme="light"] .pat-btn,[data-theme="light"] .meter-chart-inline-input,
+[data-theme="light"] .inline-select,[data-theme="light"] .pat-btn,[data-theme="light"] .meter-chart-inline-input,
 [data-theme="light"] .meter-inline-value input{background-color:var(--surface-field)!important;color:var(--text-primary)!important}
 [data-theme="light"] input[type="checkbox"]:not(:checked):not(:indeterminate){background-color:var(--surface-field)}
 [data-theme="light"] .meter-inline-value input[type="checkbox"]:checked,[data-theme="light"] .meter-inline-value input[type="checkbox"]:indeterminate{background-color:var(--accent)!important}
@@ -351,8 +351,7 @@ body.layout-tablet .ui-choice:disabled:hover .ui-choice-description,body.layout-
  body.layout-tablet #meterDeltaEBlock > div:first-child > label,
  body.layout-tablet #meterNoiseFloorControl{flex:1 1 100%}
  body.layout-tablet #meterDeltaEBlock > div:first-child > label > select{width:62%;margin-left:auto}
- body.layout-tablet #meterNoiseFloorControl > label:first-child{flex:1 1 auto}
- body.layout-tablet #meterRgbBalanceNoiseFloor{margin-left:auto}
+ body.layout-tablet #meterNoiseFloorMode{margin-left:auto}
 }
 /* The configuration toggle sits where every other card keeps its chevron. */
 body.layout-tablet #meterCard .meter-config-toggle{margin:0 -11px 0 auto;font-size:.8rem}
