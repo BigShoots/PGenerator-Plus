@@ -65,7 +65,10 @@ SKIP: {
     die 'Missing pattern-field length guard' unless defined $checked_const;
     my ($checked_fn) = $source =~ /(^static std::string checked_field\(.*?^\}\n)/ms;
     die 'Missing checked_field() helper definition' unless defined $checked_fn;
-    my $checked = $checked_const . "\n" . $checked_fn;
+    # Numeric field parsers update() calls (comment block through the last one).
+    my ($parse_fns) = $source =~ m{(^// Numeric pattern-file fields\..*?^static bool pattern_int_fields\(.*?^\}\n)}ms;
+    die 'Missing numeric pattern-field helpers' unless defined $parse_fns;
+    my $checked = $checked_const . "\n" . $checked_fn . "\n" . $parse_fns;
     $harness =~ s{// COLOUR_SHADER_PREDICATE}{$predicate};
     $harness =~ s{// CHECKED_FIELD_HELPER}{$checked};
     $harness =~ s{// REAL_RENDERER_METHODS}{join("\n", @methods)}e;

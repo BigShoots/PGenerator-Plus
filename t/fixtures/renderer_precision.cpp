@@ -15,7 +15,8 @@ std::vector<double> clear_color, style_color;
 void ofSetColor(int r, int g, int b, int a=255) { style_color={double(r),double(g),double(b),double(a)}; }
 void ofClear(float r, float g, float b, float a) { clear_color={r/255.,g/255.,b/255.,a/255.}; }
 int ofGetWindowWidth() { return 1920; }
-int ofGetWindowHeight() { return 1080; }
+int window_height=1080;
+int ofGetWindowHeight() { return window_height; }
 struct Texture { void bind() {} void unbind() {} };
 // Pixel containers shaped like ofPixels/ofFloatPixels (only the members
 // normalizeImageSourcePixels touches: getNumChannels/getData/width/height).
@@ -159,7 +160,7 @@ int main() {
                 app.arr_source_range[0][0]=0;
                 app.setBackground(maximum,0,0);
                 double y=0.2126*maximum;
-                double ratio=range==1 ? 224./219 : 256./255;
+                double ratio=range==2 ? 256./255 : 224./219; // Default scales like Limited
                 int yy=int(std::floor(y+0.5));
                 int cb=int(std::floor(-y/1.8556*ratio+(128<<(bits-8))+0.5));
                 int cr=int(std::floor((maximum-y)/1.5748*ratio+(128<<(bits-8))+0.5));
@@ -320,6 +321,55 @@ int main() {
                 window.output_format=0;
             }
         }
+        // Every colorimetry value uploads a real matrix (an unset coeffs_num
+        // gives Y=0) and the CPU background agrees with it. Unset colorimetry
+        // follows the wire: BT.2020 in HDR10/LLDV, else BT.601 below 720 lines
+        // and BT.709 from 720. Range
+        // Default scales chroma like Limited.
+        ofxRPI4Window::is_std_DoVi=0; ofxRPI4Window::isDoVi=0; ofxRPI4Window::pgen_rq_marker=0;
+        app.arr_source_range[0][0]=0;
+        for(int height : {480,576,720,1080,2160}) for(int hdr : {0,1}) for(int col : {-1,0,1,2,3,4,5,6,7,8,9,10,11,12}) for(int range : {0,1,2}) for(int bits : {8,10}) {
+            ofxRPI4Window::isHDR=hdr; ofxRPI4Window::bit_depth=bits; window_height=height;
+            window.output_format=1; window.colorimetry=col; window.rgb_quant_range=range;
+            double kr=0.2126,kg=0.7152,kb=0.0722; // BT.709
+            bool nodata=col<=0||col>10;
+            if((nodata&&hdr)||col==9||col==10) { kr=0.2627; kg=0.6780; kb=0.0593; }
+            if(col==1||col==3||col==5||col==6||(nodata&&!hdr&&height<720)) { kr=0.299; kg=0.587; kb=0.114; }
+            double d=2*(1-kb),e=2*(1-kr);
+            shader.values.clear();
+            app.setColor(1,2,3);
+            app.shader_begin(0);
+            const auto &num=shader.values.at("coeffs_num"),&div=shader.values.at("coeffs_div");
+            auto nearv=[](double a,double b){ return std::fabs(a-b)<1e-4; };
+            require(nearv(num[0],kr)&&nearv(num[1],kg)&&nearv(num[2],kb),"wrong luma coefficients for colorimetry");
+            require(nearv(div[0],d)&&nearv(div[1],e)&&nearv(div[2],0.5),"wrong chroma divisors for colorimetry");
+            int s1=(range==2?256:224)<<(bits-8),s2=(range==2?255:219)<<(bits-8);
+            require(shader.values.at("scalar1")[0]==s1&&shader.values.at("scalar2")[0]==s2,"wrong chroma scale for range");
+            app.shader_end(0);
+            int maximum=(1<<bits)-1;
+            app.setBackground(maximum,0,0);
+            double y=kr*maximum,ratio=double(s1)/s2;
+            int yy=int(std::floor(y+0.5));
+            int cb=int(std::floor(-y/d*ratio+(128<<(bits-8))+0.5));
+            int cr=int(std::floor((maximum-y)/e*ratio+(128<<(bits-8))+0.5));
+            require(std::abs(packed(clear_color[2],maximum)-yy)<=1,"background luma disagrees with shader matrix");
+            require(std::abs(packed(clear_color[0],maximum)-std::max(0,std::min(maximum,cb)))<=1,"background Cb disagrees with shader matrix");
+            require(std::abs(packed(clear_color[1],maximum)-std::max(0,std::min(maximum,cr)))<=1,"background Cr disagrees with shader matrix");
+        }
+        // Standard DV keeps its profile-selected coefficients.
+        ofxRPI4Window::isHDR=1; ofxRPI4Window::isDoVi=1; ofxRPI4Window::is_std_DoVi=1;
+        window.output_format=0; window.colorimetry=0;
+        for(int profile : {1,2}) {
+            ofxRPI4Window::dv_profile=profile;
+            shader.values.clear();
+            app.shader_begin(0);
+            const auto &num=shader.values.at("coeffs_num"),&div=shader.values.at("coeffs_div");
+            auto nearv=[](double a,double b){ return std::fabs(a-b)<1e-4; };
+            if(profile==2) require(nearv(num[0],0.2126)&&nearv(div[0],1.8556)&&nearv(div[1],1.5748),"DV profile 2 matrix changed");
+            else require(nearv(num[0],0.2627)&&nearv(div[0],1.8814)&&nearv(div[1],1.4746),"DV profile 1 matrix changed");
+            app.shader_end(0);
+        }
+        ofxRPI4Window::isHDR=0; ofxRPI4Window::isDoVi=0; ofxRPI4Window::is_std_DoVi=0; window.colorimetry=2; window_height=1080;
         std::cout << "Real renderer paths preserve every 8/10/12-bit code and DV source inputs\n";
         return 0;
     } catch(const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }

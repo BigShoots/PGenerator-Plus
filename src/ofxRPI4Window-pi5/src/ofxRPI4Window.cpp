@@ -1357,7 +1357,8 @@ bool ofxRPI4Window::InitDRM()
 	}
 #endif	
 	// Start BiasiLinux patch for compatibility with old version
-	mode = connector->modes[0];
+	if (connector->count_modes > 0)
+		mode = connector->modes[0];
 	for (int i=0;i<connector->count_modes;i++) {
 		drmModeModeInfo *current_mode = &connector->modes[i];
 		if (current_mode->type & DRM_MODE_TYPE_USERDEF) {
@@ -1376,7 +1377,25 @@ bool ofxRPI4Window::InitDRM()
 			drmModeFreeEncoder(encoder_tmp);
 		}
 	}
-	if(ofxRPI4Window::mode_idx!= -1) mode = connector->modes[ofxRPI4Window::mode_idx];
+	/* mode_idx is an index into the connector's mode list as it was when
+	   the conf was written. The list can be shorter now (e.g. a display
+	   that answered without EDID leaves only the video= mode); indexing
+	   past it read garbage, sized the window 0x0 and killed the renderer.
+	   An out-of-range index falls back the way get_hdmi_info does for the
+	   daemon: the preferred mode, else the mode picked above. */
+	if (ofxRPI4Window::mode_idx >= 0 && ofxRPI4Window::mode_idx < connector->count_modes) {
+		mode = connector->modes[ofxRPI4Window::mode_idx];
+	} else if (ofxRPI4Window::mode_idx != -1) {
+		for (int i = 0; i < connector->count_modes; i++) {
+			if (connector->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+				mode = connector->modes[i];
+				break;
+			}
+		}
+		ofLogError() << "DRM: mode_idx " << ofxRPI4Window::mode_idx << " out of range (" << connector->count_modes
+			<< " modes); falling back to " << mode.hdisplay << "x" << mode.vdisplay;
+	}
+
 
 	//End BiasiLinux patch for compatiblity with old version
 //    ofLog() << "DRM: Current Mode Index " << ofxRPI4Window::mode_idx;
@@ -2305,7 +2324,8 @@ void ofxRPI4Window::HDRWindowSetup()
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	  if (!gbmDevice)
 	{
 		ofLogError() << "GBM: - failed to create device: " << gbmDevice; 
@@ -2579,7 +2599,8 @@ void ofxRPI4Window::Bit10_16WindowSetup()
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	  if (!gbmDevice)
 	{
 		ofLogError() << "GBM: - failed to create device: " << gbmDevice; 
@@ -2858,7 +2879,8 @@ int ret;
 		ofLogError() << "GBM: Failed to deinitialize GBM";
 	}
 	
-    gbmDevice = gbm_create_device(device);
+    if (!gbmDevice) /* one device per process; gbmClean() keeps it */
+        gbmDevice = gbm_create_device(device);
 	
 	if (!gbmDevice)
 	{
@@ -4376,10 +4398,13 @@ void ofxRPI4Window::gbmClean()
     gbm_surface_destroy(gbmSurface);
 	gbmSurface = NULL;
   }
-  if (gbmDevice != NULL) {
-  //  gbm_device_destroy(gbmDevice);
-	gbmDevice = NULL;
-  }
+  /* gbmDevice is deliberately kept for the next window setup. It owns
+     the driver screen, whose buffer cache still holds the destroyed
+     context's buffers (the textures on screen at the setup); creating a
+     new device each time and never destroying the old one stranded that
+     cache, tens of MB per in-place signal change (more at 2160p with a
+     picture on screen). Reusing it lets the driver reclaim those buffers, and the
+     EGL display looked up from it stays the same native display. */
 }
 
 

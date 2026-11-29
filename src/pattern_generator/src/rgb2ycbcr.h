@@ -65,100 +65,104 @@ public:
 	}
 };
 
+/*
+ * Y'CbCr matrix selection.
+ *
+ * The colorimetry argument is avi_info.colorimetry: the conf value (0 Default,
+ * 2 BT.709, 9 BT.2020) or, from the pattern port, a raw DRM "Colorimetry"
+ * enum value. d and e are the Cb/Cr divisors 2*(1-Kb) and 2*(1-Kr).
+ */
+struct YCbCrCoeffs
+{
+	float Kr;
+	float Kg;
+	float Kb;
+	float d;
+	float e;
+};
+
+/* True when the value names no matrix, so the AVI InfoFrame carries No Data. */
+static inline bool YCbCrColorimetryIsNoData(int colorimetry) {
+	return colorimetry <= 0 || colorimetry > 10;
+}
+
+/*
+ * The colorimetry whose matrix the encode must use. hdr_bt2020 is set when
+ * the AVI InfoFrame is forced to BT.2020 (HDR10 and low-latency DV); an unset
+ * colorimetry then follows the wire. Otherwise the sink applies the CTA-861
+ * default for No Data: BT.601 (SMPTE 170M) for SD formats, i.e. fewer than
+ * 720 active lines, BT.709 for HD and UHD. vactive <= 0 means unknown: HD.
+ */
+static inline int YCbCrEncodeColorimetry(int colorimetry, bool hdr_bt2020, int vactive) {
+	if (!YCbCrColorimetryIsNoData(colorimetry))
+		return colorimetry;
+	if (hdr_bt2020)
+		return 9;
+	return (vactive > 0 && vactive < 720) ? 1 : 2;
+}
+
+static inline YCbCrCoeffs YCbCrCoeffsForColorimetry(int colorimetry) {
+	/* 9 BT2020_RGB, 10 BT2020_YCC */
+	if (colorimetry == 9 || colorimetry == 10) {
+		YCbCrCoeffs k = { 0.2627f, 0.6780f, 0.0593f, 1.8814f, 1.4746f };
+		return k;
+	}
+	/* 1 SMPTE_170M_YCC, 3 XVYCC_601, 5 SYCC_601, 6 OPYCC_601 */
+	if (colorimetry == 1 || colorimetry == 3 || colorimetry == 5 || colorimetry == 6) {
+		YCbCrCoeffs k = { 0.299f, 0.587f, 0.114f, 1.772f, 1.402f };
+		return k;
+	}
+	/* 2 BT709_YCC, 4 XVYCC_709 and everything else */
+	YCbCrCoeffs k = { 0.2126f, 0.7152f, 0.0722f, 1.8556f, 1.5748f };
+	return k;
+}
+
+/*
+ * Chroma scale scalar1/scalar2. YCbCr over HDMI is limited range unless the
+ * range is explicitly Full (2); Default (0) is signalled as limited, so it
+ * scales like Limited (1): 224/219. Full: 256/255.
+ */
+static inline void YCbCrChromaScale(int bits, int rgb_quant_range, int &scalar1, int &scalar2) {
+	if (rgb_quant_range == 2) {
+		scalar1 = 256 << (bits - 8);
+		scalar2 = 255 << (bits - 8);
+	} else {
+		scalar1 = 224 << (bits - 8);
+		scalar2 = 219 << (bits - 8);
+	}
+}
+
 static YCbCr RGB2YCbCr(RGB rgb, int bits, int colorimetry, int rgb_quant_range) {
-	float coeffs[2][3] =
-	{
-	{ 0.2126, 0.7152, 0.0722}, 
-	{ 0.2627, 0.6780, 0.0593}, 
-	};
-	/* Full range 0-255: 256/255, Studio range: 256/219, Limited range: 224/219 */
-	// Automatic range uses the same full-range default as the shader.
-	int scalar1 = 256 << (bits - 8);
-	int scalar2 = 255 << (bits - 8);
-	int scalar_limit1 = 224 << (bits - 8);
-	int scalar_limit2 = 219 << (bits - 8);
-	int scalar_full1 = 256 << (bits - 8);
-	int scalar_full2 = 255 << (bits - 8);
+	YCbCrCoeffs k = YCbCrCoeffsForColorimetry(colorimetry);
+	/* Full range 0-255: 256/255, Limited range: 224/219 */
+	int scalar1;
+	int scalar2;
+	YCbCrChromaScale(bits, rgb_quant_range, scalar1, scalar2);
 	int offset = 128 << (bits - 8);
 	int R, G, B;
-	int idx = 0;
-	float d = 1.8556f, e = 1.5748f;
-	
+	float d = k.d, e = k.e;
+
 	// Pattern values already arrive in the active draw depth selected by BITS.
 	R = rgb.R;
 	G = rgb.G;
-	B = rgb.B;	
-//	if (bits == 8) {
-//		R = R * 0.85588235 + 16;
-//		G = G * 0.85588235 + 16;
-//		B = B * 0.85588235 + 16;
-//	} 
-//	if (bits == 10) {
-//		R = R * 0.856305 + 64;
-//		G = G * 0.856305 + 64;
-//		B = B * 0.856305 + 64;
-//	}	
-	if (rgb_quant_range == 1) {
-		scalar1=scalar_limit1;
-		scalar2=scalar_limit2;
-	}
-	if (rgb_quant_range == 2) {
-		scalar1=scalar_full1;
-		scalar2=scalar_full2;
-	}
-	if (colorimetry == 2) {
-		idx = 0;
-		d = 1.8556;
-		e = 1.5748;
-	}	
-	if (colorimetry == 9) {
-		idx = 1;
-		d = 1.8814;
-		e = 1.4746;
-	}
-	int Y = std::round((coeffs[idx][0] * R + coeffs[idx][1]* G + coeffs[idx][2] * B));
-	int Cb = std::round(((-coeffs[idx][0]/d) * R - (coeffs[idx][1]/d) * G + ((d/2)/d) * B)*scalar1/scalar2 + offset); // Chrominance Blue
-	int Cr = std::round((((e/2)/e) * R - (coeffs[idx][1]/e) * G - (coeffs[idx][2]/e) * B)*scalar1/scalar2 + offset); // Chrominance Red
+	B = rgb.B;
+	int Y = std::round((k.Kr * R + k.Kg * G + k.Kb * B));
+	int Cb = std::round(((-k.Kr/d) * R - (k.Kg/d) * G + ((d/2)/d) * B)*scalar1/scalar2 + offset); // Chrominance Blue
+	int Cr = std::round((((e/2)/e) * R - (k.Kg/e) * G - (k.Kb/e) * B)*scalar1/scalar2 + offset); // Chrominance Red
 
-	return YCbCr(Y, Cb, Cr); 
+	return YCbCr(Y, Cb, Cr);
 }
 
 static RGB YCbCrToRGB(YCbCr ycbcr, int bits, int colorimetry, int rgb_quant_range) {
-	float coeffs[2][3] =
-	{
-	{ 0.2126, 0.7152, 0.0722}, 
-	{ 0.2627, 0.6780, 0.0593}, 
-	};
-	/* Full range 0-255: 256/255, Studio range: 256/219, Limited range: 224/219 */
+	YCbCrCoeffs k = YCbCrCoeffsForColorimetry(colorimetry);
+	/* Full range 0-255: 256/255, Limited range: 224/219 */
 	int scalar1;
 	int scalar2;
-	int scalar_limit1 = 224 << (bits - 8);
-	int scalar_limit2 = 219 << (bits - 8);
-	int scalar_full1 = 256 << (bits - 8);
-	int scalar_full2 = 255 << (bits - 8);
+	YCbCrChromaScale(bits, rgb_quant_range, scalar1, scalar2);
 	int offset = 128 << (bits - 8);
-	int idx = 0;
-	float d = 1.8556f, e = 1.5748f;
-	if (rgb_quant_range == 1) {
-		scalar1=scalar_limit1;
-		scalar2=scalar_limit2;
-	}
-	if (rgb_quant_range == 2) {
-		scalar1=scalar_full1;
-		scalar2=scalar_full2;
-	}
-	if (colorimetry == 2) {
-		idx = 0;
-		d = 1.8556;
-		e = 1.5748;
-	}	
-	if (colorimetry == 9) {
-		idx = 1;
-		d = 1.8814;
-		e = 1.4746;
-	}	
+	float d = k.d, e = k.e;
 	float r = ycbcr.Y + (ycbcr.Cr - offset) * scalar2/scalar1 * e;
-	float g = ycbcr.Y + (ycbcr.Cb - offset) * scalar2/scalar1 * -coeffs[idx][2]*d/coeffs[idx][1] + (ycbcr.Cr - offset) * scalar2/scalar1 * -coeffs[idx][0]*e/coeffs[idx][1];
+	float g = ycbcr.Y + (ycbcr.Cb - offset) * scalar2/scalar1 * -k.Kb*d/k.Kg + (ycbcr.Cr - offset) * scalar2/scalar1 * -k.Kr*e/k.Kg;
 	float b = ycbcr.Y + (ycbcr.Cb - offset) * scalar2/scalar1 * d;
 
 	return RGB((int)r, (int)g, (int)b);
