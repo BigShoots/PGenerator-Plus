@@ -339,9 +339,9 @@ body.layout-tablet .ui-choice:disabled:hover .ui-choice-description,body.layout-
    left ragged edges and pushed the target rows past the card. */
 @media(max-width:700px){
  body.layout-tablet .meter-card-header-row > .meter-card-header-col{flex:1 1 100%;max-width:none}
- body.layout-tablet #meterSettingsGrid > .field{flex:1 1 calc(50% - 6px);width:auto;min-width:0}
- body.layout-tablet #meterSettingsGrid > .field-display{flex-basis:100%}
- body.layout-tablet #meterSettingsGrid > .field > select{width:100%}
+ body.layout-tablet #meterSettingsGrid{grid-template-columns:minmax(0,1fr)}
+ body.layout-tablet #meterSettingsGrid .meter-settings-group-fields > .field{flex:1 1 calc(50% - 6px);width:auto;min-width:0}
+ body.layout-tablet #meterSettingsGrid .meter-settings-group-fields > .field > select{width:100%}
  body.layout-tablet #meterSettingsGrid .meter-target-white-row,
  body.layout-tablet #meterSettingsGrid .meter-target-black-row{width:100%;flex-wrap:wrap;row-gap:6px}
  body.layout-tablet #meterSettingsGrid .meter-target-use-measured{flex-basis:100%;padding-left:120px}
