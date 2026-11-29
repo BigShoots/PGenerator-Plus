@@ -164,6 +164,9 @@ is_deeply(text_levels("sdr"),{value=>143,label=>105,black=>0},"SDR codes against
 is(text_levels("hdr10")->{value},96,"HDR10 value code is PQ 25 nits");
 is(text_levels("hlg")->{value},95,"HLG value code on a 1000-nit display");
 is_deeply(text_levels("dv","standard"),{value=>52,label=>42,black=>16},"measured Dolby Vision tunnel codes");
+is_deeply(text_levels("dv","standard","2"),{value=>52,label=>42,black=>16},"Relative mapping keeps the measured codes");
+is_deeply(text_levels("dv","standard","1"),{value=>98,label=>85,black=>16},"Absolute mapping places the text at PQ 25 / 12 nits in the limited tunnel");
+is_deeply(text_levels("dv","lldv","1"),{value=>52,label=>42,black=>16},"LLDV is not re-mapped here (the daemon passes it as hdr10)");
 
 my @draws=(0.1,0.1,0.9,0.9,0.12,0.1,0.1,0.8,0.8,0.1);
 my $positions=hop_positions(1920,1080,800,560,5,sub { @draws ? shift(@draws) : 0.5 });

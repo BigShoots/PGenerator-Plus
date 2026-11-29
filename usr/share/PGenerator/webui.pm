@@ -13245,7 +13245,7 @@ sub webui_idle_card_pattern (@) {
  my $started=&webui_idle_card_now();
  &webui_idle_card_cleanup();
  my $model=&webui_idle_card_model();
- my $levels=PGIdleCard::text_levels($signal_mode,&pg_dv_transport_mode());
+ my $levels=PGIdleCard::text_levels($signal_mode,&pg_dv_transport_mode(),$pgenerator_conf{"dv_map_mode"});
  my $scale=$h/1080;
  $scale=0.5 if($scale < 0.5);
  $scale=2.5 if($scale > 2.5);

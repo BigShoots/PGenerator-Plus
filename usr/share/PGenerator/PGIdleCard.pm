@@ -474,10 +474,18 @@ sub _hlg_code_for_nits {
 # 8-bit PNG codes (full-range normalised) for value text, label text and the
 # card's own black for the signal mode in use.
 sub text_levels {
- my ($mode,$transport)=@_;
+ my ($mode,$transport,$dv_map_mode)=@_;
  $mode=lc($mode||"sdr");
  if($mode eq "dv") {
-  my $levels=$DV_LEVELS{(($transport||"") eq "lldv") ? "lldv" : "standard"};
+  my $lldv=(($transport||"") eq "lldv");
+  # The measured codes hold for Relative mapping. Absolute (Mastering)
+  # mapping reads the tunnel's limited-range luma as PQ, where code 52 is
+  # only about 1.3 nits, so place the text at its PQ level instead.
+  if(!$lldv && defined($dv_map_mode) && $dv_map_mode eq "1") {
+   my $tunnel=sub { return int(16+pq_encode_normalized(shift)*219+0.5); };
+   return {value=>$tunnel->($VALUE_NITS),label=>$tunnel->($LABEL_NITS),black=>16};
+  }
+  my $levels=$DV_LEVELS{$lldv ? "lldv" : "standard"};
   return {%$levels};
  }
  my $code=sub {
