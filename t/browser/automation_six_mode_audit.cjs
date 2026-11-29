@@ -46,7 +46,7 @@ const [base,runId,evidence]=process.argv.slice(2);assert.ok(base&&runId&&evidenc
   await page.waitForFunction(()=>pgAutomation.jobViews.live?.index===0&&pgAutomation.jobViews.live?.data?.item_number===0&&!pgAutomation.reportBusy,{timeout:60000});
   assert.equal(await page.evaluate(()=>pgAutomation.followLive),false);
   assert.ok(await page.$$eval('#pgAutomationLiveDetail img',imgs=>imgs.length)>0,'completed job has saved graphs');
-  assert.equal(await page.$eval('#pgAutomationLiveDetail [data-job-toggles]',e=>e.textContent.includes('Before')),false,'no invented before when pre-readings disabled');
+  assert.equal(await page.$eval('#pgAutomationLiveDetail [data-job-toggles] .auto-job-controls',e=>e.textContent.includes('Before')),false,'no invented before when pre-readings disabled');
   const checks=await page.evaluate(()=>pgAutomation.jobViews.live.data.checks.length);
   assert.ok(checks>0,'completed job retains setting verification');
   await page.screenshot({path:path.join(evidence,'six-mode-completed-job-audit.png')});

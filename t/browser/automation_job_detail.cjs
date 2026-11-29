@@ -26,7 +26,7 @@ const root=path.resolve(__dirname,'../..');
   await page.click('#pgAutomationLive [data-job-index="0"]');
   await page.waitForFunction(()=>pgAutomation.jobViews.live?.data?.item.name==='Job 0');
   assert.equal(await page.evaluate(()=>pgAutomation.followLive),false,'click pins prior job');
-  assert.equal(await page.$eval('[data-job-toggles]',e=>e.textContent.includes('Before')),false,'no before toggle without before data');
+  assert.equal(await page.$eval('[data-job-toggles] .auto-job-controls',e=>e.textContent.includes('Before')),false,'no before toggle without before data');
   await page.evaluate(()=>pgAutomationRenderLiveRun(pgAutomation.current.run));
   assert.equal(await page.evaluate(()=>pgAutomation.jobViews.live.index),0,'poll does not steal selection');
   await page.evaluate(()=>{pgAutomation.current.run.active_item=0;pgAutomationRenderLiveRun(pgAutomation.current.run);});

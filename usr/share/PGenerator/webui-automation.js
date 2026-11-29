@@ -725,6 +725,7 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('ApplyAll').disabled=!cal;
  pgAutomationEl('QualitySection').style.display=post?'':'none';
  pgAutomationEl('Sweeps').style.display=post||pgAutomationChecked('Pre')?'':'none';
+ pgAutomationUpdateReadingsHint();
  pgAutomationEl('PanelTarget').disabled=!sdr||!cal;
  pgAutomationEl('PanelTargetRadio').disabled=pgAutomation.planPending||!!pgAutomation.planError||!!pgAutomation.settingsPlan&&!pgAutomation.settingsPlan.panel_light?.target_available;
  pgAutomationEl('PanelPolicy').querySelector('option[value="target"]').disabled=signal!=='sdr'||!cal;
@@ -751,6 +752,12 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('LuminanceHelp').textContent=!cal?'Only fixed TV controls are applied; no luminance-target loop is run.':sdr?(target?'Adjusts panel light to this setup target, then captures the actual 100% white. ':'Keeps this fixed control value, then measures its actual 100% white. ')+'Like the manual wizard, the setup white sets the 1D reference and SDR headroom. The final calibrated white can be lower (the wizard notes roughly 15%); this is not a guaranteed post-cal luminance target.':'Fixed panel light is preserved through calibration. HDR10 and Dolby Vision skip the SDR luminance loop and use the measured native peak.';
  const method=pgAutomationValue('Method','hybrid3');
  pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?'Matrix 3D LUT profiling and 33³ upload, followed by the HDR tone-mapping handoff.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a 33³ TV LUT upload.');
+}
+// Before/after comparisons stay opt-in (each stage adds sweeps), so point
+// users at the stages when neither is ticked.
+function pgAutomationUpdateReadingsHint(){
+ const hint=pgAutomationEl('ReadingsHint');
+ if(hint)hint.style.display=pgAutomationChecked('Pre')||pgAutomationChecked('Post')?'none':'';
 }
 function pgAutomationNumber(id,fallback,min,max){
  const value=Number(pgAutomationValue(id,fallback));
@@ -2185,10 +2192,20 @@ async function pgAutomationFetchJob(view,state){
    +'<label><input type="checkbox" '+(state.showAfter?'checked':'')+' onchange="pgAutomationGraphToggle(\''+view+'\',\'showAfter\',this.checked)"> '+(/^complete/.test(item.status||'')?'Final':'Latest / after')+'</label>'
    +'<span class="auto-controls-gap" aria-hidden="true"></span>'
    +'<button class="btn btn-sm btn-secondary" type="button" title="Open every section. Charts keep their own state." onclick="pgAutomationExpandAll(\''+view+'\',true)">Expand all</button>'
-   +'<button class="btn btn-sm btn-secondary" type="button" title="Close every section and chart." onclick="pgAutomationExpandAll(\''+view+'\',false)">Collapse all</button></div>';
+   +'<button class="btn btn-sm btn-secondary" type="button" title="Close every section and chart." onclick="pgAutomationExpandAll(\''+view+'\',false)">Collapse all</button></div>'
+   +pgAutomationBeforeAfterNote(item,data,state.settled);
   await pgAutomationRenderJobGraphs(view,state);
  }catch(e){if(pgAutomation.jobViews[view]===state)pgAutomationJobTarget(view).querySelector('[data-job-error]').textContent=state.data?'Unable to refresh job details: '+e.message+'. Any displayed results are the last received, not confirmed current.':'Unable to load job details: '+e.message+'. No measurements have been loaded for this job. The next status check will retry.';}
  finally{state.loading=false;}
+}
+// A finished job that ran neither readings stage has no Before/After to
+// compare; say where those sweeps are enabled.
+function pgAutomationBeforeAfterNote(item,data,settled){
+ if(!settled)return '';
+ const stages=item?.stages||{};
+ if(pgAutomationStageEnabled(stages,'pre_readings')||pgAutomationStageEnabled(stages,'post_readings'))return '';
+ if((data?.snapshots||[]).some(s=>(s.phase==='pre'||s.phase==='post')&&s.snapshot?.readings?.length))return '';
+ return '<p class="auto-muted" data-before-after-note>No before/after readings for this job. Tick Before Readings and/or After Readings on the job to capture before/after sweeps.</p>';
 }
 function pgAutomationApplyAllNote(item){
  const apply=item?.['apply-all'];

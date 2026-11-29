@@ -272,6 +272,7 @@
     <div class="auto-stage"><label><strong><input id="pgAutomationCal" type="checkbox" onchange="pgAutomationUpdateEditor()">AutoCal</strong></label><span class="auto-muted">Greyscale, then a 3D LUT or Dolby Vision panel profile.</span><label class="meter-toggle" style="margin-top:10px"><input id="pgAutomationApplyAll" type="checkbox">Apply to All Inputs</label></div>
     <label class="auto-stage"><strong><input id="pgAutomationPost" type="checkbox" onchange="pgAutomationUpdateEditor()">After Readings</strong><span class="auto-muted">Measure the final result and check quality limits.</span></label>
    </div>
+   <p id="pgAutomationReadingsHint" class="auto-muted" style="display:none">Tick Before Readings and/or After Readings to compare the display before and after calibration (each adds measurement sweeps).</p>
    <details id="pgAutomationSweeps"><summary>Measurement Sweeps</summary><table><thead><tr><th>Sweep</th><th>Before</th><th>After</th></tr></thead><tbody>
     <tr><td>Greyscale · 21 points</td><td><input id="pgAutomationSeriesGrey" type="checkbox" aria-label="Before greyscale"></td><td><input id="pgAutomationPostSeriesGrey" type="checkbox" aria-label="After greyscale"></td></tr>
     <tr><td>ColorChecker · 30 patches</td><td><input id="pgAutomationSeriesColors" type="checkbox" aria-label="Before ColorChecker"></td><td><input id="pgAutomationPostSeriesColors" type="checkbox" aria-label="After ColorChecker"></td></tr>
