@@ -33,6 +33,61 @@ sub write_file(@) {
 }
 
 ###############################################
+#        Locked Atomic Update Function        #
+###############################################
+# Read-modify-write $file as one step against every other caller of this
+# function. $edit gets the current content ("" if the file is missing) and
+# returns the new content, or undef to leave the file alone. Writers are
+# separate processes (each privileged command is its own run), so:
+#  - an exclusive flock on "$file.lock" (a file nobody deletes) covers the
+#    whole read-change-write, otherwise two writers read the same text and
+#    the later rename drops the other's change;
+#  - the staging file is unique per process, so one writer can never rename
+#    another's half-written file into place;
+#  - nothing is renamed over $file unless the new text was written and
+#    flushed completely (a full disk must not leave an empty conf behind).
+# The lock wait is bounded by $timeout seconds. Returns 1 on success.
+sub locked_file_update(@) {
+ my ($file,$timeout,$edit)=@_;
+ require Fcntl;
+ require IO::Handle;
+ my $lock;
+ return 0 if(!open($lock,'>>',"$file.lock"));
+ my $deadline=time()+$timeout;
+ while(!flock($lock,Fcntl::LOCK_EX()|Fcntl::LOCK_NB())) {
+  if(time() >= $deadline) {
+   close($lock);
+   return 0;
+  }
+  select(undef,undef,undef,0.05);
+ }
+ my $old="";
+ if(open(my $in,'<',$file)) {
+  local $/;
+  $old=<$in>;
+  close($in);
+  $old="" if(!defined $old);
+ }
+ my $new=$edit->($old);
+ if(!defined $new) {
+  close($lock);
+  return 1;
+ }
+ my $tmp="$file.tmp.$$";
+ my $ok=0;
+ if(open(my $out,'>',$tmp)) {
+  $ok=(print $out $new) ? 1 : 0;
+  $ok=0 if($ok && !$out->flush());
+  $ok=0 if($ok && !$out->sync());
+  $ok=0 if(!close($out));
+ }
+ $ok=0 if($ok && !rename($tmp,$file));
+ unlink($tmp) if(!$ok);
+ close($lock);
+ return $ok;
+}
+
+###############################################
 #         Read From File File Function        #
 ###############################################
 sub read_from_file(@) {
