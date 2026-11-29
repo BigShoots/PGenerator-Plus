@@ -1,0 +1,10 @@
+use strict;
+use warnings;
+use FindBin qw($Bin);
+use Test::More;
+my $node=`sh -c 'command -v node || command -v nodejs' 2>/dev/null`;chomp $node;
+plan skip_all=>'Node is not installed' if !$node;
+my $output=`"$node" "$Bin/js/hlg_bt2100_targets.js" 2>&1`;
+is($?,0,'HLG greyscale targets follow ITU-R BT.2100') or diag $output;
+like($output,qr/^PASS HLG BT\.2100/,'BT.2100 HLG anchors exercised');
+done_testing();

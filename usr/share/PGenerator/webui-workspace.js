@@ -1617,7 +1617,7 @@ function meterHasSavedMeasuredBlack(){
    return true;
   }
   const list=Array.isArray(meterReadings)?meterReadings:[];
-  return list.some(r=>r&&Math.abs(Number(r.ire||0))<0.05
+  return list.some(r=>r&&Math.abs(Number(r.ire||0))<0.05&&!meterReadingIsSaturationStep(r)
    &&(r.luminance!=null||r.Y!=null)&&!r.error);
  }catch(e){}
  return false;
@@ -1631,7 +1631,7 @@ function meterSavedMeasuredBlackReading(){
    return meterSeriesBaselineBlack;
   }
   const list=Array.isArray(meterReadings)?meterReadings:[];
-  return list.find(r=>r&&Math.abs(Number(r.ire||0))<0.05
+  return list.find(r=>r&&Math.abs(Number(r.ire||0))<0.05&&!meterReadingIsSaturationStep(r)
    &&(r.luminance!=null||r.Y!=null)&&!r.error&&!r.synthetic_target)||null;
  }catch(e){}
  return null;
@@ -1773,7 +1773,7 @@ function meterColorSelectionRunStepsWithMeasuredEndpoints(steps,opts){
   if(!step) return false;
   const name=String(step.name||'').toLowerCase();
   if(name==='black'||name==='0% black'||name==='0%') return true;
-  return Math.abs(Number(step.ire||0))<0.05
+  return Math.abs(Number(step.ire||0))<0.05&&!meterReadingIsSaturationStep(step)
    &&Number(step.r)===Number(step.g)&&Number(step.g)===Number(step.b);
  };
  const pool=Array.isArray(meterSeriesSteps)?meterSeriesSteps:[];
@@ -4792,7 +4792,7 @@ function meterAutoCalSummaryRows(status){
  return meterAutoCalResultRows(status).filter(row=>{
   const ire=Number(row.ire);
   const rd=row.reading||{};
-  return !(rd.autocal_white_reference||rd.autocal_reference_only||(Number.isFinite(ire)&&Math.abs(ire-100)<0.001));
+  return !(rd.autocal_white_reference||rd.autocal_reference_only||(Number.isFinite(ire)&&Math.abs(ire-100)<0.001)||meterReadingIsBlackStep(rd));
  });
 }
 
@@ -16517,14 +16517,20 @@ function drawEOTFChart(gs,allSteps,readingMap){
  ctx.fillText('Measured max: '+measuredMax.toFixed(1)+' cd/m\u00B2',ctx.w-chart.pad.r,chart.pad.t-8);
 }
 
-function meterDrawDeltaSummary(ctx,chart,values){
+function meterDrawDeltaSummary(ctx,chart,values,note){
  const vals=(values||[]).filter(v=>Number.isFinite(v));
  if(!vals.length) return;
  const avg=vals.reduce((s,v)=>s+v,0)/vals.length;
  const min=Math.min(...vals);
  const max=Math.max(...vals);
  ctx.fillStyle=pgThemeColor('--chart-annotation','#888');ctx.font='11px sans-serif';ctx.textAlign='right';
- ctx.fillText('Min: '+min.toFixed(2)+'  Avg: '+avg.toFixed(2)+'  Max: '+max.toFixed(2),chart.pad.l+chart.w,chart.pad.t-4);
+ ctx.fillText('Min: '+min.toFixed(2)+'  Avg: '+avg.toFixed(2)+'  Max: '+max.toFixed(2)+(note?'  '+note:''),chart.pad.l+chart.w,chart.pad.t-4);
+}
+
+// Greyscale charts summarise every lit step; the 0% bar is still drawn.
+function meterDrawGreyDeltaSummary(ctx,chart,deMap){
+ const counted=meterGreySummaryDeltas(deMap);
+ meterDrawDeltaSummary(ctx,chart,counted,counted.length<Object.keys(deMap||{}).length?'excl. 0%':'');
 }
 
 function drawGammaChart(gs,allSteps,readingMap){
@@ -16737,7 +16743,7 @@ function drawDeltaEChart(gs,allSteps,readingMap,rawGs){
  ctx.restore();
  meterChartFocusApply(ctx,chart,xSteps,[]);
  // Average dE line
- meterDrawDeltaSummary(ctx,chart,deValues);
+ meterDrawGreyDeltaSummary(ctx,chart,deMap);
  // White point info (CCT, Δxy from D65)
  if(whiteR&&whiteR.x>0&&whiteR.y>0){
   const wp=meterTargetWhitePoint();
@@ -16825,7 +16831,7 @@ function drawDeltaE2000Chart(gs,allSteps,readingMap){
   }
  });
  meterChartFocusApply(ctx,chart,xSteps,[]);
- meterDrawDeltaSummary(ctx,chart,deValues);
+ meterDrawGreyDeltaSummary(ctx,chart,deMap);
 }
 
 function drawDeltaE2000Preset(gsSteps){
@@ -17364,7 +17370,7 @@ function meterCieMbContentBounds(){
  try{
   if(typeof meterSeriesSteps!=='undefined'&&Array.isArray(meterSeriesSteps)){
    meterSeriesSteps.forEach(st=>{
-    const declared=meterCieDeclaredMbTargetCoord(st);
+    const declared=meterCieStampedMbTargetCoord(st);
     if(declared) addCoord(declared);
     else if(st&&Number(st.target_x)>0&&Number(st.target_y)>0) add(Number(st.target_x),Number(st.target_y));
    });
@@ -17400,7 +17406,7 @@ function meterCie2dWorld(){
   };
   try{
    (Array.isArray(meterSeriesSteps)?meterSeriesSteps:[]).forEach(st=>{
-    add(meterCieDeclaredMbTargetCoord(st));
+    add(meterCieStampedMbTargetCoord(st));
    });
    (Array.isArray(meterReadings)?meterReadings:[]).forEach(rd=>{
     if(rd&&Number(rd.x)>0&&Number(rd.y)>0) add(meterCieChartCoordFromXYZ(meterReadingXYZ(rd)));
@@ -17580,7 +17586,7 @@ function meterCieMbHueCirclePresentationRatio(){
  const steps=(typeof meterSeriesSteps!=='undefined'&&Array.isArray(meterSeriesSteps))?meterSeriesSteps:[];
  const coord=step=>{
   if(!step) return null;
-  const declared=meterCieDeclaredMbTargetCoord(step);
+  const declared=meterCieStampedMbTargetCoord(step);
   return declared&&Number.isFinite(declared.x)&&Number.isFinite(declared.y)?declared:null;
  };
  const neutral=steps.find(step=>/^MB Neutral$/i.test(String(step&&step.name||'')));
@@ -19880,7 +19886,7 @@ function meterReportChartFigures(){
     ['R','G','B'].forEach(ch=>{const dev=Math.abs((bal[ch]||0)-100);if(Number.isFinite(dev))maxDev=maxDev==null?dev:Math.max(maxDev,dev);});
    }
    if(!meterGammaExcludedAtClip(rd.ire,clipOnset)){
-    const g=effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,rd.ire);
+    const g=effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,meterPrintedGammaIre(rd,rd.ire));
     if(g!=null&&isFinite(g)){gammaSum+=g;gammaCount++;}
    }
   });
@@ -19917,13 +19923,14 @@ function meterBuildReportSummaryCards(){
   const peak=white?(white.luminance||white.Y||0):0;
   const black=meterChartBlackLevel(rawGs);
   let deVals=[];
+  const counted=gs.filter(rd=>!meterReadingIsBlackStep(rd));
   if(white&&(white.Y||white.luminance)>0){
-    deVals=gs.map(rd=>meterColorDeltaE2000(rd,meterGreyRefMode(),meterDeltaEForm(),meterGrayWorldWeight())).filter(v=>isFinite(v));
+    deVals=counted.map(rd=>meterColorDeltaE2000(rd,meterGreyRefMode(),meterDeltaEForm(),meterGrayWorldWeight())).filter(v=>isFinite(v));
   }
-  const avgDe=deVals.length?(deVals.reduce((s,v)=>s+v,0)/deVals.length):0;
+  const avgDe=deVals.length?(deVals.reduce((s,v)=>s+v,0)/deVals.length):NaN;
   const avgCct=gs.filter(r=>r.cct).length?(gs.filter(r=>r.cct).reduce((s,r)=>s+(r.cct||0),0)/gs.filter(r=>r.cct).length):null;
   cards=[
-   {label:'Average '+meterDeltaEFormLabel(),value:isFinite(avgDe)?avgDe.toFixed(2):'--'},
+   {label:'Average '+meterDeltaEFormLabel()+(counted.length<gs.length?' (excl. 0%)':''),value:isFinite(avgDe)?avgDe.toFixed(2):'--'},
    {label:'Peak Luminance',value:isFinite(peak)?peak.toFixed(1)+' cd/m²':'--'},
    {label:'Black Level',value:isFinite(black)?black.toFixed(3)+' cd/m²':'--'},
     {label:'Contrast Ratio',value:meterFormatContrastRatio(meterMeasuredContrastRatio(rawGs))},
@@ -19994,7 +20001,7 @@ function meterBuildGreyscaleReportTable(){
  gs.forEach(rd=>{
   const bal=white?rgbBalance(rd,white,greyMode,Lb):{R:100,G:100,B:100};
   const atClip=meterGammaExcludedAtClip(rd.ire,clipOnset);
-  const gamma=atClip?null:effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,rd.ire);
+  const gamma=atClip?null:effectiveGamma(rd.luminance,white?(white.Y||white.luminance||rd.Y):rd.Y,meterPrintedGammaIre(rd,rd.ire));
   let de='--';
   // Do not force 0.00 for a Y=0 reading: meterColorDeltaE2000 scores a
   // measured black against a lit target itself (still 0 against a black
@@ -20711,7 +20718,7 @@ function meterExportCSV(){
    }
   }
   const ire=csvIre(rd);
-  const g=(colorSeries||meterGammaExcludedAtClip(ire,csvClipOnset))?null:effectiveGamma(rd.luminance,Lw,ire);
+  const g=(colorSeries||meterGammaExcludedAtClip(ire,csvClipOnset))?null:effectiveGamma(rd.luminance,Lw,meterPrintedGammaIre(rd,ire));
   // Reuse the exact RGB analysis shown by the live WebUI so neutral color
   // patches export the same 100-centered greyscale balance as the chart.
   const bal=whiteR?(colorSeries?meterLiveRgbData(rd):rgbBalance(rd,whiteR,greyMode,Lb)):{R:100,G:100,B:100};

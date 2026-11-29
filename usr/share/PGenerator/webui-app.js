@@ -5061,7 +5061,41 @@ function meterReadingGammaAnalysisIre(reading){
   }
   if(analysis!=null) return analysis;
  }
- return meterReadingAnalysisIre(reading);
+ const analysis=meterReadingAnalysisIre(reading);
+ // SDR greyscale: measure against the signal that was actually sent, which
+ // is what the target line uses (meterGreyTargetSignal decodes the code).
+ // On the nominal slot a display exactly on a 2.2 target read 2.186 at
+ // 8-bit Limited 50%, because code 126 is 50.228% and not 50%. Explicitly
+ // stamped readings, custom greyscale (meterGreyTargetSignal returns its
+ // stimulus) and headroom/LG-scale runs keep the slot.
+ if(analysis>0&&reading.analysis_ire==null&&reading.target_ire==null
+    &&meterReadingIsGreyscale(reading)&&!meterGammaHasHeadroomAnchor()&&!meterGammaRunHasLgCodeScale()){
+  const signal=meterGreyTargetSignal(analysis,reading.r_code!=null?reading.r_code:reading.r);
+  // Quantisation and 8-to-10-bit reconciliation move a code at most about
+  // 0.5% from its slot. Anything further is a code on a different scale
+  // (e.g. 10-bit codes read back at 8 bit after a depth change), where the
+  // slot is the better estimate.
+  if(signal>0&&Math.abs(signal*100-analysis)<=0.5) return signal*100;
+ }
+ return analysis;
+}
+
+// LG AutoCal 26 / LG 21-point runs decode their codes on their own scale
+// (legal 109, or 16..255), which only matches that run's target line, and
+// their 105/109 steps arrive last. Their measured gamma stays on the slot so
+// it does not jump when those steps land.
+function meterGammaRunHasLgCodeScale(){
+ const context=(typeof meterActiveCalibrationTargetContext!=='undefined')?meterActiveCalibrationTargetContext:null;
+ if(context) return context.caller_policy==='browser_chart'
+  &&(context.headroom_strategy==='extended_sdr'||context.headroom_strategy==='lg_sdr26_ladder');
+ return typeof meterGreyAllowsHeadroomTargets==='function'&&!!meterGreyAllowsHeadroomTargets();
+}
+
+// The signal level a printed (report / CSV) gamma divides by. SDR follows the
+// chart; HDR keeps the nominal level it has always printed.
+function meterPrintedGammaIre(reading,nominal){
+ if(meterChartIsDv()||meterChartIsHdr()||meterChartIsHlg()) return nominal;
+ return meterReadingGammaAnalysisIre(reading)||nominal;
 }
 
 function meterGreyChartStimulusIre(item){
@@ -5250,11 +5284,21 @@ function meterReadingMatchesStepList(reading,type,steps){
 }
 
 function meterReadingIsBlackStep(reading){
- if(!reading) return false;
- const ire=Number(reading.ire);
- if(Number.isFinite(ire)) return Math.abs(ire)<=0.05;
+ if(!reading||meterReadingIsSaturationStep(reading)) return false;
+ // Same level fallback as the greyscale charts: an empty ire is not 0.
+ const level=[reading.ire,reading.plot_ire,reading.stimulus].find(v=>v!=null&&v!=='');
+ const ire=Number(level);
+ if(level!=null&&Number.isFinite(ire)) return Math.abs(ire)<=0.05;
  const name=String(reading.name||'').trim().toLowerCase();
  return name==='0%'||name==='black';
+}
+
+// Greyscale Delta E summaries (average / maximum) leave out the 0% step: at
+// black the error is meter noise rather than grey balance, and a single 0%
+// read could move a series average from 0.25 to almost 2. deMap maps a
+// chart's level keys to their Delta E.
+function meterGreySummaryDeltas(deMap){
+ return Object.keys(deMap||{}).filter(ire=>!meterReadingIsBlackStep({ire:ire})).map(ire=>deMap[ire]);
 }
 
 function meterReadingsWouldRecoverAsBlackOnly(readings,type,steps){
@@ -7583,6 +7627,24 @@ function meterDisplayIsOled(){
  return dt.indexOf('oled')!==-1;
 }
 
+// A saturation step at 0% ("Red 0%") is a neutral patch whose IRE field holds
+// the saturation, not the signal level: in an HCFR-style sweep it is a mid
+// grey. It must never be mistaken for a measured black. Only a patch of that
+// name actually sent on the black code (e.g. in a custom series) is one.
+function meterReadingIsSaturationStep(reading){
+ if(!reading||!meterParseSaturationReading(reading)) return false;
+ const code=(reading.r_code!=null)?reading.r_code:reading.r;
+ if(code==null||code==='') return true;
+ return !(Number(code)<=meterColorTargetCodeRange().min);
+}
+
+// Saved series and snapshots made before the check above may carry such a
+// step as their black; drop it so the next run measures a real one.
+function meterRestoredBlackBaseline(black){
+ if(!black||meterReadingIsSaturationStep(black)) return null;
+ return JSON.parse(JSON.stringify(black));
+}
+
 // Infer chart black level. On OLED, true black can time out and be missing;
 // use only true 0% greyscale reading (or 0 fallback) in every mode.
 function meterChartBlackLevel(readings){
@@ -7604,7 +7666,7 @@ function meterChartBlackLevel(readings){
  // lifted target against a measured 0.000 (Y error -100%, dE ITP ~18 at 0%).
  // The server stamp below now only covers the window before the 0% reading
  // lands, which is early -- the ladder measures 0% second, after 100%.
- const measuredBlack=gs.filter(r=>(r.ire||0)===0&&Number.isFinite(Number(r.luminance))&&Number(r.luminance)>=0)
+ const measuredBlack=gs.filter(r=>(r.ire||0)===0&&!meterReadingIsSaturationStep(r)&&Number.isFinite(Number(r.luminance))&&Number(r.luminance)>=0)
   .map(r=>Number(r.luminance));
  if(measuredBlack.length>0) return Math.min(...measuredBlack);
  // A new colour series normally does not contain a black patch. Retain the
@@ -7623,7 +7685,7 @@ function meterChartBlackLevel(readings){
  if(stamped.length>0) return Math.min(...stamped);
  if(meterDisplayIsOled()) return 0;
  if(!meterChartIsHdr()) return 0;
- const nearBlack=gs.filter(r=>(r.ire||0)<=5).map(r=>r.luminance||0);
+ const nearBlack=gs.filter(r=>(r.ire||0)<=5&&!meterReadingIsSaturationStep(r)).map(r=>r.luminance||0);
  return nearBlack.length>0?Math.min(...nearBlack):0;
 }
 
@@ -8295,6 +8357,7 @@ function meterGreyChartTargetXYZForReading(reading){
   if(Number.isFinite(mY) && mY>0) return {X:wp.X*mY,Y:mY,Z:wp.Z*mY};
   return {X:0,Y:0,Z:0};
  }
+ if(reading&&reading._hcfr_sdr_target) return reading._hcfr_sdr_target;
  let refWhite=null;
  try{ refWhite=meterGreyscaleChartWhiteReference(meterReadings); }catch(e){}
  const refY=refWhite?meterReadingLuminanceNits(refWhite):null;
@@ -8327,6 +8390,73 @@ function meterGreyChartTargetXYZForReading(reading){
  return {X:wp.X*Y,Y:Y,Z:wp.Z*Y};
 }
 
+// BT.1886 (Annex 1) is applied to each channel, so the black floor adds light
+// only through the channels a patch leaves dark. Lifting a chromatic patch
+// like a grey of the same luminance (meterGreyscaleTargetYFromYn) put a
+// primary well above what its codes produce: Blue 100% on a sweep at white
+// 100 / black 0.05 targeted 4.8 cd/m2 where per-channel BT.1886 gives 3.8.
+// Chromatic steps (other than the HCFR sweep, handled separately) stamp a
+// power-law Yn = signal^2.4, so each channel's signal is recovered from the
+// stamped xyY. Channels are taken relative to the Target White so a patch on
+// the white axis is lifted exactly like the greyscale.
+// Returns the XYZ that black adds on top of the black-0 target, which keeps
+// the target continuous at black 0 and leaves its authored xy and Y there;
+// null when black plays no part (HDR, non-BT.1886, no measured black).
+function meterBt1886ChromaticLiftXYZ(x,y,Yn,white,black){
+ if(meterChartIsHdr()||!(black>0)||!(white>black)) return null;
+ if(meterGreyChartTargetGammaSelection()!=='bt1886') return null;
+ if(!(y>0)||!(Yn>0)) return null;
+ const gamut=meterAnalysisGamut();
+ const wp=meterTargetWhitePoint();
+ const wpRgb=xyzToLinRgb(wp.X/wp.Y,1,wp.Z/wp.Y,gamut.xyzToRgb);
+ const unit=wpRgb.every(v=>v>0)?wpRgb:[1,1,1];
+ const lift=xyzToLinRgb(x/y*Yn,Yn,(1-x-y)/y*Yn,gamut.xyzToRgb).map((v,i)=>{
+  const lin=Math.max(0,Math.min(1,v/unit[i]));
+  return unit[i]*(bt1886Eotf(Math.pow(lin,1/2.4),white,black)-white*lin);
+ });
+ return linRgbToXyz(lift[0],lift[1],lift[2],gamut.rgbToXyz);
+}
+
+// HCFR-style SDR saturation sweeps encode every patch with a fixed gamma of
+// 2.22 whatever Target Gamma is selected, and stamp target_x/y/Yn for that
+// authoring curve only. With 2.4 or BT.1886 selected, the light the display
+// should produce for those codes differs in both Y and xy (most at low
+// saturation). Rebuild the target from what was sent: the stamped xyY back
+// to linear RGB, re-encoded at 1/2.22 on the 219-step lattice the codes use.
+// Starting from the stamped target rather than the reading's codes keeps the
+// result independent of a later range or bit-depth change. The canonical step
+// is preferred because a target-gamma refresh can rewrite a reading's Yn.
+// Returns per-channel signals (0..1), or null when not an SDR HCFR sweep.
+function meterHcfrSdrTargetSignals(reading){
+ if(!reading||meterActiveSeriesType!=='saturations'||meterChartIsHdr()) return null;
+ const step=(typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null;
+ if(String(reading.series_mode||(step&&step.series_mode)||'')!=='hcfr-constant-luminance') return null;
+ const source=step||reading;
+ const x=Number(source.target_x),y=Number(source.target_y),Yn=Number(source.target_Yn);
+ if(!(x>0&&y>0&&Yn>0)||!Number.isFinite(x+y+Yn)) return null;
+ const linear=xyzToLinRgb(x/y*Yn,Yn,(1-x-y)/y*Yn,meterSaturationSolveGamut().xyzToRgb);
+ return linear.map(v=>meterHcfrQuantizedSignal(Math.pow(Math.max(0,Math.min(1,v)),1/2.22)));
+}
+
+// Target XYZ for meterHcfrSdrTargetSignals: each channel through the selected
+// greyscale curve at the neutral white, then back to XYZ. The black floor is
+// applied per channel for BT.1886 only; the power curves take none here, so a
+// 100% patch stays on its gamut corner instead of being floored.
+function meterHcfrSdrTargetXYZ(signals){
+ let refWhite=null;
+ try{ refWhite=meterGreyscaleChartWhiteReference(meterReadings); }catch(e){}
+ const refY=refWhite?meterReadingLuminanceNits(refWhite):null;
+ const peak=meterGreyTargetPeak((refY>0)?refY:meterColorReferenceNits());
+ const context=(typeof meterActiveCalibrationTargetContext!=='undefined')?meterActiveCalibrationTargetContext:null;
+ const bt1886=(context&&context.caller_policy==='browser_chart')
+  ?context.transfer_policy==='bt1886_chart_ab'
+  :meterGreyChartTargetGammaSelection()==='bt1886';
+ const black=bt1886?(meterBlackReadingY()||0):0;
+ const light=signals.map(signal=>meterGreyTargetLuminance(signal*100,peak,black,null));
+ if(!light.every(Number.isFinite)) return null;
+ return linRgbToXyz(light[0],light[1],light[2],meterSaturationSolveGamut().rgbToXyz);
+}
+
 function meterTargetXYZForReading(reading){
 	 if(!reading) return {X:0,Y:0,Z:0};
 	 // SDR26 peak (Limited 109 legal / Full 100): NO luminance target --
@@ -8354,6 +8484,9 @@ function meterTargetXYZForReading(reading){
 	    &&meterColorSeriesNeutralUsesGreyscaleAnalysis(reading)){
 	  return meterGreyChartTargetXYZForReading(meterNeutralColorGreyscaleReading(reading));
 	 }
+	 const hcfrSignals=meterHcfrSdrTargetSignals(reading);
+	 const hcfrTarget=hcfrSignals?meterHcfrSdrTargetXYZ(hcfrSignals):null;
+	 if(hcfrTarget) return hcfrTarget;
 	 const absX=Number(reading.target_X);
 	 const absY=Number(reading.target_Y);
 	 const absZ=Number(reading.target_Z);
@@ -8462,11 +8595,16 @@ function meterTargetXYZForReading(reading){
 	  }
   if(tYn<=0&&greyTargetY==null) return {X:0,Y:0,Z:0};
   let relativeTargetY=null;
+  let chromaticLift=null;
   if(greyTargetY==null&&_wrgbStimY==null&&typeof meterGreyscaleTargetYFromYn==='function'){
    let black=0;
    try{ black=(typeof meterBlackReadingY==='function')?meterBlackReadingY():0; }catch(e){}
-   relativeTargetY=meterGreyscaleTargetYFromYn(tYn,refY,black||0);
+   chromaticLift=meterBt1886ChromaticLiftXYZ(tx,ty,tYn,refY,black||0);
+   relativeTargetY=meterGreyscaleTargetYFromYn(tYn,refY,chromaticLift?0:(black||0));
   }
+  const withLift=t=>chromaticLift
+   ?{X:t.X+chromaticLift.X,Y:t.Y+chromaticLift.Y,Z:t.Z+chromaticLift.Z,chromaticLift:chromaticLift}
+   :t;
   // Gamut-clip: for analysis/charting, solve in the selected target gamut so
   // the CIE chart and ΔE targets respect the Target Colorspace dropdown.
   const gamut=meterAnalysisGamut();
@@ -8479,11 +8617,11 @@ function meterTargetXYZForReading(reading){
    if(cs>0&&clipped.Y>0){
     const cx=clipped.X/cs,cy=clipped.Y/cs;
     const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
-    return {X:(cx/cy)*Y,Y:Y,Z:((1-cx-cy)/cy)*Y};
+    return withLift({X:(cx/cy)*Y,Y:Y,Z:((1-cx-cy)/cy)*Y});
    }
   }
 	  const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
-	  return {X:(tx/ty)*Y,Y:Y,Z:((1-tx-ty)/ty)*Y};
+	  return withLift({X:(tx/ty)*Y,Y:Y,Z:((1-tx-ty)/ty)*Y});
 	 }
 	 if(meterActiveSeriesType==='colors' && reading.series_color && reading.sat_pct!=null){
 	  return meterColorCheckerFullSatTargetXYZ(String(reading.series_color));
@@ -8866,8 +9004,15 @@ function meterNeutralColorGreyscaleReading(reading){
  // by the selected measured/manual white, not the absolute PQ luminance of the
  // emitted code. Prefer the canonical step so a live target-gamma refresh
  // cannot replace ColorChecker reflectance Y with a slot/IRE-derived value.
+ // An HCFR SDR sweep neutral has no fixed Y of its own: it follows the
+ // selected curve like the chromatic steps, so it carries that target.
  const authoredYn=Number(source.target_Yn);
- if(Number.isFinite(authoredYn)&&authoredYn>=0) clone.target_Yn=authoredYn;
+ const hcfrSignals=meterHcfrSdrTargetSignals(reading);
+ const hcfrTarget=hcfrSignals?meterHcfrSdrTargetXYZ(hcfrSignals):null;
+ if(hcfrTarget){
+  clone._hcfr_sdr_target=hcfrTarget;
+  delete clone.target_Yn;
+ }else if(Number.isFinite(authoredYn)&&authoredYn>=0) clone.target_Yn=authoredYn;
  delete clone.target_X; delete clone.target_Y; delete clone.target_Z;
  delete clone.target_x; delete clone.target_y;
  return clone;
@@ -8954,7 +9099,7 @@ function meterEnsureDeltaECache(readings){
 // when ire<=0.
 function meterPerChannelGamma(reading, whiteReading, ire, prevReading){
  if(!reading||!whiteReading||!(ire>0)) return {r:null,g:null,b:null};
- const analysisIre=((meterChartIsDv()||meterChartIsHdr()||meterChartIsHlg())&&meterReadingIsGreyscale(reading))?(meterReadingGammaAnalysisIre(reading)||ire):ire;
+ const analysisIre=meterReadingIsGreyscale(reading)?(meterReadingGammaAnalysisIre(reading)||ire):ire;
  const readingXYZ=meterReadingXYZ(reading);
  const whiteXYZ=meterReadingXYZ(whiteReading);
  const prevXYZ=prevReading?meterReadingXYZ(prevReading):null;
@@ -9824,7 +9969,7 @@ function meterRestoreActiveChromaticityReadings(observer){
  }
  meterReplaceReadings(readings?JSON.parse(JSON.stringify(readings)):[]);
  meterWhiteReading=white?JSON.parse(JSON.stringify(white)):null;
- meterSeriesBaselineBlack=black?JSON.parse(JSON.stringify(black)):null;
+ meterSeriesBaselineBlack=meterRestoredBlackBaseline(black);
  meterLastChartCount=0;
  meterLastChartSignature='';
  _selectedColorReadingName=null;
@@ -9996,7 +10141,7 @@ function meterCieChartCoordFromXy(x,y,Y){
  if(!(x>=0&&y>0)) return null;
  return meterCieReferenceCoordFromXYZ({X:x*Y/y,Y:Y,Z:(1-x-y)*Y/y});
 }
-function meterCieDeclaredMbTargetCoord(reading){
+function meterCieStampedMbTargetCoord(reading){
  const mode=meterChromaticityChartMode();
  if(!meterCieIsConeChartMode(mode)||!reading) return null;
  let source=reading;
@@ -10010,6 +10155,22 @@ function meterCieDeclaredMbTargetCoord(reading){
  if(!Number.isFinite(l)||!Number.isFinite(s)) return null;
  const coord={x:l,y:s,Y:Number.isFinite(lm)?lm:null};
  return meterCieIsOpponentMode(mode)?meterCieOpponentFromMb(coord,/_10$/.test(mode)):coord;
+}
+// The declared MB target follows the BT.1886 chromatic lift so the chart
+// square sits where Delta E is graded. Chart bounds and the hue circle use
+// the stamped coordinate, which is series geometry independent of the display.
+function meterCieDeclaredMbTargetCoord(reading){
+ const declared=meterCieStampedMbTargetCoord(reading);
+ if(!declared) return null;
+ const target=meterTargetXYZForReading(reading);
+ const lift=target&&target.chromaticLift;
+ if(!lift) return declared;
+ const moved=meterCieChartCoordFromXYZ(target);
+ const base=meterCieChartCoordFromXYZ({X:target.X-lift.X,Y:target.Y-lift.Y,Z:target.Z-lift.Z});
+ if(!moved||!base) return declared;
+ declared.x+=moved.x-base.x;
+ declared.y+=moved.y-base.y;
+ return declared;
 }
 function meterCieChartTargetCoord(reading,targetXYZ){
  // A zero-luminance target has no defined chromaticity. Keep the black target
@@ -10801,14 +10962,20 @@ function meterLiveRgbData(reading){
 
 // Shared IRE->signal-fraction convention for every per-point gamma metric, so
 // the measured and target lines can never disagree about the divisor.
-function meterGammaSignalFraction(ire){
- let _gammaHasHeadroomAnchor=false;
+function meterGammaHasHeadroomAnchor(){
  try{
   const _gl=Array.isArray(meterReadings)?meterReadings:[];
-  _gammaHasHeadroomAnchor=_gl.some(function(rd){return rd&&(typeof meterReadingIsGreyscale!=='function'||meterReadingIsGreyscale(rd))&&Number(rd.ire)>100.5;});
+  return _gl.some(function(rd){return rd&&(typeof meterReadingIsGreyscale!=='function'||meterReadingIsGreyscale(rd))&&Number(rd.ire)>100.5;});
  }catch(e){}
- const fracBase=((typeof meterChartSignalMode==='function'&&meterChartSignalMode()==='sdr')&&_gammaHasHeadroomAnchor)?109:100;
- return (ire>1)?(ire/fracBase):ire;
+ return false;
+}
+
+// ire is always a percentage, including values at or below 1. Reading those
+// as fractions dropped the 1% step entirely (1 -> signal 1.0, no gamma) and
+// turned 0.913% (code 18 at 8-bit Limited) into a 91.3% signal.
+function meterGammaSignalFraction(ire){
+ const fracBase=((typeof meterChartSignalMode==='function'&&meterChartSignalMode()==='sdr')&&meterGammaHasHeadroomAnchor())?109:100;
+ return ire/fracBase;
 }
 
 function effectiveGamma(Y,Yw,ire,prevY,prevIre){
@@ -10836,7 +11003,7 @@ function effectiveGamma(Y,Yw,ire,prevY,prevIre){
 function effectiveGammaTopSlope(Y,Yw,ire,prevY,prevIre){
  const g=effectiveGamma(Y,Yw,ire);
  if(g!=null&&isFinite(g)) return g;
- const prevFrac=(prevIre>1)?(prevIre/100):prevIre;
+ const prevFrac=prevIre/100;
  if(prevY>0 && Yw>0 && prevFrac>0 && prevFrac<0.999999){
   const gTop=Math.log(prevY/Yw)/Math.log(prevFrac);
   return isFinite(gTop)?gTop:null;
@@ -12140,11 +12307,14 @@ function meterReadingIsSdr26LegalPeak(rd){
  return false;
 }
 
+// HLG reference display model, ITU-R BT.2100 (Table 5).
+// System gamma for a nominal peak Lw: 1.2 + 0.42*log10(Lw/1000) over the
+// 400..2000 cd/m2 range the Recommendation defines; outside it the extended
+// form from ITU-R BT.2390 (1.2 * 1.111^log2(Lw/1000)) keeps the curve going.
 function hlgOotf(maxY){
  const peak=maxY>0?maxY:1000;
  if(peak<400 || peak>2000) return 1.2*Math.pow(1.111,Math.log(peak/1000)/Math.log(2));
- if(peak>1000) return 1.2+0.42*Math.log10(peak/1000);
- return 1.2;
+ return 1.2+0.42*Math.log10(peak/1000);
 }
 
 function hlgOetf(linearLight){
@@ -12153,25 +12323,43 @@ function hlgOetf(linearLight){
  return 0.17883277*Math.log(x-0.28466892)+0.55991073;
 }
 
-function hlgEotf(stim,minY,maxY){
-	 const peak=maxY>0?maxY:1000;
-	 const black=Math.max(0,minY||0);
-	 const gamma=hlgOotf(peak);
-	 const clamped=Math.max(0,Math.min(1,stim||0));
- const a=peak-black;
- const b=Math.sqrt(3*Math.pow(Math.max(black/peak,0),1/gamma));
-	 return a*Math.pow(clamped,gamma)+b;
+// Inverse OETF: non-linear signal E' (0..1) -> normalised scene light E (0..1).
+function hlgInverseOetf(signal){
+ const v=Math.max(0,Math.min(1,signal||0));
+ if(v<=0.5) return v*v/3;
+ return (Math.exp((v-0.55991073)/0.17883277)+0.28466892)/12;
 }
 
+// Black lift applied to the signal before the inverse OETF, so signal 0 lands
+// on Lb: beta = sqrt(3*(Lb/Lw)^(1/gamma)).
+function hlgBlackLift(minY,maxY,gamma){
+ const peak=maxY>0?maxY:1000;
+ const black=Math.max(0,minY||0);
+ if(!(black>0)) return 0;
+ return Math.sqrt(3*Math.pow(black/peak,1/gamma));
+}
+
+// HLG EOTF for a neutral signal (R'=G'=B', so Y_S equals the scene light of
+// each channel): Fd = Lw * E^gamma, E = inverse OETF of the lifted signal.
+// Returns display luminance in cd/m2.
+function hlgEotf(stim,minY,maxY){
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ const clamped=Math.max(0,Math.min(1,stim||0));
+ const e=hlgInverseOetf(Math.max(0,(1-beta)*clamped+beta));
+ return peak*Math.pow(e,gamma);
+}
+
+// Inverse of hlgEotf: display luminance (cd/m2) -> signal 0..1.
 function hlgInverseEotfSignal(luminance,minY,maxY){
-	 const peak=maxY>0?maxY:1000;
-	 const black=Math.max(0,minY||0);
-	 const gamma=hlgOotf(peak);
-	 const a=peak-black;
-	 if(!(a>0)) return 0;
-	 const b=Math.sqrt(3*Math.pow(Math.max(black/peak,0),1/gamma));
-	 const normalized=(Math.max(0,luminance||0)-b)/a;
-	 return Math.max(0,Math.min(1,Math.pow(Math.max(0,normalized),1/gamma)));
+ const peak=maxY>0?maxY:1000;
+ const gamma=hlgOotf(peak);
+ const beta=hlgBlackLift(minY,peak,gamma);
+ if(!(beta<1)) return 0;
+ const e=Math.pow(Math.max(0,luminance||0)/peak,1/gamma);
+ const lifted=hlgOetf(Math.min(1,e));
+ return Math.max(0,Math.min(1,(lifted-beta)/(1-beta)));
 }
 
 function hlgSignalToDisplayLinear(stim,minY,maxY){
@@ -14233,7 +14421,7 @@ function meterRecoverSeries(s){
  // empty Sat Sweep can never leave the old Colors CIE plot on screen.
  meterReplaceReadings([]);
  meterWhiteReading=null;
- meterSeriesBaselineBlack=s.black_reading?JSON.parse(JSON.stringify(s.black_reading)):null;
+ meterSeriesBaselineBlack=meterRestoredBlackBaseline(s.black_reading);
 	 if(!meterSeriesBaselineBlack&&Array.isArray(s.readings)){
 	  const recoveredBlack=[...s.readings].reverse().find(rd=>{
 	   if(!rd||rd.error) return false;
@@ -14242,7 +14430,7 @@ function meterRecoverSeries(s){
 	   const r=Number(rd.r_code!=null?rd.r_code:rd.r);
 	   const g=Number(rd.g_code!=null?rd.g_code:rd.g);
 	   const b=Number(rd.b_code!=null?rd.b_code:rd.b);
-	   return Math.abs(Number(rd.ire||0))<0.05&&r===g&&g===b&&meterReadingHasLuminance(rd);
+	   return Math.abs(Number(rd.ire||0))<0.05&&r===g&&g===b&&!meterReadingIsSaturationStep(rd)&&meterReadingHasLuminance(rd);
 	  });
 	  if(recoveredBlack) meterSeriesBaselineBlack=JSON.parse(JSON.stringify(recoveredBlack));
 	 }
