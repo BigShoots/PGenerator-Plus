@@ -146,4 +146,20 @@ is(child_can_lock("renderer.lock", 0), 1, 'and the lock is released on the error
   kill 'TERM', $pid; waitpid($pid, 0);
 }
 
+# --- an unusable lock file degrades to unserialised, never to "no renderer" ---
+{
+  my $lockpath = main::pgen_lock_path("renderer.lock");
+  unlink $lockpath; mkdir $lockpath;      # a directory cannot be opened for append
+  my $starts = 0;
+  *main::pattern_generator_is_running = sub { 0 };
+  *main::pattern_generator_start_unlocked = sub { $starts++ };
+  @logged = ();
+  main::pattern_generator_start();
+  is($starts, 1, 'start still runs when the lock file cannot be opened');
+  ok((grep { /without start\/stop serialisation/ } @logged), 'and the fallback is logged');
+  main::pattern_generator_start();
+  is($starts, 2, 'and the fallback leaves no stale lock depth behind');
+  rmdir $lockpath;
+}
+
 done_testing();

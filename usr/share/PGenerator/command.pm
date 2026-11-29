@@ -571,7 +571,8 @@ sub pgen_lock_path (@) {
 
 # Exclusive flock on locks/$name, polled so a wedged holder cannot block the
 # caller forever. Returns the handle (closing it releases the lock), or undef
-# after $timeout seconds or when the file cannot be opened.
+# after $timeout seconds or when the file cannot be opened. In list context
+# the second value says why it failed: "timeout" or "open".
 sub pgen_lock_acquire (@) {
  my ($name,$timeout)=@_;
  require Fcntl;
@@ -579,17 +580,17 @@ sub pgen_lock_acquire (@) {
  my $fh;
  if(!open($fh,'>>',$path)) {
   &log("Lock: cannot open $path: $!");
-  return undef;
+  return wantarray ? (undef,"open") : undef;
  }
  my $deadline=time()+$timeout;
  while(!flock($fh,Fcntl::LOCK_EX()|Fcntl::LOCK_NB())) {
   if(time() >= $deadline) {
    close($fh);
-   return undef;
+   return wantarray ? (undef,"timeout") : undef;
   }
   select(undef,undef,undef,0.1);
  }
- return $fh;
+ return wantarray ? ($fh,"") : $fh;
 }
 
 # Identifies the current holder context. Lexical state is copied into every
@@ -620,7 +621,15 @@ sub renderer_lock () {
   $renderer_lock_depth++;
   return 1;
  }
- my $fh=&pgen_lock_acquire("renderer.lock",$renderer_lock_timeout);
+ my ($fh,$why)=&pgen_lock_acquire("renderer.lock",$renderer_lock_timeout);
+ if(!$fh && $why eq "open") {
+  # An unusable lock directory (wrong owner, read-only, full) must not
+  # turn into "the renderer can never start again": fall back to the old
+  # unserialised behaviour and say so.
+  &log("Renderer: lock file unavailable; continuing without start/stop serialisation");
+  $renderer_lock_depth=1;
+  return 1;
+ }
  return 0 if(!$fh);
  $renderer_lock_fh=$fh;
  $renderer_lock_depth=1;
