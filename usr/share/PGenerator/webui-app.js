@@ -2976,8 +2976,6 @@ function idleCardRender(st){
  }
  const status=document.getElementById('idleCardStatus');
  if(status){ status.dataset.state=st.state||''; status.textContent=idleCardStatusText(st); }
- const hide=document.getElementById('idleCardHideBtn');
- if(hide) hide.hidden=st.state!=='showing';
  const img=document.getElementById('idleCardPreview');
  const empty=document.getElementById('idleCardStageEmpty');
  const model=st.model||{};
@@ -3038,13 +3036,6 @@ async function idleCardShowNow(){
  if(btn) btn.disabled=false;
  if(r&&r.status==='ok') toast('Idle card shown on the TV');
  else toast((r&&r.message)||'The idle card could not be shown','err');
- idleCardRefresh();
-}
-// Idle-only stop: clears the card but never blanks a pattern that replaced it.
-async function idleCardHide(){
- const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'stop',only_if_idle:true})});
- if(r&&r.status==='ok') toast('Idle card hidden. It returns after '+idleCardDuration(idleCardState&&idleCardState.delay_s)+' idle.');
- else toast((r&&r.message)||'The idle card could not be hidden','err');
  idleCardRefresh();
 }
 // Poll only while the panel is on screen and the tab is visible; the timer

@@ -12,7 +12,7 @@ assert.match(body,/<p class="idle-card-note" id="idleCardPreviewNote" hidden>/,'
 assert.match(body,/id="idleCardPreviewBtn" onclick="idleCardTogglePreview\(\)" aria-expanded="false" aria-controls="idleCardStage">Preview</,'Preview button present, collapsed');
 
 const el=()=>({hidden:false,style:{},dataset:{},attrs:{},textContent:'',setAttribute(k,v){this.attrs[k]=v;},options:[]});
-const els={idleCardStage:el(),idleCardPreviewNote:el(),idleCardPreviewBtn:el(),idleCardPreview:el(),idleCardStageEmpty:el(),idleCardStatus:el(),idleCardHideBtn:el()};
+const els={idleCardStage:el(),idleCardPreviewNote:el(),idleCardPreviewBtn:el(),idleCardPreview:el(),idleCardStageEmpty:el(),idleCardStatus:el()};
 els.idleCardStage.hidden=true; els.idleCardPreviewNote.hidden=true; els.idleCardPreview.hidden=true;
 let srcSets=0;
 Object.defineProperty(els.idleCardPreview,'src',{set(){srcSets++;},get(){return '';}});

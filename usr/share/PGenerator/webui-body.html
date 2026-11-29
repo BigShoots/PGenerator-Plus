@@ -256,10 +256,10 @@ __PG_LOGO_DARK__
   <h2>Idle Screen <span class="meter-help-tip" tabindex="0" data-no-collapse title="When nothing is using the display, the TV shows a dim card with the signal being sent. It moves every 20 seconds to protect the panel." aria-label="Idle screen help">?</span></h2>
   <div class="idle-card-controls">
    <label class="meter-toggle idle-card-toggle">
-    <input type="checkbox" id="idleCardEnabled" onchange="idleCardSave({screensaver_enabled:this.checked?'1':'0'})" checked> Show the card when idle
+    <input type="checkbox" id="idleCardEnabled" onchange="idleCardSave({screensaver_enabled:this.checked?'1':'0'})" checked> Signal Output Screensaver
    </label>
    <div class="field idle-card-delay">
-    <label for="idleCardDelay">Idle for</label>
+    <label for="idleCardDelay">Idle time</label>
     <select id="idleCardDelay" onchange="idleCardSave({screensaver_delay_s:this.value})">
      <option value="30" selected>30 seconds</option>
      <option value="60">1 minute</option>
@@ -272,7 +272,6 @@ __PG_LOGO_DARK__
    </div>
    <div class="btn-row idle-card-actions">
     <button class="btn btn-sm btn-primary" type="button" id="idleCardShowBtn" onclick="idleCardShowNow()">Show now</button>
-    <button class="btn btn-sm btn-secondary" type="button" id="idleCardHideBtn" onclick="idleCardHide()" hidden>Hide card</button>
     <button class="btn btn-sm btn-secondary" type="button" id="idleCardPreviewBtn" onclick="idleCardTogglePreview()" aria-expanded="false" aria-controls="idleCardStage">Preview</button>
    </div>
   </div>
