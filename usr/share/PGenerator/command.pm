@@ -188,6 +188,26 @@ sub normalize_signal_mode_conf(@) {
  }
  &set_pgenerator_conf_runtime("signal_mode",$signal_mode)
   if(($pgenerator_conf{"signal_mode"} || "") ne $signal_mode);
+ # HDR10 and HLG are BT.2100 signals and are flagged BT.2020 whatever gamut
+ # is measured inside them. Classic clients, gamut commands and an earlier
+ # SDR session can leave colorimetry 2 in the conf, and drm_override.so
+ # puts the conf value on every commit, so pin it here, at the point every
+ # renderer start passes. 10 (BT.2020 YCC) is the same flag and is kept.
+ if($signal_mode ne "sdr") {
+  my $colorimetry=&hdr_colorimetry($pgenerator_conf{"colorimetry"});
+  if($colorimetry ne ($pgenerator_conf{"colorimetry"} // "")) {
+   &log("Signal mode $signal_mode: colorimetry ".($pgenerator_conf{"colorimetry"} // "")." -> $colorimetry (BT.2020)");
+   &set_pgenerator_conf_runtime("colorimetry",$colorimetry);
+  }
+ }
+}
+
+# The conf colorimetry to use while HDR10/HLG/DV is active: BT.2020, keeping
+# 10 (the BT.2020 YCC spelling) if that is what is stored.
+sub hdr_colorimetry(@) {
+ my $colorimetry=shift;
+ return "$colorimetry" if(defined $colorimetry && ("$colorimetry" eq "9" || "$colorimetry" eq "10"));
+ return "9";
 }
 
 ###############################################
@@ -395,6 +415,9 @@ sub apply_drm_properties (@) {
  # Older vc4 exposes "Colorimetry" while Bookworm exposes "Colorspace".
  my $colorimetry=$pgenerator_conf{"colorimetry"};
  $colorimetry=9 if($is_dv);
+ # HDR10/HLG are BT.2020 too (see normalize_signal_mode_conf); this also
+ # runs outside a renderer start (the daemon's in-place refresh).
+ $colorimetry=&hdr_colorimetry($colorimetry) if(int($pgenerator_conf{"is_hdr"} || 0) == 1);
  if($colorimetry ne "" && $colorimetry > 0) {
   my $colorspace=&map_kms_colorspace($colorimetry,$color_fmt);
   # The legacy Pi4 Colorimetry property uses the same signal-format specific
