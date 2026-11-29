@@ -21635,7 +21635,9 @@ sub committed_state_polish {
   my $best_reading=clone_picture($reading);
   my $best_de=$de;
   my $best_lum_pct=$lum_pct;
-  my $best_pair_reading=clone_picture($committed_pair_reading) if(ref($committed_pair_reading) eq "HASH");
+  # Plain conditional, not "my ... if": a declaration with a statement
+  # modifier can keep the value from an earlier call when the test is false.
+  my $best_pair_reading=(ref($committed_pair_reading) eq "HASH") ? clone_picture($committed_pair_reading) : undef;
   my $best_pair_de=$committed_pair_de;
   my $best_pair_lum_pct=$committed_pair_lum_pct;
   my $best_pair_target_step_y=$committed_pair_target_step_y;
