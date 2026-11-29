@@ -8,12 +8,12 @@ built_on=Raspberry Pi 400 Rev 1.0 (Pi 4 family) running the BiasiLinux PGenerato
 toolchain=gcc 7.3.0 (on device), GNU binutils 2.25 and GNU make 4.0 from /opt/pgbuild/usr/bin, kernel headers from /opt/pgbuild/usr/include
 openframeworks=0.11 linuxarmv6l; app linked against the device's libopenFrameworks.a, which was rebuilt on the device with -D_GLIBCXX_USE_CXX11_ABI=0
 make_flags=ReleaseABI PLATFORM_OS=Linux PLATFORM_ARCH=armv6l PLATFORM_LIB_SUBPATH=linuxarmv6l PLATFORM_VARIANT=default CROSS_COMPILING=0 GST_VERSION=1.0 TARGET_NO_SOUND=1 PROJECT_CFLAGS=-D_GLIBCXX_USE_CXX11_ABI=0 -isystem /opt/pgbuild/usr/include -isystem /opt/pgbuild/usr/include/arm-linux-gnueabihf PLATFORM_CXXFLAGS=-Wall -Werror=return-type -std=c++17 -DGCC_HAS_REGEX
-binary_sha256=11d74456371cb2517a22d950ac0b00dc8e861a5cec54d2bfa8a9292cca2bbda4
+binary_sha256=bea4d7ccdf4ff07acffe87f97b2a7f34a95e3f17ccc0c5f83d53a18fa457eefb
 source=8da81d6b56bd3d511737c5441ba3e1117c446860c0e6e8a42013bb3a57dbd162 src/pattern_generator/src/main.cpp
 source=9a2766ca86b83bd4618c86b95c9a450101f1d5cb961152036a1991b482c6e458 src/pattern_generator/src/ofApp.cpp
 source=b9f0045d7595ffcdf826cf0c5d4bcad63438b9cd506de4acebfb6e9a2ad17535 src/pattern_generator/src/ofApp.h
 source=10f4733d7ea050001a518a3b55ef893ca7f6c224bfc0baf7cea705c949d14872 src/pattern_generator/src/rgb2ycbcr.h
-source=d5910c33367a755f134b818577c697bd56d7e462a2d60b8bbed060bd9a66f7df src/ofxRPI4Window/src/ofxRPI4Window.cpp
+source=cc5234817c2d4f6596171aa236364d16c0e536e767e4ad3a1b73b21fdf535dc9 src/ofxRPI4Window/src/ofxRPI4Window.cpp
 source=aae20cd437c9ab85893e1eb2fd0260f560a6f507132c6ba1c6917ac11f391ceb src/ofxRPI4Window/src/ofxRPI4Window.h
 source=34e4677080c763a1194b53e1827901fde6c991925ec794603bf1a52246f50637 src/ofxRPI4Window/src/igt_edid.h
 source=5db8602dfd781dbf00fb8749fb9fb29daaddc60fa293724f4e029cbec39248d0 src/ofxRPI4Window/addon_config.mk
