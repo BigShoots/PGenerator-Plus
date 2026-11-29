@@ -2394,7 +2394,11 @@ sub webui_lg_picture_settings_set (@) {
    $result->{"message"}="The saved LG client key does not have picture-control permission. Use Display -> Pair With PIN once, enter the TV PIN, then reconnects will use the saved key without another PIN.";
    $result->{"repair_hint"}="Use Display -> Pair With PIN once, then submit the PIN shown on the TV.";
  } elsif(($result->{"error_code"}||"") eq "lg-calibration-permission") {
-   $result->{"repair_hint"}="The TV accepted pairing but denied LG calibration/DDC access. Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again.";
+   # The helper distinguishes a zero-permission key (re-pairing helps) from
+   # the webOS 26 third-party calibration policy (re-pairing cannot help) and
+   # supplies the matching hint; this fallback covers an older helper reply.
+   $result->{"repair_hint"}="The TV accepted pairing but denied LG calibration/DDC access to this saved key. Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again."
+    if(($result->{"repair_hint"}||"") eq "");
  }
  return &lg_encode_json($result);
 }
