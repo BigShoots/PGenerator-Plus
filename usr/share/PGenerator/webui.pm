@@ -3933,6 +3933,16 @@ sub webui_meter_read (@) {
        && $measurement_meter_port eq $live_port);
   }
  }
+ # The simulated meter takes no CCSS, refresh override or USB identity:
+ # meter_session.sh blanks all three for port 99 before it writes its config
+ # file. Blank them here too (after the live-config inheritance, which can
+ # supply the port), or the expected config never matches the one the session
+ # writes and every simulated read waits out the startup timeout and fails.
+ if(&webui_meter_port_is_simulated($measurement_meter_port)) {
+  $ccss_file="";
+  $refresh_rate="";
+  $measurement_meter_usb_id="";
+ }
  my $require_device_ready=0;
  $require_device_ready=1 if($body=~/"require_device_ready"\s*:\s*true/i);
  $require_device_ready=1 if(!$require_device_ready && &webui_meter_port_is_spectro($measurement_meter_port));
