@@ -8240,6 +8240,7 @@ function meterGreyChartTargetXYZForReading(reading){
   if(Number.isFinite(mY) && mY>0) return {X:wp.X*mY,Y:mY,Z:wp.Z*mY};
   return {X:0,Y:0,Z:0};
  }
+ if(reading&&reading._hcfr_sdr_target) return reading._hcfr_sdr_target;
  let refWhite=null;
  try{ refWhite=meterGreyscaleChartWhiteReference(meterReadings); }catch(e){}
  const refY=refWhite?meterReadingLuminanceNits(refWhite):null;
@@ -8272,6 +8273,46 @@ function meterGreyChartTargetXYZForReading(reading){
  return {X:wp.X*Y,Y:Y,Z:wp.Z*Y};
 }
 
+// HCFR-style SDR saturation sweeps encode every patch with a fixed gamma of
+// 2.22 whatever Target Gamma is selected, and stamp target_x/y/Yn for that
+// authoring curve only. With 2.4 or BT.1886 selected, the light the display
+// should produce for those codes differs in both Y and xy (most at low
+// saturation). Rebuild the target from what was sent: the stamped xyY back
+// to linear RGB, re-encoded at 1/2.22 on the 219-step lattice the codes use.
+// Starting from the stamped target rather than the reading's codes keeps the
+// result independent of a later range or bit-depth change. The canonical step
+// is preferred because a target-gamma refresh can rewrite a reading's Yn.
+// Returns per-channel signals (0..1), or null when not an SDR HCFR sweep.
+function meterHcfrSdrTargetSignals(reading){
+ if(!reading||meterActiveSeriesType!=='saturations'||meterChartIsHdr()) return null;
+ const step=(typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null;
+ if(String(reading.series_mode||(step&&step.series_mode)||'')!=='hcfr-constant-luminance') return null;
+ const source=step||reading;
+ const x=Number(source.target_x),y=Number(source.target_y),Yn=Number(source.target_Yn);
+ if(!(x>0&&y>0&&Yn>0)||!Number.isFinite(x+y+Yn)) return null;
+ const linear=xyzToLinRgb(x/y*Yn,Yn,(1-x-y)/y*Yn,meterSaturationSolveGamut().xyzToRgb);
+ return linear.map(v=>meterHcfrQuantizedSignal(Math.pow(Math.max(0,Math.min(1,v)),1/2.22)));
+}
+
+// Target XYZ for meterHcfrSdrTargetSignals: each channel through the selected
+// greyscale curve at the neutral white, then back to XYZ. The black floor is
+// applied per channel for BT.1886 only; the power curves take none here, so a
+// 100% patch stays on its gamut corner instead of being floored.
+function meterHcfrSdrTargetXYZ(signals){
+ let refWhite=null;
+ try{ refWhite=meterGreyscaleChartWhiteReference(meterReadings); }catch(e){}
+ const refY=refWhite?meterReadingLuminanceNits(refWhite):null;
+ const peak=meterGreyTargetPeak((refY>0)?refY:meterColorReferenceNits());
+ const context=(typeof meterActiveCalibrationTargetContext!=='undefined')?meterActiveCalibrationTargetContext:null;
+ const bt1886=(context&&context.caller_policy==='browser_chart')
+  ?context.transfer_policy==='bt1886_chart_ab'
+  :meterGreyChartTargetGammaSelection()==='bt1886';
+ const black=bt1886?(meterBlackReadingY()||0):0;
+ const light=signals.map(signal=>meterGreyTargetLuminance(signal*100,peak,black,null));
+ if(!light.every(Number.isFinite)) return null;
+ return linRgbToXyz(light[0],light[1],light[2],meterSaturationSolveGamut().rgbToXyz);
+}
+
 function meterTargetXYZForReading(reading){
 	 if(!reading) return {X:0,Y:0,Z:0};
 	 // SDR26 peak (Limited 109 legal / Full 100): NO luminance target --
@@ -8299,6 +8340,9 @@ function meterTargetXYZForReading(reading){
 	    &&meterColorSeriesNeutralUsesGreyscaleAnalysis(reading)){
 	  return meterGreyChartTargetXYZForReading(meterNeutralColorGreyscaleReading(reading));
 	 }
+	 const hcfrSignals=meterHcfrSdrTargetSignals(reading);
+	 const hcfrTarget=hcfrSignals?meterHcfrSdrTargetXYZ(hcfrSignals):null;
+	 if(hcfrTarget) return hcfrTarget;
 	 const absX=Number(reading.target_X);
 	 const absY=Number(reading.target_Y);
 	 const absZ=Number(reading.target_Z);
@@ -8811,8 +8855,15 @@ function meterNeutralColorGreyscaleReading(reading){
  // by the selected measured/manual white, not the absolute PQ luminance of the
  // emitted code. Prefer the canonical step so a live target-gamma refresh
  // cannot replace ColorChecker reflectance Y with a slot/IRE-derived value.
+ // An HCFR SDR sweep neutral has no fixed Y of its own: it follows the
+ // selected curve like the chromatic steps, so it carries that target.
  const authoredYn=Number(source.target_Yn);
- if(Number.isFinite(authoredYn)&&authoredYn>=0) clone.target_Yn=authoredYn;
+ const hcfrSignals=meterHcfrSdrTargetSignals(reading);
+ const hcfrTarget=hcfrSignals?meterHcfrSdrTargetXYZ(hcfrSignals):null;
+ if(hcfrTarget){
+  clone._hcfr_sdr_target=hcfrTarget;
+  delete clone.target_Yn;
+ }else if(Number.isFinite(authoredYn)&&authoredYn>=0) clone.target_Yn=authoredYn;
  delete clone.target_X; delete clone.target_Y; delete clone.target_Z;
  delete clone.target_x; delete clone.target_y;
  return clone;
