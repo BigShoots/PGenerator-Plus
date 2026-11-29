@@ -22287,6 +22287,7 @@ sub restore_factory_levels_for_autocal {
    $last_message=(ref($response) eq "HASH") ? ($response->{"message"}||$last_message) : $last_message;
   }
   log_line("LG factory brightness/contrast restore failed on attempt $attempt/3: $last_message");
+  last if(lg_calibration_permission_refusal($response));
   last if(cancelled() || $attempt >= 3);
   sleep(1.2*$attempt);
  }
@@ -22357,10 +22358,19 @@ sub reset_hdr20_luminance_baseline_if_needed {
   }
   $last_message=(ref($response) eq "HASH") ? ($response->{"message"}||$last_message) : $last_message;
   log_line("LG HDR luminance baseline reset failed on attempt $attempt/3: $last_message");
+  last if(lg_calibration_permission_refusal($response));
   last if(cancelled() || $attempt >= 3);
   sleep(1.4*$attempt);
  }
  return $last_message;
+}
+
+# A calibration-permission refusal (zero-permission key or the webOS 26
+# third-party calibration policy) is not transient: the TV refuses the same
+# request again, so reset loops stop and report it instead of retrying.
+sub lg_calibration_permission_refusal {
+ my ($response)=@_;
+ return (ref($response) eq "HASH" && ($response->{"error_code"}||"") eq "lg-calibration-permission") ? 1 : 0;
 }
 
 sub reset_ddc_baseline_for_autocal {
@@ -22424,6 +22434,7 @@ sub reset_ddc_baseline_for_autocal {
    $last_message=(ref($response) eq "HASH") ? ($response->{"message"}||$last_message) : $last_message;
   }
   log_line("LG DDC reset failed on attempt $attempt/3: $last_message");
+  last if(lg_calibration_permission_refusal($response));
   last if(cancelled() || $attempt >= 3);
   sleep(1.4*$attempt);
  }

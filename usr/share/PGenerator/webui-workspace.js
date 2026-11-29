@@ -4605,6 +4605,20 @@ async function meterAutoCalLoadPanelLightValue(force,alreadyPending){
  return meterAutoCalPanelLight;
 }
 
+// A calibration-permission refusal (zero-permission key, or the webOS 26
+// third-party calibration policy) is not transient: retrying only repeats it,
+// and the helper's hint already says whether re-pairing can help.
+function meterAutoCalLgCalibrationRefused(r){
+ return !!(r&&r.status!=='ok'&&r.error_code==='lg-calibration-permission');
+}
+
+function meterAutoCalLgCalibrationRefusalError(r,fallback){
+ const err=new Error((r&&(r.repair_hint||r.message))||fallback||'LG TV refused calibration access.');
+ err.lgCalibrationRefusal=true;
+ err.lgPermissionCause=(r&&r.permission_cause)||'';
+ return err;
+}
+
 function meterAutoCalPanelLightWriteNeedsFallback(message){
  return /undefined|doesn'?t support the key|not support|not allowed/i.test(String(message||''));
 }
@@ -5857,6 +5871,7 @@ async function meterAutoCalResetDdc(){
   }
   if(pictureModeReset&&pictureModeReset.status==='ok') break;
   pictureResetMessage=(pictureModeReset&&(pictureModeReset.repair_hint||pictureModeReset.message))||pictureResetMessage;
+  if(meterAutoCalLgCalibrationRefused(pictureModeReset)) throw meterAutoCalLgCalibrationRefusalError(pictureModeReset,pictureResetMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  if(!pictureModeReset||pictureModeReset.status!=='ok'){
@@ -5929,6 +5944,7 @@ async function meterAutoCalResetDdc(){
   }
   if(response&&response.status==='ok') break;
   lastMessage=(response&&(response.repair_hint||response.message))||lastMessage;
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,lastMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  if(!response||response.status!=='ok'){
@@ -6001,6 +6017,7 @@ async function meterAutoCalHdrCalmanReset(pictureMode){
   }
   if(response&&response.status==='ok') return response;
   lastMessage=(response&&(response.repair_hint||response.message))||lastMessage;
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,lastMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  throw new Error(lastMessage||'Unable to run the LG HDR calibration reset.');
@@ -6035,6 +6052,7 @@ async function meterAutoCalDvCalmanReset(pictureMode){
   }
   if(response&&response.status==='ok') return response;
   lastMessage=(response&&(response.repair_hint||response.message))||lastMessage;
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,lastMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  throw new Error(lastMessage||'Unable to run the LG Dolby Vision calibration reset.');
@@ -6064,6 +6082,7 @@ async function meterAutoCalSdrCalmanReset(pictureMode){
   }
   if(response&&response.status==='ok') return response;
   lastMessage=(response&&(response.repair_hint||response.message))||lastMessage;
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,lastMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  throw new Error(lastMessage||'Unable to run the LG SDR calibration reset.');
@@ -6099,6 +6118,7 @@ async function meterAutoCalReset3dLutBaseline(){
   }
   if(response&&response.status==='ok'&&response.upload_verified===true) return response;
   lastMessage=(response&&(response.repair_hint||response.message))||lastMessage;
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,lastMessage);
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  throw new Error(lastMessage||'Unable to reset LG 3D LUT.');
@@ -6295,7 +6315,7 @@ async function meterAutoCalRunPreflightReset(){
    resetErrorMessage=(e&&e.message)?e.message:'Unable to reset LG picture mode';
    meterAutoCalRunning=true;
    meterAutoCalPhase='disclaimer';
-   meterAutoCalSetOverlay(true,{phase:'disclaimer',current_name:'Reset failed',message:resetErrorMessage+'. Check the TV connection, then click Reset to try again.'});
+   meterAutoCalSetOverlay(true,{phase:'disclaimer',current_name:'Reset failed',message:(e&&e.lgCalibrationRefusal)?resetErrorMessage:resetErrorMessage+'. Check the TV connection, then click Reset to try again.'});
    toast(resetErrorMessage,true);
   }
  }finally{
