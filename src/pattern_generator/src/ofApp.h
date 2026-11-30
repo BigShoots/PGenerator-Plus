@@ -56,8 +56,10 @@ class ofApp : public ofBaseApp{
   int arr_bits[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
   int arr_source_max[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
   int arr_source_range[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
+  int arr_source_max_set[MAX_FRAMES][MAX_DRAWS_PER_FRAME];
   int bits;
   int source_max=255;
+  int source_max_set=0;
   int source_range=0;
   int solid_red=0, solid_green=0, solid_blue=0;
   float background_color[4]={0,0,0,1};
@@ -149,6 +151,9 @@ class ofApp : public ofBaseApp{
   void shader_end(int is_image);
   void YCbCr2RGB();
   static int dv_map_mode;
+  static int link_bpc;
+  void promoteToLinkDepth();
+  int promoteCode(int code, int from_max, int to_bits, int full_range);
   static int dv_minpq;
   static int dv_maxpq;
   static int dv_diagonal;

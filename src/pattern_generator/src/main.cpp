@@ -157,6 +157,7 @@ int main(int argc, char **argv){
   ofxRPI4Window::hdr_metadata.hdmi_metadata_type1.max_display_mastering_luminance=atof(max_luma.c_str());
   ofxRPI4Window::hdr_metadata.hdmi_metadata_type1.min_display_mastering_luminance=atof(min_luma.c_str());
   ofxRPI4Window::avi_info.max_bpc=atoi(max_bpc.c_str());
+  ofApp::link_bpc=atoi(max_bpc.c_str());
   ofxRPI4Window::mode_idx=atoi(mode_idx.c_str());
   ofxRPI4Window::dv_status=atoi(dv_status.c_str());
   ofxRPI4Window::dv_interface=atoi(dv_interface.c_str());

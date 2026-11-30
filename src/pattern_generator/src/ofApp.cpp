@@ -195,6 +195,7 @@ void ofApp::update(){
   frame=frame_to_draw=entered=0;
   p_name=m_name="";
   source_max=255;
+  source_max_set=0;
   n_draw[frame]=0;
   int dropped_frames=0, dropped_draws=0;
   ofApp::log("\n\n");
@@ -253,6 +254,7 @@ void ofApp::update(){
      source_max=255;
     if(source_max != 255 && source_max != 1023 && source_max != 4095)
      source_max=255;
+    source_max_set=1;
    }
    /* End Patch RPI P4 */
    if(el[0] == "POSITION") {
@@ -314,7 +316,7 @@ void ofApp::update(){
    ofLogWarning("ofApp") << "Pattern file: " << dropped_draws
     << " draws past the frame limit or the " << static_cast<int>(MAX_DRAWS_PER_FRAME)
     << "-draws-per-frame limit ignored";
-
+  promoteToLinkDepth();
  }
   /* Start Patch RPI P4 */
 	if (draw_type == "IMAGE") {
@@ -529,6 +531,7 @@ void ofApp::set_values () {
  arr_bits[frame][n_draw[frame]]=bits;
  arr_source_max[frame][n_draw[frame]]=source_max;
  arr_source_range[frame][n_draw[frame]]=source_range;
+ arr_source_max_set[frame][n_draw[frame]]=source_max_set;
  ofxRPI4Window::bit_depth=bits;
  if (!usesDolbyVisionTransport())
   ofxRPI4Window::avi_info.max_bpc = bits;
@@ -1034,6 +1037,75 @@ void ofApp::YCbCr2RGB(){
 
 
 int ofApp::dv_map_mode=2;
+int ofApp::link_bpc=0;
+
+/*
+ * One source code in the [0, from_max] domain as the code a to_bits surface
+ * carries. Full-range RGB maps endpoint to endpoint, Round[c x max_to /
+ * max_from]; studio-range and Y'CbCr codes keep their place on the code
+ * grid, Round[c x 2^(to-from)] (BT.2100 Table 9 / BT.709 n-bit coding), so
+ * 8-bit 16/235 land on 10-bit 64/940 and 12-bit 2011 on 10-bit 503.
+ */
+int ofApp::promoteCode(int code, int from_max, int to_bits, int full_range) {
+ int to_max=(1 << to_bits)-1;
+ if(from_max == to_max) return code;
+ if(code < 0) return code;
+ if(code > from_max) code=from_max;
+ if(full_range)
+  return (int)(((long long)code * to_max + from_max / 2) / from_max);
+ int from_bits=(from_max == 4095) ? 12 : (from_max == 1023) ? 10 : 8;
+ if(to_bits >= from_bits) return code << (to_bits - from_bits);
+ int shift=from_bits - to_bits;
+ int v=(code + (1 << (shift-1))) >> shift;
+ return (v > to_max) ? to_max : v;
+}
+
+/*
+ * Draw every solid of the pattern at the link depth. A pattern authored at a
+ * different depth (BITS=8 windows, G1 plates, 12-bit SOURCE_MAX=4095 codes on
+ * a 10-bit link) was drawn at its own depth: an 8-bit surface left the vc4
+ * pipeline to widen 8-bit codes for a 10-bit link, and 12-bit codes on a
+ * 10-bit surface saturated. Converting the codes here keeps the framebuffer,
+ * and so the cable, on the exact link code. Images keep their own surface.
+ * The standard DV tunnel packs its own source domain and is never touched.
+ */
+void ofApp::promoteToLinkDepth() {
+ if(ofxRPI4Window::is_std_DoVi) return;
+ if(link_bpc < 10) return;
+ int last=(frame < MAX_FRAMES) ? frame : MAX_FRAMES-1;
+ for(int f=0;f<=last;f++)
+  for(int d=0;d<n_draw[f] && d<MAX_DRAWS_PER_FRAME;d++)
+   if(arr_draw[f][d] == 5) return;
+ const int target=10;
+ int promoted=0;
+ for(int f=0;f<=last;f++) {
+  for(int d=0;d<n_draw[f] && d<MAX_DRAWS_PER_FRAME;d++) {
+   int b=arr_bits[f][d];
+   if(b != 8 && b != 10) continue;
+   int from_max=(1 << b)-1;
+   if(arr_source_max_set[f][d] && arr_source_max[f][d] != from_max &&
+      (arr_source_max[f][d] == 255 || arr_source_max[f][d] == 1023 || arr_source_max[f][d] == 4095))
+    from_max=arr_source_max[f][d];
+   if(from_max == (1 << target)-1) continue;
+   int full=(ofxRPI4Window::avi_info.output_format == 0 && arr_source_range[f][d] == 0) ? 1 : 0;
+   arr_red[f][d]=promoteCode(arr_red[f][d],from_max,target,full);
+   arr_green[f][d]=promoteCode(arr_green[f][d],from_max,target,full);
+   arr_blue[f][d]=promoteCode(arr_blue[f][d],from_max,target,full);
+   if(arr_redbg[f][d] != -1) {
+    arr_redbg[f][d]=promoteCode(arr_redbg[f][d],from_max,target,full);
+    arr_greenbg[f][d]=promoteCode(arr_greenbg[f][d],from_max,target,full);
+    arr_bluebg[f][d]=promoteCode(arr_bluebg[f][d],from_max,target,full);
+   }
+   arr_bits[f][d]=target;
+   arr_source_max[f][d]=(1 << target)-1;
+   promoted++;
+  }
+ }
+ if(!promoted) return;
+ ofxRPI4Window::bit_depth=target;
+ if(!usesDolbyVisionTransport())
+  ofxRPI4Window::avi_info.max_bpc=target;
+}
 int ofApp::dv_minpq=62;
 int ofApp::dv_maxpq=3696;
 int ofApp::dv_diagonal=42;
