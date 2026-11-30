@@ -325,6 +325,16 @@ $LG_REMOTE_APP_SIGNATURE=(
  "2DXzdKX9NmmyqzJ3o/0lkk/N97gfVRLW5hA29yeAwaCViZNCP8iC9aO0q9fQoj".
  "oa7NQnAtw=="
 );
+$LG_TEST_REMOTE_APP_SIGNATURE=(
+ "eyJhbGdvcml0aG0iOiJSU0EtU0hBMjU2Iiwia2V5SWQiOiJ0ZXN0LXNpZ25pbm".
+ "ctY2VydCIsInNpZ25hdHVyZVZlcnNpb24iOjF9.CHgjyv0gsB4sHNSJ2VVHFdk".
+ "4yvc+XdMCxOtQChuXKqFNMVGYb9PmcsiDI98tP4ylQVWZDJfjQgjktez7ccQq9".
+ "DLFmKpiF/RRlPz8RycRAkJkAzlZfwIUrIFC9QCxnigPVKk4BYiTmUf/dyijz9w".
+ "FdmLujMtLsD8K53/tf5tjDIuUbz46OfIsrMr+9YaAlhrQz9HJPL8mWhKIRPX18".
+ "5ObbZTXyr+tp6/XLbas0G/jW8Q5d9d3YaFt9cYVadiS7cDU3uGL4kLZO59L3r9".
+ "CvLtwfd6N11P5DIumA1o8vIx3fM//eX2JNk8UYDJ4huAhK69qh26EGiIJ+iTyn".
+ "VJerrv4Xg=="
+);
 
 ###############################################
 #              JSON Helpers                   #
@@ -777,10 +787,11 @@ sub lg_registration_manifest_style (@) {
   my $profile=lc(defined($hello_info) ? "$hello_info" : "");
   return "unsigned" if($profile eq "unsigned");
   return "generic" if($profile eq "generic");
+  return "test_remote" if($profile eq "test_remote");
   return "legacy";
  }
  my $release=$hello_info->{"deviceOSReleaseVersion"}||"";
- return "generic" if($release =~ /^(\d+)/ && int($1) >= 11);
+ return "test_remote" if($release =~ /^(\d+)/ && int($1) >= 11);
  return "legacy";
 }
 
@@ -818,6 +829,42 @@ sub lg_registration_manifest (@) {
      "UPDATE_FROM_REMOTE_APP","READ_LGE_TV_INPUT_EVENTS","READ_TV_CURRENT_TIME"
     ],
     serial => "2f930e2d2cfe083771f68e4fe7bb07",
+    vendorId => "com.lge",
+   },
+  };
+ }
+
+ # webOS 11+ (C2 on 11.2 verified) accepts the 2013 signed test remote
+ # manifest and grants it the calibration writes; the unsigned generic
+ # identity does not reach them.
+ if($style eq "test_remote") {
+  return {
+   appVersion => "1.0",
+   manifestVersion => 1,
+   permissions => [
+    "LAUNCH","LAUNCH_WEBAPP","TEST_OPEN","TEST_PROTECTED",
+    "CONTROL_AUDIO","CONTROL_DISPLAY","CONTROL_INPUT_JOYSTICK","CONTROL_INPUT_MEDIA_RECORDING",
+    "CONTROL_INPUT_MEDIA_PLAYBACK","CONTROL_INPUT_TV","CONTROL_POWER","CONTROL_INPUT_TEXT",
+    "CONTROL_MOUSE_AND_KEYBOARD","READ_APP_STATUS","READ_CURRENT_CHANNEL","READ_INPUT_DEVICE_LIST",
+    "READ_NETWORK_STATE","READ_INSTALLED_APPS","READ_TV_CHANNEL_LIST","READ_SETTINGS",
+    "WRITE_NOTIFICATION_TOAST"
+   ],
+   signatures => [{ signature => $LG_TEST_REMOTE_APP_SIGNATURE, signatureVersion => 1 }],
+   signed => {
+    appId => "com.lge.test",
+    created => "20130630",
+    localizedAppNames => {
+     "" => "Test Remote App",
+     "ko-KR" => "Test \x{B9AC}\x{BAA8}\x{CEE8} \x{C571}",
+     "zxx-XX" => "\x{041B}\x{0413} Test R\x{044D}\x{043C}ot\x{044D} A\x{041F}\x{041F}",
+    },
+    localizedVendorNames => { "" => "LG Electronics" },
+    permissions => [
+     "TEST_SECURE","READ_RUNNING_APPS","READ_LGE_SDX","READ_LGE_TV_INPUT_EVENTS",
+     "READ_NOTIFICATIONS","SEARCH","WRITE_SETTINGS","WRITE_NOTIFICATION_ALERT",
+     "READ_UPDATE_INFO","UPDATE_FROM_REMOTE_APP"
+    ],
+    serial => "3c6f8f1519ac979d1ce1064329e0f2e7",
     vendorId => "com.lge",
    },
   };
@@ -982,11 +1029,12 @@ sub lg_register_session_with_compatibility (@) {
  my $memo_key=$ip."|".($system_info->{"modelName"}||"");
  my $forced_manifest=&lg_force_generic_manifest() ? "generic" : "";
  my $memo_manifest=$_lg_registration_manifest_for{$memo_key}||&lg_registration_manifest_memo_load($memo_key);
- my $hello_manifest=(&lg_registration_manifest_style($hello_info) eq "generic") ? "generic" : "";
+ my $hello_style=&lg_registration_manifest_style($hello_info);
+ my $hello_manifest=($hello_style eq "generic" || $hello_style eq "test_remote") ? $hello_style : "";
  my $direct_manifest=$forced_manifest || $memo_manifest || $hello_manifest;
  my $manifest_reason=$forced_manifest ? "forced" : $memo_manifest ? "memo" : $hello_manifest ? "hello" : "legacy";
 
- if($direct_manifest eq "unsigned" || $direct_manifest eq "generic") {
+ if($direct_manifest eq "unsigned" || $direct_manifest eq "generic" || $direct_manifest eq "test_remote") {
   if(!&websocket_send_json($session,&lg_message_register($client_key,$pairing_type,$force_pairing,$direct_manifest))) {
    &websocket_close($session);
    return &json_error("Unable to send LG registration request");
