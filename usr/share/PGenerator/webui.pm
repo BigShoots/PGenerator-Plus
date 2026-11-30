@@ -11049,6 +11049,11 @@ sub webui_apply_config (@) {
    &sudo("SET_PGENERATOR_CONF",$k,$changes{$k}) if($value_changed || ($dv_pair_changed && ($k eq "dv_metadata" || $k eq "dv_map_mode")));
    $pgenerator_conf{$k}=$changes{$k};
    $webui_rgb_quant_range_preferred=$changes{$k} if($k eq "rgb_quant_range");
+   # Keep the chosen resolution itself, so a reboot restores it even if the
+   # display lists its modes in another order (pg_restore_saved_mode).
+   if($k eq "mode_idx" && $value_changed) {
+    eval { &pg_remember_mode_res($changes{$k}); 1; } or &log("WebUI: could not record the display mode: ".($@||"unknown error"));
+   }
    # Only a restart-key whose value actually CHANGED bounces the renderer.
    # The derivation above backfills keys unconditionally (signal_mode on
    # every POST; max_bpc=10 whenever the live color format is YCbCr 422),

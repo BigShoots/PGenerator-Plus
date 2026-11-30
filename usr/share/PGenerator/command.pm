@@ -18,29 +18,100 @@
 #
 
 ###############################################
-#   Auto-Select 4K 30Hz Mode (Pi 4 KMS)      #
+#   Saved Display Mode (KMS)                  #
 ###############################################
-sub auto_select_4k_mode (@) {
- return if($pgenerator_conf{"mode_idx"} ne "");
+# mode_idx is a position in the connector's mode list, which can come back in
+# a different order (another TV or input, a display that was off at boot).
+# mode_res keeps the chosen timing ("1920x1080@60.00", "1920x1080i@60.00") so
+# the choice survives a reboot; with no choice yet the default is 1080p60,
+# which every picture mode accepts (the preferred 4K60 does not).
+
+# The connected connector's modes from modetest output:
+# [{idx,w,h,interlace,refresh,userdef,res}], first connected connector only.
+sub pg_mode_list (@) {
+ my $text=shift;
+ $text=`timeout 3 $modetest 2>/dev/null` if(!defined $text);
+ my (@modes,%seen);
+ my $found=0;
+ foreach my $line (split(/\n/,$text // "")) {
+  $found=1 if($line=~/\s+connected/);
+  next if(!$found);
+  next if($line!~/#(\d+)\s+(\d+)x(\d+)(i?)\s+(\d+(?:\.\d+)?)\s/);
+  my ($idx,$w,$h,$i,$refresh)=($1,$2,$3,$4,$5);
+  next if($seen{$idx}++);
+  my $interlace=($i eq "i" || $line=~/\binterlace\b/) ? 1 : 0;
+  push(@modes,{idx=>$idx,w=>$w,h=>$h,interlace=>$interlace,refresh=>$refresh,
+   userdef=>($line=~/userdef/ ? 1 : 0),
+   res=>sprintf("%dx%d%s@%.2f",$w,$h,$interlace ? "i" : "",$refresh)});
+ }
+ return @modes;
+}
+
+sub pg_mode_res_for_idx (@) {
+ my ($idx,@modes)=@_;
+ return "" if(!defined $idx || $idx!~/^\d+$/);
+ foreach my $m (@modes) { return $m->{res} if($m->{idx} == $idx); }
+ return "";
+}
+
+# EDID modes first: a user-defined (video=) copy of the same timing is hidden.
+sub pg_mode_idx_for_res (@) {
+ my ($res,@modes)=@_;
+ return "" if(!defined $res || $res eq "");
+ foreach my $userdef (0,1) {
+  foreach my $m (@modes) { return $m->{idx} if($m->{res} eq $res && $m->{userdef} == $userdef); }
+ }
+ return "";
+}
+
+sub pg_default_mode_idx (@) {
+ my @modes=@_;
+ foreach my $res ("1920x1080\@60.00","1920x1080\@59.94") {
+  my $idx=&pg_mode_idx_for_res($res,@modes);
+  return $idx if($idx ne "");
+ }
+ return "";
+}
+
+# Record the timing behind a newly selected mode_idx.
+sub pg_remember_mode_res (@) {
+ my $idx=shift;
+ my @modes=@_ ? @_ : &pg_mode_list();
+ my $res=&pg_mode_res_for_idx($idx,@modes);
+ return if($res eq "" || ($pgenerator_conf{"mode_res"} // "") eq $res);
+ &sudo("SET_PGENERATOR_CONF","mode_res",$res);
+ $pgenerator_conf{"mode_res"}=$res;
+}
+
+# Before the renderer starts: point mode_idx back at the saved timing, or at
+# 1080p60 when nothing has been chosen. A display that reports no modes (off,
+# no EDID) changes nothing, so the choice is still there when it comes back.
+sub pg_restore_saved_mode (@) {
  return if(!$is_kms);
- my $target_idx="";
- my $found_connector=0;
- open(CMD_MODETEST,"timeout 3 $modetest 2>/dev/null|");
- while(<CMD_MODETEST>) {
-  $found_connector=1 if(/\s+connected/);
-  next if(!$found_connector);
-  # Match progressive 3840x2160 @ 30 Hz  (e.g. #123 3840x2160 30.00 ...)
-  if(/#(\d+)\s+3840x2160\s+30\.\d+/ && !/interlace/) {
-   $target_idx=$1;
-   last;
+ my @modes=&pg_mode_list(@_);
+ return if(!@modes);
+ my $idx=$pgenerator_conf{"mode_idx"} // "";
+ my $res=$pgenerator_conf{"mode_res"} // "";
+ if($res ne "") {
+  my $want=&pg_mode_idx_for_res($res,@modes);
+  if($want ne "" && "$want" ne "$idx") {
+   &sudo("SET_PGENERATOR_CONF","mode_idx","$want");
+   $pgenerator_conf{"mode_idx"}="$want";
+   &log("Display mode: restored $res as mode_idx=$want (was ".($idx eq "" ? "unset" : $idx).")");
   }
+  return;
  }
- close(CMD_MODETEST);
- if($target_idx ne "") {
-  &sudo("SET_PGENERATOR_CONF","mode_idx","$target_idx");
-  $pgenerator_conf{"mode_idx"}="$target_idx";
-  &log("Auto-selected 4K 30Hz mode_idx=$target_idx");
+ if($idx=~/^\d+$/) {
+  # Chosen before mode_res existed: keep that choice from now on.
+  &pg_remember_mode_res($idx,@modes);
+  return;
  }
+ my $default=&pg_default_mode_idx(@modes);
+ return if($default eq "");
+ &sudo("SET_PGENERATOR_CONF","mode_idx","$default");
+ $pgenerator_conf{"mode_idx"}="$default";
+ &pg_remember_mode_res($default,@modes);
+ &log("Display mode: no saved choice; defaulting to 1080p60 mode_idx=$default");
 }
 
 sub webui_preferred_rgb_quant_range (@) {
@@ -777,7 +848,7 @@ sub pattern_generator_start_unlocked(@) {
  # (LLDV is retired; see pg_dv_transport_mode()) before choosing PGeneratord
  # vs PGeneratord.dv.
  &normalize_signal_mode_conf();
- &auto_select_4k_mode();
+ &pg_restore_saved_mode();
  &apply_drm_properties();
  # apply_drm_properties() above issued up to 6 modetest -w writes; wait for
  # the kernel to release DRM master before spawning the renderer (see
@@ -1227,6 +1298,7 @@ sub pgenerator_cmd (@) {
    }
    &sudo("SET_PGENERATOR_CONF","mode_idx",$set_idx);
    $pgenerator_conf{"mode_idx"}=$set_idx;
+   &pg_remember_mode_res($set_idx);
    unlink("$info_dir/GET_MODES_AVAILABLE.info");
    unlink("$info_dir/GET_MODE.info");
    unlink("$info_dir/GET_HDMI_INFO.info");

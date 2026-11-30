@@ -2364,7 +2364,20 @@ function dvTransportDefaults(mode){
  return {dv_transport:'standard',is_ll_dovi:'0',is_std_dovi:'1',dv_interface:'0',color_format:'0',max_bpc:'8',rgb_quant_range:'2'};
 }
 
+// 1080p60 (else 59.94) from the display's own mode list: the TV's preferred
+// 4K60 does not allow every picture mode, so it is not the default.
+function pgDefaultModeIdx(){
+ const sel=document.getElementById('mode_idx');
+ if(!sel) return '';
+ for(const re of [/^1920x1080 @ 60(\.0+)?Hz$/,/^1920x1080 @ 59\.94Hz$/]){
+  const o=[...sel.options].find(opt=>re.test(opt.title||''));
+  if(o) return o.value;
+ }
+ return '';
+}
 function resetDefaults(){
+ const defaultMode=pgDefaultModeIdx();
+ if(defaultMode!=='') setVal('mode_idx',defaultMode);
  setVal('signal_mode','sdr');
  setVal('max_bpc','8');
  setVal('color_format','0');
