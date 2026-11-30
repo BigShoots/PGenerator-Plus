@@ -22,12 +22,15 @@
 ###############################################
 # mode_idx is a position in the connector's mode list, which can come back in
 # a different order (another TV or input, a display that was off at boot).
-# mode_res keeps the chosen timing ("1920x1080@60.00", "1920x1080i@60.00") so
-# the choice survives a reboot; with no choice yet the default is 1080p60,
-# which every picture mode accepts (the preferred 4K60 does not).
+# mode_res keeps the chosen timing with its sync polarity
+# ("1920x1080@60.00/pp", "1920x1080i@60.00/pp") so the choice survives a
+# reboot. With no choice yet the default is 1080p60, which every picture mode
+# accepts (the preferred 4K60 does not), in its +hsync/+vsync CEA form: the
+# -/- copy some EDIDs list matches no VIC and Dolby Vision sinks refuse it.
 
 # The connected connector's modes from modetest output:
-# [{idx,w,h,interlace,refresh,userdef,res}], first connected connector only.
+# [{idx,w,h,interlace,refresh,sync,userdef,base,res}], first connected
+# connector only. sync is "pp"/"nn"/"pn"/"np" (h then v, p = positive).
 sub pg_mode_list (@) {
  my $text=shift;
  $text=`timeout 3 $modetest 2>/dev/null` if(!defined $text);
@@ -40,9 +43,10 @@ sub pg_mode_list (@) {
   my ($idx,$w,$h,$i,$refresh)=($1,$2,$3,$4,$5);
   next if($seen{$idx}++);
   my $interlace=($i eq "i" || $line=~/\binterlace\b/) ? 1 : 0;
-  push(@modes,{idx=>$idx,w=>$w,h=>$h,interlace=>$interlace,refresh=>$refresh,
-   userdef=>($line=~/userdef/ ? 1 : 0),
-   res=>sprintf("%dx%d%s@%.2f",$w,$h,$interlace ? "i" : "",$refresh)});
+  my $sync=($line=~/\bnhsync\b/ ? "n" : "p").($line=~/\bnvsync\b/ ? "n" : "p");
+  my $base=sprintf("%dx%d%s@%.2f",$w,$h,$interlace ? "i" : "",$refresh);
+  push(@modes,{idx=>$idx,w=>$w,h=>$h,interlace=>$interlace,refresh=>$refresh,sync=>$sync,
+   userdef=>($line=~/userdef/ ? 1 : 0),base=>$base,res=>"$base/$sync"});
  }
  return @modes;
 }
@@ -54,19 +58,29 @@ sub pg_mode_res_for_idx (@) {
  return "";
 }
 
-# EDID modes first: a user-defined (video=) copy of the same timing is hidden.
+# Exact timing and polarity first; a saved timing without polarity, or one
+# the display no longer offers in that polarity, takes the same timing with
+# +/+ sync first. EDID modes before a user-defined (video=) copy.
 sub pg_mode_idx_for_res (@) {
  my ($res,@modes)=@_;
  return "" if(!defined $res || $res eq "");
- foreach my $userdef (0,1) {
-  foreach my $m (@modes) { return $m->{idx} if($m->{res} eq $res && $m->{userdef} == $userdef); }
+ my ($base)=split(m{/},$res);
+ my @order=(
+  sub { $_[0]->{res} eq $res },
+  sub { $_[0]->{base} eq $base && $_[0]->{sync} eq "pp" },
+  sub { $_[0]->{base} eq $base },
+ );
+ foreach my $test (@order) {
+  foreach my $userdef (0,1) {
+   foreach my $m (@modes) { return $m->{idx} if($m->{userdef} == $userdef && $test->($m)); }
+  }
  }
  return "";
 }
 
 sub pg_default_mode_idx (@) {
  my @modes=@_;
- foreach my $res ("1920x1080\@60.00","1920x1080\@59.94") {
+ foreach my $res ("1920x1080\@60.00/pp","1920x1080\@59.94/pp") {
   my $idx=&pg_mode_idx_for_res($res,@modes);
   return $idx if($idx ne "");
  }
@@ -94,11 +108,14 @@ sub pg_restore_saved_mode (@) {
  my $res=$pgenerator_conf{"mode_res"} // "";
  if($res ne "") {
   my $want=&pg_mode_idx_for_res($res,@modes);
-  if($want ne "" && "$want" ne "$idx") {
+  return if($want eq "");
+  if("$want" ne "$idx") {
    &sudo("SET_PGENERATOR_CONF","mode_idx","$want");
    $pgenerator_conf{"mode_idx"}="$want";
    &log("Display mode: restored $res as mode_idx=$want (was ".($idx eq "" ? "unset" : $idx).")");
   }
+  # Store the full form (with sync polarity) of what was matched.
+  &pg_remember_mode_res($want,@modes);
   return;
  }
  if($idx=~/^\d+$/) {

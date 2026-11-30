@@ -2365,12 +2365,15 @@ function dvTransportDefaults(mode){
 }
 
 // 1080p60 (else 59.94) from the display's own mode list: the TV's preferred
-// 4K60 does not allow every picture mode, so it is not the default.
+// 4K60 does not allow every picture mode, so it is not the default. Prefer the
+// +vsync CEA timing; the -vsync copy matches no VIC and DV sinks refuse it.
 function pgDefaultModeIdx(){
  const sel=document.getElementById('mode_idx');
  if(!sel) return '';
+ const opts=[...sel.options];
  for(const re of [/^1920x1080 @ 60(\.0+)?Hz$/,/^1920x1080 @ 59\.94Hz$/]){
-  const o=[...sel.options].find(opt=>re.test(opt.title||''));
+  const matches=opts.filter(opt=>re.test(opt.title||''));
+  const o=matches.find(opt=>!/nvsync/.test(opt.textContent||''))||matches[0];
   if(o) return o.value;
  }
  return '';
