@@ -56,3 +56,6 @@ local-deployer/
 tools/
 release-draft/
 tools-testing/
+
+# Test suite stays local only
+/t/
