@@ -13438,6 +13438,15 @@ sub webui_idle_card_status_json (@) {
  my ($enabled,$delay)=&webui_idle_card_settings();
  my $status=eval { JSON::PP::decode_json($_idle_card_status||"{}") } || {};
  $status={} if(ref($status) ne "HASH");
+ # The timer republishes about once a second. Until it has seen a changed
+ # on/off setting, report the setting rather than the old timer state.
+ my $state=$status->{state}||"starting";
+ if(!$enabled && $state ne "off") {
+  $status->{state}="off";
+  delete($status->{card});
+ } elsif($enabled && $state eq "off") {
+  $status->{state}="starting";
+ }
  $status->{enabled}=$enabled ? JSON::PP::true : JSON::PP::false;
  $status->{delay_s}=$delay;
  $status->{state}||="starting";
@@ -13751,12 +13760,46 @@ sub webui_pattern_image_pattern (@) {
  return "DRAW=IMAGE\nDIM=$w,$h\nRGB=0,0,0\nBG=0,0,0\nPOSITION=0,0\nIMAGE=$img\nEND=1\n";
 }
 
+# HDR10 bar levels for White Clipping, in nits: from half the configured peak
+# to four times it, then 10000, so the bars show where the display stops
+# resolving highlights. The SDR 232-255 bars scaled to a PQ peak only covered
+# about 70-100 % of the peak and nothing above it. Returns [code, nits] pairs,
+# one per distinct 8-bit PQ code, at most 13.
+# 8-bit PQ code for a light level, in the range the IMAGE path expects its
+# bytes in: limited-range sources are authored as 16-235 codes.
+sub webui_pattern_pq_image_byte (@) {
+ my $pq=&webui_pattern_pq_encode_normalized(shift);
+ return int(16+$pq*219+0.5) if($webui_pattern_image_source_range eq "LIMITED");
+ return int($pq*255+0.5);
+}
+
+sub webui_pattern_white_clipping_pq_levels (@) {
+ my $peak=shift;
+ $peak=1000 if(!defined($peak) || $peak !~ /^\d+(\.\d+)?$/ || $peak <= 0);
+ $peak=10000 if($peak > 10000);
+ my @levels;
+ my %seen;
+ foreach my $f (0.5,0.6,0.7,0.8,0.9,1.0,1.1,1.25,1.5,2,3,4) {
+  my $nits=$peak*$f;
+  last if($nits > 10000);
+  $nits=($nits >= 100) ? int($nits/10+0.5)*10 : int($nits+0.5);
+  my $code=&webui_pattern_pq_image_byte($nits);
+  next if($seen{$code}++);
+  push(@levels,[$code,$nits]);
+ }
+ my $top=&webui_pattern_pq_image_byte(10000);
+ push(@levels,[$top,10000]) if(!$seen{$top}++);
+ splice(@levels,0,scalar(@levels)-13) if(scalar(@levels) > 13);
+ return @levels;
+}
+
 sub webui_pattern_render_white_clipping (@) {
  my $file=shift;
  my $w=int(shift);
  my $h=int(shift);
  my $signal_mode=shift;
  my $max_luma=shift;
+ return &webui_pattern_render_white_clipping_pq($file,$w,$h,$max_luma) if(lc($signal_mode || "") eq "hdr10");
  my $image=&webui_pattern_image_new($w,$h,0,0,0);
  my @levels=(232,234,236,238,240,242,244,246,248,250,252,254,255);
  my @labels=@levels;
@@ -13792,6 +13835,51 @@ sub webui_pattern_render_white_clipping (@) {
   $x2=$slot_x2 if($x2 < $x1);
   &webui_pattern_image_rect($image,$x1,$bar_y1,$x2,$bar_y2,$v,$v,$v);
   &webui_pattern_image_text_center($image,$label,$slot_x1,$slot_x2,$footer_y+int(($footer_h-5*$scale)/2),$scale,255,255,255);
+ }
+ return &webui_pattern_image_save($image,$file);
+}
+
+# HDR10 White Clipping: the SDR layout with PQ bars labelled in nits on a
+# 203-nit (BT.2408 reference white) field. Labels stay at a fixed mid grey
+# so they read without being highlights themselves.
+sub webui_pattern_render_white_clipping_pq (@) {
+ my $file=shift;
+ my $w=int(shift);
+ my $h=int(shift);
+ my $max_luma=shift;
+ my @levels=&webui_pattern_white_clipping_pq_levels($max_luma);
+ return 0 if(!@levels);
+ my $image=&webui_pattern_image_new($w,$h,0,0,0);
+ my $panel_x=int($w*0.06);
+ my $panel_y=int($h*0.15);
+ my $panel_w=$w-$panel_x*2;
+ my $panel_h=int($h*0.52);
+ my $footer_y=$panel_y+$panel_h+int($h*0.045);
+ my $footer_h=int($h*0.11);
+ my $panel_bg=&webui_pattern_pq_image_byte(203);
+ my $frame=&webui_pattern_pq_image_byte(20);
+ my $label_grey=&webui_pattern_pq_image_byte(100);
+ my $frame_t=int($h/360);
+ my $gap=int($panel_w/(scalar(@levels)*10));
+ my $scale=&webui_pattern_label_scale($h);
+ my $bar_y1=$panel_y+int($panel_h*0.10);
+ my $bar_y2=$panel_y+$panel_h-int($panel_h*0.10)-1;
+ $frame_t=2 if($frame_t < 2);
+ $gap=2 if($gap < 2);
+ &webui_pattern_image_rect($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$panel_bg,$panel_bg,$panel_bg);
+ &webui_pattern_image_box($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$frame_t,$frame,$frame,$frame);
+ &webui_pattern_image_box($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$frame_t,$frame,$frame,$frame);
+ for(my $i=0;$i<scalar(@levels);$i++) {
+  my $slot_x1=$panel_x+int($i*$panel_w/scalar(@levels));
+  my $slot_x2=$panel_x+int((($i+1)*$panel_w)/scalar(@levels))-1;
+  $slot_x2=$panel_x+$panel_w-1 if($i == scalar(@levels)-1);
+  my $x1=$slot_x1+$gap;
+  my $x2=$slot_x2-$gap;
+  my ($v,$nits)=@{$levels[$i]};
+  $x1=$slot_x1 if($x1 > $x2);
+  $x2=$slot_x2 if($x2 < $x1);
+  &webui_pattern_image_rect($image,$x1,$bar_y1,$x2,$bar_y2,$v,$v,$v);
+  &webui_pattern_image_text_center($image,"$nits",$slot_x1,$slot_x2,$footer_y+int(($footer_h-5*$scale)/2),$scale,$label_grey,$label_grey,$label_grey);
  }
  return &webui_pattern_image_save($image,$file);
 }

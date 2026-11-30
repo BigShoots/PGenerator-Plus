@@ -688,6 +688,7 @@ transition:all .2s;line-height:1.2;font-weight:500;-webkit-tap-highlight-color:t
 .pat-btn:focus-visible{border-color:var(--accent);box-shadow:0 0 0 1px rgba(91,127,255,.35)}
 .pat-btn.active{border-color:var(--accent);background:rgba(91,127,255,.15)}
 .pat-btn-sm{padding:5px 2px;font-size:.65rem}
+.pat-btn:disabled{opacity:.45;cursor:not-allowed;transform:none}
 .pat-section{margin-bottom:8px}
 .pat-section-title{font-size:.65rem;color:var(--text2);text-transform:uppercase;
 letter-spacing:.5px;margin-bottom:4px;padding-bottom:2px;border-bottom:1px solid var(--border);
@@ -708,7 +709,7 @@ cursor:pointer;user-select:none;display:flex;align-items:center;gap:4px}
 .diag-custom-picker .diag-asset-icon-btn-delete:disabled{opacity:.35;cursor:not-allowed;color:#fff;border-color:var(--border)}
 .diag-custom-picker .diag-asset-icon-btn-delete:not(:disabled):hover{color:#fff;background:var(--red);border-color:var(--red)}
 @media (max-width:720px){.diag-pattern-layout{grid-template-columns:1fr}}
-@media (hover:hover) and (pointer:fine){.pat-btn:hover{border-color:var(--accent);background:#1a1a2e;transform:translateY(-1px)}}
+@media (hover:hover) and (pointer:fine){.pat-btn:hover:not(:disabled){border-color:var(--accent);background:#1a1a2e;transform:translateY(-1px)}}
 .sat-row{display:flex;align-items:center;gap:4px;margin-bottom:4px}
 .sat-label{width:52px;font-size:.65rem;font-weight:600;flex-shrink:0}
 .sat-btns{display:flex;gap:4px;flex:1;flex-wrap:wrap}

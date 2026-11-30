@@ -1838,7 +1838,7 @@ function formatUptime(s){
 }
 
 const DIAG_DESCRIPTIONS={
- white_clipping:'<b>White Clipping (Contrast)</b> &mdash; Labeled near-white bars from 232 to 255 on a reference-white field. Set HDMI output to RGB, then lower Contrast/White Level until the 236+ bars separate cleanly and 255 is not clipped into the background.',
+ white_clipping:'<b>White Clipping (Contrast)</b> &mdash; Labeled near-white bars from 232 to 255 on a reference-white field. Set HDMI output to RGB, then lower Contrast/White Level until the 236+ bars separate cleanly and 255 is not clipped into the background. In HDR10 the bars are labelled in nits instead, from half the HDR Metadata Max Luma up to 4&times; it and 10000, on a 203-nit field: the last bar you can tell apart is where the display stops resolving highlights.',
  black_clipping:'<b>Black Clipping / PLUGE (Brightness)</b> &mdash; Labeled near-black bars from 2 to 25 on black. Set HDMI output to RGB, then raise Brightness until the first few bars above black become barely visible without turning the whole background gray.',
  color_bars:'<b>Color Bars</b> &mdash; 75% Rec.709 bars with a mid reference strip and a bottom PLUGE/white section for quick color and level checks. Use this pattern with HDMI output set to RGB.',
  gray_ramp:'<b>Gray Ramp</b> &mdash; Smooth black-to-white ramp across the top with 11 stepped gray bars underneath. Use HDMI RGB output and check for smooth transitions, neutral grayscale, and no banding.',
@@ -2245,9 +2245,19 @@ async function diagHandleAssetUpload(kind,evt){
 function updateDiagAvsHd709Visibility(){
  const el=document.getElementById('diagAvsHd709Section');
  const isSdr=getVal('signal_mode')==='sdr';
- if(el) el.style.display=isSdr?'':'none';
+ // Keep the built-in videos listed outside SDR, greyed out with a note, so
+ // they don't look like they were removed.
+ if(el){
+  el.style.display='';
+  el.querySelectorAll('.pat-btn').forEach(b=>{
+   b.disabled=!isSdr;
+   b.title=isSdr?'':'SDR only: switch Signal Mode to SDR to play this video';
+  });
+ }
+ const note=document.getElementById('diagAvsHd709SdrNote');
+ if(note) note.style.display=isSdr?'none':'';
  const vlabel=document.getElementById('diagVideoLabel');
- if(vlabel) vlabel.style.display=isSdr?'none':'';
+ if(vlabel) vlabel.style.display='none';
  if(!isSdr&&activePattern&&isAvsHd709Pattern(activePattern)) stopPattern();
 }
 function updateDiagInfo(name){
@@ -2373,7 +2383,16 @@ function resetDefaults(){
  updateModeVisibility();
  updateDropdowns();
  checkSettingsChanged();
- toast('Defaults loaded. Click Apply to save and restart.');
+ if(window._savedConfig&&!hasUnsavedSettings()){
+  toast('Display settings are already at their defaults. Nothing to apply.');
+  return;
+ }
+ toast('Defaults loaded. Click Apply & Restart to use them.');
+ // The Apply bar can sit far below this card; bring it into view.
+ const applyBar=document.getElementById('applyBar');
+ if(applyBar&&applyBar.style.display!=='none'&&applyBar.scrollIntoView){
+  try{ applyBar.scrollIntoView({behavior:'smooth',block:'nearest'}); }catch(e){ applyBar.scrollIntoView(); }
+ }
 }
 
 async function applySettings(){
@@ -3057,6 +3076,7 @@ function idleCardRender(st){
  }
  const status=document.getElementById('idleCardStatus');
  if(status){ status.dataset.state=st.state||''; status.textContent=idleCardStatusText(st); }
+ idleCardSyncShowButton();
  const img=document.getElementById('idleCardPreview');
  const empty=document.getElementById('idleCardStageEmpty');
  const model=st.model||{};
@@ -3098,26 +3118,62 @@ async function idleCardRefresh(){
  const st=await fetchJSON('/api/idle-card',{_quiet:true,_timeoutMs:10000});
  if(st&&typeof st==='object') idleCardRender(st);
 }
+// The generator's timer publishes its view about once a second, so a read
+// straight after a change can still be the old one. Read again shortly after
+// instead of leaving the line stale until the next 5 s poll.
+let idleCardFollowUpTimer=0;
+function idleCardRefreshSoon(){
+ idleCardRefresh();
+ if(idleCardFollowUpTimer) clearTimeout(idleCardFollowUpTimer);
+ idleCardFollowUpTimer=setTimeout(()=>{ idleCardFollowUpTimer=0; idleCardRefresh(); },1500);
+}
+// Show now and Hide share one button: it hides a card that is on the TV and
+// is unavailable while the screensaver is turned off, because the timer
+// clears a card within a second when the setting is off.
+let idleCardShowBusy=false;
+function idleCardSyncShowButton(){
+ const btn=document.getElementById('idleCardShowBtn');
+ if(!btn) return;
+ const st=idleCardState||{};
+ const enabled=document.getElementById('idleCardEnabled');
+ const on=enabled?enabled.checked:!!st.enabled;
+ const showing=on&&st.state==='showing';
+ btn.textContent=showing?'Hide':'Show now';
+ btn.disabled=idleCardShowBusy||!on;
+ btn.title=on?(showing?'Take the screensaver off the TV. It comes back after the idle time.':'Show the screensaver on the TV now'):'Turn on Signal Output Screensaver to show it';
+}
 // Both settings are single PGenerator.conf keys; saving one never restarts
 // the renderer, and the next poll shows the timer's new view.
 async function idleCardSave(patch){
+ if('screensaver_enabled' in patch&&idleCardState){
+  // Show the new setting at once; the follow-up read brings the timer's view.
+  const on=patch.screensaver_enabled==='1';
+  idleCardRender({...idleCardState,enabled:on,state:on?'starting':'off'});
+ }
  const r=await fetchJSON('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});
  if(r&&r.status==='ok'){
   if('screensaver_enabled' in patch) toast(patch.screensaver_enabled==='1'?'Screensaver turned on':'Screensaver turned off');
   else toast('Screensaver appears after '+idleCardDuration(patch.screensaver_delay_s)+' idle');
  } else toast('Failed to save setting','err');
- idleCardRefresh();
+ idleCardRefreshSoon();
 }
 // Shows the card at once, over whatever is on the display, like any pattern
-// button; the daemon refuses while a calibration owns the display.
+// button; the daemon refuses while a calibration owns the display. While the
+// card is up the same button hides it; the idle timer then starts over.
 async function idleCardShowNow(){
- const btn=document.getElementById('idleCardShowBtn');
- if(btn) btn.disabled=true;
- const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'screensaver'}),_timeoutMs:15000});
- if(btn) btn.disabled=false;
- if(r&&r.status==='ok') toast('Screensaver shown on the TV');
- else toast((r&&r.message)||'The screensaver could not be shown','err');
- idleCardRefresh();
+ const hide=!!(idleCardState&&idleCardState.state==='showing');
+ idleCardShowBusy=true;
+ idleCardSyncShowButton();
+ const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:hide?'stop':'screensaver'}),_timeoutMs:15000});
+ idleCardShowBusy=false;
+ if(r&&r.status==='ok'){
+  toast(hide?'Screensaver hidden. It returns after '+idleCardDuration((idleCardState&&idleCardState.delay_s)||30)+' idle.':'Screensaver shown on the TV');
+  if(idleCardState) idleCardRender({...idleCardState,state:hide?'waiting':'showing',shows_in_s:(idleCardState.delay_s||30),card:hide?null:idleCardState.card});
+ } else {
+  toast((r&&r.message)||(hide?'The screensaver could not be hidden':'The screensaver could not be shown'),'err');
+  idleCardSyncShowButton();
+ }
+ idleCardRefreshSoon();
 }
 // Poll only while the panel is on screen and the tab is visible; the timer
 // lives on the generator, so a closed page misses nothing.
