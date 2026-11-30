@@ -310,10 +310,15 @@ display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;-webkit-
 .meter-card-header-col-profile{flex:2 1 440px;max-width:820px}
 .meter-card-header-col-generator{flex:1 1 210px;max-width:310px}
 .meter-generator-control-row{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
+/* Patch Generator and Correction LUT share one header column, side by side;
+   they stack only when the column is too narrow for both. */
+.meter-generator-pair{display:flex;flex-wrap:wrap;align-items:flex-start;gap:6px 10px;width:100%;min-width:0}
+.meter-generator-pair-item{display:flex;flex-direction:column;gap:2px;flex:1 1 150px;min-width:0}
+#meterPatternProviderCol{flex:2 1 360px;max-width:620px}
 .meter-generator-control-row > .meter-card-header-select{flex:1 1 auto;min-width:0;width:auto}
 .meter-card-header-col-profile.is-spectro-disabled{cursor:help}
 .meter-card-header-col-profile.is-spectro-disabled select{opacity:.58;cursor:not-allowed}
-body.layout-desktop .meter-card-header-row{display:grid;grid-template-columns:minmax(250px,360px) minmax(150px,220px) minmax(240px,340px) minmax(175px,260px);align-items:start;column-gap:14px;row-gap:10px}
+body.layout-desktop .meter-card-header-row{display:grid;grid-template-columns:minmax(250px,360px) minmax(150px,220px) minmax(240px,340px) minmax(330px,540px);align-items:start;column-gap:14px;row-gap:10px}
 body.layout-desktop .meter-card-header-col{width:100%;max-width:none}
 body.layout-desktop .meter-ccss-profile-control-row > #meterCcssProfile{width:100%;min-width:0;flex:1 1 auto}
 @media(max-width:1250px){body.layout-desktop .meter-card-header-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
