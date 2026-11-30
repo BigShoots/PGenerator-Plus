@@ -598,6 +598,9 @@ function meterIccCompanionCorrectionChanged(source){
  // run, so there was nothing to choose and every choice but one was a trap.
  meterIccCompanionCorrectionInitialized=true;
  meterIccSyncUi();
+ // 3D LUT needs a LUT before there is anything to send: show the picker and
+ // wait for the choice instead of posting a request the server must refuse.
+ if(meterIccCompanionCorrectionValue()==='lut3d'&&!meterIccCompanionLutValue()) return;
  meterIccPushCompanionDisplaySettings(true);
 }
 
@@ -1206,7 +1209,7 @@ function meterIccSyncUi(){
   ?'The Companion uses a borderless fullscreen window and renders the selected centered window or APL patch size. Press F11 on the Companion computer to exit fullscreen.'
   :'Each patch fills the movable Companion window. Resize and position that window on the display being measured.';
  if(calibrationCorrectionMode){
-  const calibrationMode=['system','none','clut','matrix'].includes(companionCorrectionMode)?companionCorrectionMode:'system';
+  const calibrationMode=['system','none','clut','matrix','lut3d'].includes(companionCorrectionMode)?companionCorrectionMode:'system';
   if(calibrationCorrectionMode.value!==calibrationMode) calibrationCorrectionMode.value=calibrationMode;
  }
  const correctionNote=companionCorrectionMode==='none'
