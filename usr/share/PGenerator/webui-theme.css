@@ -550,6 +550,7 @@ font-weight:600;transition:all .2s;display:flex;align-items:center;gap:4px;white
 .btn-sm{padding:5px 10px;font-size:.75rem;border-radius:5px}
 .btn-primary{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
 .btn-primary:hover{opacity:.9;transform:translateY(-1px)}
+#idleCardShowBtn:disabled{opacity:.4;cursor:not-allowed;transform:none;filter:grayscale(.8)}
 .btn-danger{background:var(--red);color:#fff}
 .btn-danger:hover{opacity:.9}
 .btn-secondary{background:var(--border);color:var(--text)}
