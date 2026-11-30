@@ -695,6 +695,49 @@ async function meterDownloadPreviewedCubeAs3dlut(){
  }
 }
 
+// Add a madVR .3dlut to the LUT library so the Patch Companion can apply it.
+// The fixed 256^3 lattice is about 96 MB, past the request limit, so it goes
+// up in chunks like a system backup.
+function meterOpenMadvrImport(){
+ const input=document.getElementById('meterMadvrImportInput');
+ if(!input) return;
+ input.value='';
+ input.onchange=function(evt){ meterImportMadvrFile(evt&&evt.target&&evt.target.files?evt.target.files[0]:null); };
+ input.click();
+}
+
+async function meterImportMadvrFile(file){
+ if(!file) return;
+ if(!/\.3dlut$/i.test(String(file.name||''))){ toast('Select a madVR .3dlut file',true); return; }
+ if(file.size>160*1024*1024){ toast('The .3dlut is larger than 160 MB',true); return; }
+ const chunkSize=2*1024*1024;
+ const uploadId='madvr_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+ let offset=0, saved='';
+ meterLutSolveProgressShow('Importing madVR .3dlut\u2026',String(file.name),'Importing madVR .3dlut');
+ try{
+  while(offset<file.size){
+   const end=Math.min(file.size,offset+chunkSize);
+   const content=await diagBlobToBase64(file.slice(offset,end));
+   const response=await fetch('/api/3d-lut/import-3dlut',{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({upload_id:uploadId,filename:file.name,offset:offset,total_size:file.size,is_final:end===file.size,content:content})
+   });
+   const result=await response.json().catch(()=>null);
+   if(!response.ok||!result||result.status!=='ok') throw new Error(result&&result.message?result.message:'madVR .3dlut import failed');
+   offset=end;
+   if(end===file.size) saved=String(result.file||'');
+   meterLutSolveProgressUpdate({message:'Importing madVR .3dlut\u2026',solve_progress_pct:Math.round(100*end/file.size)});
+  }
+  meterLutSolveProgressHide();
+  toast('madVR .3dlut added to the LUT library'+(saved?': '+saved:''));
+  meterLoadSolvedLutList();
+  if(typeof meterIccLoadCompanionLutList==='function') meterIccLoadCompanionLutList();
+ }catch(error){
+  try{ meterLutSolveProgressHide(); }catch(e){}
+  toast(error&&error.message?error.message:'madVR .3dlut import failed',true);
+ }
+}
+
 function meterImportCubeFile(evt){
  const file=evt&&evt.target&&evt.target.files?evt.target.files[0]:null;
  if(!file) return;
@@ -725,7 +768,7 @@ async function meterLoadSolvedLutList(){
   // This list changes immediately after a solve.  Do not let the browser
   // reuse the pre-solve GET while the freshly exported cube is already being
   // shown in the viewer.
-  const r=await fetchJSON('/api/3d-lut/luts?_='+Date.now(),{_quiet:true,_timeoutMs:5000,cache:'no-store'});
+  const r=await fetchJSON('/api/3d-lut/luts?include=3dlut&_='+Date.now(),{_quiet:true,_timeoutMs:5000,cache:'no-store'});
   const luts=(r&&Array.isArray(r.luts))?r.luts:[];
   // The server lists by filename (oldest timestamp first, converted icc_*
   // names sorted apart); the history reads newest-first like profile history.
@@ -736,6 +779,16 @@ async function meterLoadSolvedLutList(){
   panel.innerHTML=luts.map(l=>{
    const name=String(l.name||'');
    const when=l.mtime?new Date(l.mtime*1000).toLocaleString():'';
+   // An imported madVR .3dlut is kept as-is: it can be downloaded, deleted
+   // and applied by the Patch Companion, but not viewed or converted.
+   if(l.format==='3dlut'||/\.3dlut$/i.test(name)){
+    return '<div class="meter-solved-lut-row">'
+     +'<button type="button" class="meter-solved-lut-name" data-lut-name="'+esc(name)+'" disabled title="madVR .3dlut: the 3D viewer reads .cube files only">'
+     +'<span class="meter-solved-lut-name-main">'+esc(name)+'</span><span class="meter-solved-lut-name-date">madVR .3dlut \u00b7 '+esc(when)+'</span></button>'
+     +'<button class="btn btn-sm btn-secondary" title="Download the madVR .3dlut as imported" onclick="meterDownloadSolvedLut(\''+escJs(name)+'\')">.3dlut</button>'
+     +'<button class="btn btn-sm btn-danger" title="Delete this madVR .3dlut from the LUT library" onclick="meterDeleteSolvedLut(\''+escJs(name)+'\')">&#10005;</button>'
+     +'</div>';
+   }
    const selected=!!(meterLutCubeState&&meterLutCubeState.name===name);
    // Mirror the meterDownloadSolvedLutAs3dlut refuse gate so the button
    // states the refusal up front instead of toasting only after the click.
@@ -7248,6 +7301,8 @@ function meterShowChoiceModal(options){
     inp.value=String(opt.value);
     inp.checked=opt.checked===true||(opt.checked==null&&first);
     first=false;
+    inp.disabled=opt.disabled===true;
+    if(inp.disabled){ inp.checked=false; lab.style.opacity='.5'; lab.style.cursor='default'; }
     inp.style.cssText='margin-top:3px;accent-color:var(--accent,#5b7fff)';
     lab.appendChild(inp);
     const span=document.createElement('span');
@@ -12316,6 +12371,50 @@ function meterSolveCubeSizeRadios(selected){
  };
 }
 
+// Where Build 3D LUT measures its patches: the Pi's HDMI output, or the
+// paired Patch Companion on a computer (for a renderer LUT such as madVR's).
+// It is the same Patch Generator choice the Calibration workspace uses.
+function meterBuild3dLutSourceRadios(){
+ const current=(typeof meterCalibrationPatternProvider==='function')?meterCalibrationPatternProvider():'local';
+ const connected=typeof meterIccCompanionConnected!=='undefined'&&!!meterIccCompanionConnected;
+ return {
+  id:'pattern_source',
+  label:'Patches from',
+  options:[
+   {value:'local',label:'PGenerator+ output (the Pi HDMI output)',checked:current!=='companion'||!connected},
+   {value:'companion',label:connected
+     ?'PGenerator+ Patch Companion on the connected computer, for a LUT applied there (e.g. madVR)'
+     :'PGenerator+ Patch Companion (not connected: start it on the computer first)',
+    checked:current==='companion'&&connected,disabled:!connected}
+  ]
+ };
+}
+
+// Switch the Patch Generator for a build. A Companion build must measure the
+// display as the computer shows it without a LUT, so an active Companion
+// cLUT, matrix or 3D LUT correction is set back to the operating system's
+// profile handling first; measuring through a correction would solve a LUT
+// for an already corrected path.
+async function meterBuild3dLutApplySource(source){
+ const select=document.getElementById('meterPatternProvider');
+ if(!select) return true;
+ const wanted=source==='companion'?'companion':'local';
+ if(select.value!==wanted){
+  select.value=wanted;
+  select.dataset.previousValue=wanted;
+  if(typeof meterCalibrationSyncPatternProviderUi==='function') meterCalibrationSyncPatternProviderUi();
+  try{ await saveMeterSettings(); }catch(e){}
+ }
+ if(wanted!=='companion') return true;
+ const correction=document.getElementById('meterCalibrationCompanionCorrectionMode');
+ if(correction&&['clut','matrix','lut3d'].includes(correction.value)){
+  correction.value='system';
+  if(typeof meterIccCompanionCorrectionChanged==='function') meterIccCompanionCorrectionChanged('calibration');
+  toast('Patch Companion correction set to operating-system handling for the 3D LUT build');
+ }
+ return true;
+}
+
 // Build 3D LUT: confirm greyscale policy + export cube size, measure the
 // series, solve, then offer .cube / .3dl download on the completion modal.
 async function meterBuild3dLutSeries(){
@@ -12332,13 +12431,15 @@ async function meterBuild3dLutSeries(){
  const prefSize=meterSolveCubeSizePref(33);
  const ok=await meterShowChoiceModal({
   title:'Build 3D LUT',
-  body:'Measure '+(n||'?')+' patches for "'+String(series.name||series.kind||'series')+'" ('+signalMode+'), then solve a corrective 3D LUT for download.\n\nNothing is uploaded to the display — when the solve finishes you can download .cube or .3dl for host apps (Resolve, madVR, etc.).\n\nCube size only affects the downloadable export file (not measurement count). Larger cubes take longer to build after the reads finish.',
+  body:'Measure '+(n||'?')+' patches for "'+String(series.name||series.kind||'series')+'" ('+signalMode+'), then solve a corrective 3D LUT for download.\n\nNothing is uploaded to the display — when the solve finishes you can download .cube or .3dl for host apps (Resolve, madVR, etc.). The LUT is also saved in the LUT library, so the Patch Companion\'s 3D LUT correction can apply it for a before/after check.\n\nCube size only affects the downloadable export file (not measurement count). Larger cubes take longer to build after the reads finish.',
   acceptLabel:'Start measurement',
   cancelLabel:'Cancel',
-  radios:[meterSolveCubeSizeRadios(prefSize)],
+  radios:[meterBuild3dLutSourceRadios(),meterSolveCubeSizeRadios(prefSize)],
   checkboxes:[{id:'include_greyscale',label:'Include greyscale / white in 3D LUT',checked:true}]
  });
  if(!ok) return false;
+ const patternSource=(ok&&typeof ok==='object'&&ok.pattern_source==='companion')?'companion':'local';
+ if(!(await meterBuild3dLutApplySource(patternSource))) return false;
  const includeGrey=!(ok&&typeof ok==='object'&&Object.prototype.hasOwnProperty.call(ok,'include_greyscale'))||!!ok.include_greyscale;
  const cubeSize=meterNormalizeSolveCubeSize(
   (ok&&typeof ok==='object'&&ok.solve_cube_size!=null)?ok.solve_cube_size:prefSize,

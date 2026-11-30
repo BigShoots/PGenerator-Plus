@@ -965,7 +965,7 @@ sub webui_route_is_concurrent_safe (@) {
  # Companion has a token at all, and pair-decide is the matching one-shot
  # click from the WebUI -- but they stay safe under two concurrent workers
  # because the pairing store's read-modify-write cycle is lock()-guarded.
- return 1 if($path eq "/api/icc/companion/poll" || $path eq "/api/icc/companion/ack" || $path eq "/api/icc/companion/status" || $path eq "/api/icc/companion/settings" || $path eq "/api/icc/companion/build-result" || $path eq "/api/icc/companion/build-ti3" || $path eq "/api/icc/companion/build-input" || $path eq "/api/icc/companion/pair-request" || $path eq "/api/icc/companion/pair-status" || $path eq "/api/icc/companion/pair-decide");
+ return 1 if($path eq "/api/icc/companion/poll" || $path eq "/api/icc/companion/ack" || $path eq "/api/icc/companion/status" || $path eq "/api/icc/companion/settings" || $path eq "/api/icc/companion/build-result" || $path eq "/api/icc/companion/build-ti3" || $path eq "/api/icc/companion/build-input" || $path eq "/api/icc/companion/pair-request" || $path eq "/api/icc/companion/pair-status" || $path eq "/api/icc/companion/pair-decide" || $path eq "/api/icc/companion/lut-data");
  return 0;
 }
 
@@ -2492,6 +2492,20 @@ sub webui_handle_request (@) {
     if($ok) { print $client "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.iccprofile\r\nContent-Length: ".length($data)."\r\n$cors\r\n"; print $client $data; }
     else { print $client "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ".length($data)."\r\n$cors\r\n$data"; }
    }
+   elsif($path eq "/api/icc/companion/lut-data") {
+    my ($ok,$data)=&webui_icc_companion_lut_data($request_query);
+    my $fh;
+    if($ok && open($fh,"<:raw",$data)) {
+     my $size=-s $data;
+     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: $size\r\n$cors\r\n";
+     while(read($fh,my $buf,65536)) { print $client $buf; }
+     close($fh);
+    } else {
+     $data='{"status":"error","message":"The selected 3D LUT could not be read"}' if($ok);
+     my $code=($data=~/"status":"unauthorized"/) ? "403 Forbidden" : "404 Not Found";
+     print $client "HTTP/1.1 $code\r\nContent-Type: application/json\r\nContent-Length: ".length($data)."\r\n$cors\r\n$data";
+    }
+   }
    elsif($path eq "/api/icc/companion/profile-install-result" && $method eq "POST") {
     my $result=&webui_icc_companion_profile_install_result($request_query);
     my $code=($result=~/\"status\":\"unauthorized\"/)?403:200;
@@ -2538,7 +2552,7 @@ sub webui_handle_request (@) {
     }
    }
    elsif($path eq "/api/3d-lut/luts") {
-    my $result=&webui_lg_lut_list(undef);
+    my $result=&webui_lg_lut_list(undef,$request_query);
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
@@ -2561,6 +2575,24 @@ sub webui_handle_request (@) {
     my $result=&webui_3d_lut_solve_status();
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
+   elsif($path eq "/api/3d-lut/cube" && defined($request_query) && $request_query=~/(?:^|&)file=([A-Za-z0-9][A-Za-z0-9._-]*\.3dlut)(?:&|$)/ && $1!~/\.\./) {
+    my $fname=$1;
+    my $file="/var/lib/PGenerator/lg/luts/$fname";
+    my $fh;
+    if(-f $file && open($fh,"<:raw",$file)) {
+     my $size=-s $file;
+     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"$fname\"\r\nContent-Length: $size\r\n$cors\r\n";
+     while(read($fh,my $buf,65536)) { print $client $buf; }
+     close($fh);
+    } else {
+     my $err="{\"status\":\"error\",\"message\":\"LUT file not found\"}";
+     print $client "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ".length($err)."\r\n$cors\r\n$err";
+    }
+   }
+   elsif($path eq "/api/3d-lut/import-3dlut" && $method eq "POST") {
+    my $result=&webui_3d_lut_import_madvr_chunk($body);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ".length($result)."\r\n$cors\r\n$result";
    }
    elsif($path eq "/api/3d-lut/cube") {
     my ($fname,$content)=&webui_lg_lut_download(undef,$request_query);
@@ -8453,15 +8485,77 @@ sub webui_3d_lut_import (@) {
  return "{\"status\":\"ok\",\"file\":\"".&_webui_json_escape($file)."\",\"path\":\"".&_webui_json_escape($path)."\",\"size\":$size,\"nodes\":$rows}";
 }
 
-sub webui_lg_lut_list (@) {
- my ($dir)=@_;
+# Import a madVR .3dlut into the LUT library. A madVR LUT is a fixed 256^3
+# lattice of about 96 MB, past the request size limit, so the browser sends it
+# in base64 chunks exactly like a system backup. The finished file is checked
+# against the 3DLT v1 header before it joins the library.
+our $_madvr_lut_max_bytes=160*1024*1024;
+sub webui_3d_lut_import_madvr_chunk (@) {
+ my ($body,$dir)=@_;
  $dir="/var/lib/PGenerator/lg/luts" if(!defined($dir) || $dir eq "");
+ $body="" if(!defined($body));
+ my $upload_id=""; $upload_id=$1 if($body=~/"upload_id"\s*:\s*"([A-Za-z0-9_-]{1,80})"/);
+ my $filename=""; $filename=$1 if($body=~/"filename"\s*:\s*"([^"\\]{1,240})"/);
+ my $offset=-1; $offset=int($1) if($body=~/"offset"\s*:\s*(\d+)/);
+ my $total_size=0; $total_size=int($1) if($body=~/"total_size"\s*:\s*(\d+)/);
+ my $is_final=($body=~/"is_final"\s*:\s*true/i) ? 1 : 0;
+ my $content_b64=""; $content_b64=$1 if($body=~/"content"\s*:\s*"([A-Za-z0-9+\/=]+)"/);
+ return '{"status":"error","message":"3D LUT upload metadata is incomplete"}' if($upload_id eq "" || $filename eq "" || $offset < 0 || $total_size <= 0 || $content_b64 eq "");
+ return '{"status":"error","message":"Select a madVR .3dlut file"}' if($filename!~/\.3dlut$/i);
+ return '{"status":"error","message":"The .3dlut is larger than 160 MB"}' if($total_size > $_madvr_lut_max_bytes);
+ system("mkdir -p $dir 2>/dev/null") unless(-d $dir);
+ my $tmp="$dir/.upload-$upload_id.3dlut.part";
+ unlink($tmp) if($offset == 0 && -f $tmp);
+ my $current=(-f $tmp) ? (-s $tmp) : 0;
+ return '{"status":"error","message":"3D LUT upload offset mismatch"}' if($current != $offset);
+ my $raw=decode_base64($content_b64);
+ return '{"status":"error","message":"3D LUT upload chunk is empty"}' if(length($raw) <= 0);
+ my $out;
+ if(open($out,">>:raw",$tmp)) { print $out $raw; close($out); }
+ else { return '{"status":"error","message":"Could not write the 3D LUT upload"}'; }
+ my $received=-s $tmp;
+ if($received > $total_size) { unlink($tmp); return '{"status":"error","message":"3D LUT upload exceeds its declared size"}'; }
+ return '{"status":"ok","received":'.$received.',"total_size":'.$total_size.'}' if(!$is_final);
+ if($received != $total_size) { unlink($tmp); return '{"status":"error","message":"3D LUT upload is incomplete"}'; }
+ my $header="";
+ if(open(my $in,"<:raw",$tmp)) { read($in,$header,96); close($in); }
+ my ($magic,$version,undef,undef,undef,$bits_r,$bits_g,$bits_b,$in_enc,$out_bits,$out_enc,undef,undef,$lut_offset,$compression,$compressed,$uncompressed)=
+  (length($header)==96) ? unpack("a4 V a32 V V V V V V V V V V V V V V",$header) : ("");
+ my $error="";
+ if($magic ne "3DLT" || $version != 1) { $error="Not a madVR .3dlut (3DLT v1) file"; }
+ elsif($bits_r != $bits_g || $bits_g != $bits_b || $bits_r < 1 || $bits_r > 8) { $error="Unsupported madVR .3dlut input bit depth"; }
+ elsif($in_enc != 0 || $out_enc != 0) { $error="YCbCr madVR .3dlut files are not supported"; }
+ elsif($out_bits != 16) { $error="Unsupported madVR .3dlut output bit depth"; }
+ elsif($compression != 0) { $error="Compressed madVR .3dlut files are not supported"; }
+ else {
+  my $lut_bytes=(1<<(3*$bits_r))*6;
+  $error="The .3dlut is truncated or has an inconsistent header"
+   if($compressed != $lut_bytes || $uncompressed != $lut_bytes || $lut_offset < 96 || $lut_offset+$lut_bytes > $received);
+ }
+ if($error ne "") { unlink($tmp); return '{"status":"error","message":"'.$error.'"}'; }
+ my $name=$filename;
+ $name=~s/\.3dlut\s*$//i;
+ $name=~s/[^A-Za-z0-9._-]+/_/g;
+ $name=~s/^[._]+//;
+ $name="lut" if($name eq "");
+ $name=substr($name,0,80);
+ my $file="imported_".$name."_".time().".3dlut";
+ unless(rename($tmp,"$dir/$file")) { unlink($tmp); return '{"status":"error","message":"Could not save the imported .3dlut"}'; }
+ chmod(0666,"$dir/$file");
+ return '{"status":"ok","file":"'.&_webui_json_escape($file).'","size":'.$received.'}';
+}
+
+sub webui_lg_lut_list (@) {
+ my ($dir,$query)=@_;
+ $dir="/var/lib/PGenerator/lg/luts" if(!defined($dir) || $dir eq "");
+ my $with_madvr=(defined($query) && $query=~/(?:^|&)include=3dlut(?:&|$)/) ? 1 : 0;
  my @out;
  if(opendir(my $dh,$dir)) {
   foreach my $f (sort readdir($dh)) {
-   next unless($f=~/^[A-Za-z0-9._-]+\.cube$/);
+   next unless($f=~/^[A-Za-z0-9._-]+\.cube$/ || ($with_madvr && $f=~/^[A-Za-z0-9][A-Za-z0-9._-]*\.3dlut$/));
    my @st=stat("$dir/$f");
-   push @out,"{\"name\":\"".&_webui_json_escape($f)."\",\"size\":".(($st[7]||0)+0).",\"mtime\":".(($st[9]||0)+0)."}";
+   my $format=($f=~/\.3dlut$/) ? "3dlut" : "cube";
+   push @out,"{\"name\":\"".&_webui_json_escape($f)."\",\"format\":\"$format\",\"size\":".(($st[7]||0)+0).",\"mtime\":".(($st[9]||0)+0)."}";
   }
   closedir($dh);
  }
@@ -8490,6 +8584,12 @@ sub webui_lg_lut_download (@) {
 sub webui_lg_lut_delete (@) {
  my ($dir,$body)=@_;
  $dir="/var/lib/PGenerator/lg/luts" if(!defined($dir) || $dir eq "");
+ if(defined($body) && $body=~/"file"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]*\.3dlut)"/ && $1!~/\.\./) {
+  my $madvr="$dir/$1";
+  return '{"status":"error","message":"LUT file not found"}' unless(-f $madvr);
+  return '{"status":"error","message":"Could not delete the LUT"}' unless(unlink($madvr));
+  return '{"status":"ok","removed":1}';
+ }
  my $file="";
  $file=$1 if(defined($body) && $body=~/"file"\s*:\s*"([A-Za-z0-9._-]+\.cube)"/);
  return '{"status":"error","message":"Invalid LUT file name"}' if($file eq "" || $file=~m{/} || $file=~/\.\./);

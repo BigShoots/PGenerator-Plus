@@ -504,7 +504,56 @@ function meterIccCompanionPatchSizeValue(){
 function meterIccCompanionCorrectionValue(){
  const calibration=document.getElementById('meterCalibrationCompanionCorrectionMode');
  const requested=String((calibration||{}).value||'system');
- return ['system','none','clut','matrix'].includes(requested)?requested:'system';
+ return ['system','none','clut','matrix','lut3d'].includes(requested)?requested:'system';
+}
+
+// 3D LUT correction: the Companion applies a LUT from the LUT library (.cube
+// or madVR .3dlut) to each patch, so a series shows what a renderer LUT does
+// to the display. The LUT the server last reported is kept so the picker can
+// show it before the library list has loaded.
+let meterIccCompanionLutRequested='';
+let meterIccCompanionLutListLoaded=false;
+function meterIccCompanionLutValue(){
+ const select=document.getElementById('meterCalibrationCompanionLut');
+ const value=String((select&&select.value)||meterIccCompanionLutRequested||'');
+ return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(value)?value:'';
+}
+function meterIccCompanionLutSelect(name){
+ const select=document.getElementById('meterCalibrationCompanionLut');
+ if(!select||!name) return;
+ if(!Array.prototype.some.call(select.options,function(option){return option.value===name;})){
+  const option=document.createElement('option');
+  option.value=name;
+  option.textContent=name;
+  select.appendChild(option);
+ }
+ select.value=name;
+}
+async function meterIccLoadCompanionLutList(){
+ const select=document.getElementById('meterCalibrationCompanionLut');
+ if(!select) return;
+ let luts=[];
+ try{
+  const response=await fetchJSON('/api/3d-lut/luts?include=3dlut&_='+Date.now(),{_quiet:true,_timeoutMs:5000,cache:'no-store'});
+  luts=(response&&Array.isArray(response.luts))?response.luts:[];
+ }catch(error){ return; }
+ luts.sort(function(a,b){return (Number(b&&b.mtime||0)-Number(a&&a.mtime||0))||String(a&&a.name||'').localeCompare(String(b&&b.name||''));});
+ const keep=String(select.value||meterIccCompanionLutRequested||'');
+ select.innerHTML='';
+ const placeholder=document.createElement('option');
+ placeholder.value='';
+ placeholder.textContent=luts.length?'Choose a 3D LUT...':'No LUTs in the library';
+ select.appendChild(placeholder);
+ luts.forEach(function(lut){
+  const name=String(lut&&lut.name||'');
+  if(!name) return;
+  const option=document.createElement('option');
+  option.value=name;
+  option.textContent=(lut.format==='3dlut'?'madVR: ':'')+name;
+  select.appendChild(option);
+ });
+ if(keep) meterIccCompanionLutSelect(keep);
+ meterIccCompanionLutListLoaded=true;
 }
 
 async function meterIccPushCompanionDisplaySettings(showError,correctionOverride,windowOverride){
@@ -515,7 +564,7 @@ async function meterIccPushCompanionDisplaySettings(showError,correctionOverride
  try{
   const response=await fetchJSON('/api/icc/companion/settings',{
    method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({settings_protocol:2,window_mode:mode,patch_size:meterIccCompanionPatchSizeValue(),correction_mode:correctionMode,correction_signal_mode:activeSignal}),
+   body:JSON.stringify({settings_protocol:2,window_mode:mode,patch_size:meterIccCompanionPatchSizeValue(),correction_mode:correctionMode,correction_signal_mode:activeSignal,correction_lut:correctionMode==='lut3d'?meterIccCompanionLutValue():''}),
    _quiet:true,_timeoutMs:5000
   });
   if(!response||response.status!=='ok') throw new Error(response&&response.message?response.message:'Could not update PGenerator+ Patch Companion');
@@ -1177,7 +1226,14 @@ function meterIccSyncUi(){
  // always forces no correction, so it must not track the calibration card's
  // selector. Only the calibration note is dynamic.
  void companionCorrectionNote;
- if(calibrationCorrectionNote) calibrationCorrectionNote.textContent=companionCorrectionMode==='clut'
+ const calibrationLutField=document.getElementById('meterCalibrationCompanionLutField');
+ if(calibrationLutField) calibrationLutField.style.display=companionCorrectionMode==='lut3d'?'':'none';
+ if(companionCorrectionMode==='lut3d'&&!meterIccCompanionLutListLoaded){
+  meterIccCompanionLutListLoaded=true;
+  meterIccLoadCompanionLutList();
+ }
+ if(calibrationCorrectionNote&&companionCorrectionMode==='lut3d') calibrationCorrectionNote.textContent='The Companion applies the selected 3D LUT to each patch, as a video renderer such as madVR would, and leaves profile handling to the operating system. Measure once with no correction and once with the LUT to compare before and after.';
+ else if(calibrationCorrectionNote) calibrationCorrectionNote.textContent=companionCorrectionMode==='clut'
   ?'The Companion explicitly applies the active profile B2A cLUT, then submits the corrected patch through its native HDR swapchain.'
   :(companionCorrectionMode==='matrix'
    ?'The Companion explicitly applies the active profile matrix and tone curves, then submits the corrected patch through its native HDR swapchain.'
@@ -1289,12 +1345,16 @@ function meterIccApplyCompanionCorrectionAvailability(){
  const isLinux=meterIccCompanionPlatform==='linux';
  const cannotReadProfile=isLinux&&
   (!meterIccCompanionVersion||meterIccVersionBelow(meterIccCompanionVersion,'1.4.2'));
+ // 3D LUT correction arrived with Companion 1.4.29. Only a connected, older
+ // Companion hides it: with none connected the saved choice must survive.
+ const cannotApplyLut=!!meterIccCompanionVersion&&meterIccVersionBelow(meterIccCompanionVersion,'1.4.29');
  ['meterCalibrationCompanionCorrectionMode','meterIccCompanionCorrectionMode'].forEach(function(id){
   const select=document.getElementById(id);
   if(!select) return;
   let reselect=false;
   Array.prototype.forEach.call(select.options,function(option){
-   const unavailable=cannotReadProfile&&(option.value==='clut'||option.value==='matrix');
+   const unavailable=(cannotReadProfile&&(option.value==='clut'||option.value==='matrix'))||
+    (cannotApplyLut&&option.value==='lut3d');
    option.hidden=unavailable;
    option.disabled=unavailable;
    if(unavailable&&select.value===option.value) reselect=true;
@@ -1452,7 +1512,7 @@ async function meterCalibrationPatternProviderChanged(){
 async function meterCalibrationPushCompanionCorrection(){
  const calibrationCorrection=document.getElementById('meterCalibrationCompanionCorrectionMode');
  const requested=String((calibrationCorrection||{}).value||'system');
- const mode=['system','none','clut','matrix'].includes(requested)?requested:'system';
+ const mode=['system','none','clut','matrix','lut3d'].includes(requested)?requested:'system';
  if(calibrationCorrection) calibrationCorrection.value=mode;
  meterIccSyncUi();
  return meterIccPushCompanionDisplaySettings(true);
@@ -1675,9 +1735,11 @@ async function meterIccRefreshCompanionStatus(){
    const transformMode=String(state.transform_mode||correctionMode);
    const transformReady=state.transform_ready!==false;
    const selectedDisplay=String(state.selected_display||'');
-   if(!meterIccCompanionCorrectionInitialized&&!meterIccCompanionSettingsPending&&['system','none','clut','matrix'].includes(correctionMode)){
+   if(!meterIccCompanionCorrectionInitialized&&!meterIccCompanionSettingsPending&&['system','none','clut','matrix','lut3d'].includes(correctionMode)){
     const calibrationMode=document.getElementById('meterCalibrationCompanionCorrectionMode');
     if(calibrationMode) calibrationMode.value=correctionMode;
+    meterIccCompanionLutRequested=String(state.correction_lut||'');
+    if(meterIccCompanionLutRequested) meterIccCompanionLutSelect(meterIccCompanionLutRequested);
     meterIccCompanionCorrectionInitialized=true;
    }
    const activeProfile=String(state.active_profile||'');
@@ -1694,7 +1756,9 @@ async function meterIccRefreshCompanionStatus(){
    // missing profile. "system" mode does not load an ICC inside the Companion;
    // on Linux the compositor still applies the display profile KDE has set.
    const profileLabel=activeProfile?' ['+activeProfile+']':(platform==='linux'?' [OS profile not reported by Linux Companion]':' [none detected]');
-   const correction=transformMode==='clut'?(' using active-profile cLUT'+profileLabel):transformMode==='matrix'?(' using active-profile matrix/TRC'+profileLabel):(platform==='linux'?' leaving color management to the compositor (KDE/colord profile still applies outside the app)':' using no application profile correction');
+   const lutName=String(state.correction_lut||'');
+   const lutLoaded=!!lutName&&String(state.active_lut||'').indexOf(lutName+':')===0;
+   const correction=transformMode==='lut3d'?(' applying 3D LUT ['+(lutName||'none selected')+']'+(lutLoaded||!transformReady?'':' (downloading)')):transformMode==='clut'?(' using active-profile cLUT'+profileLabel):transformMode==='matrix'?(' using active-profile matrix/TRC'+profileLabel):(platform==='linux'?' leaving color management to the compositor (KDE/colord profile still applies outside the app)':' using no application profile correction');
    const transformState=transformMode!==correctionMode?' [requested transform not yet applied]':(!transformReady?(' [transform not ready'+(transformNote?': '+transformNote:'')+']'):'');
    // "none" is the Windows swapchain reporting no HDR colorspace, not a missing
    // value; spell that out rather than leaving a bare "[none]" on screen.

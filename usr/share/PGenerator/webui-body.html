@@ -407,12 +407,17 @@ __PG_LOGO_DARK__
       <div class="meter-companion-settings-note" id="meterCalibrationCompanionDisplayModeNote">Each patch fills the movable Companion window.</div>
       <div class="field">
        <label for="meterCalibrationCompanionCorrectionMode">Profile correction</label>
-       <select id="meterCalibrationCompanionCorrectionMode" class="meter-card-header-select" onchange="meterIccCompanionCorrectionChanged('calibration')" title="Choose how the PGenerator+ Patch Companion handles the display profile: leave it to the operating system or compositor, apply no correction at all, or apply the active profile cLUT or matrix/TRC fallback itself">
+       <select id="meterCalibrationCompanionCorrectionMode" class="meter-card-header-select" onchange="meterIccCompanionCorrectionChanged('calibration')" title="Choose how the PGenerator+ Patch Companion handles the display profile: leave it to the operating system or compositor, apply no correction at all, apply the active profile cLUT or matrix/TRC fallback itself, or apply a 3D LUT from the LUT library the way a video renderer such as madVR would">
         <option value="system">Windows profile handling</option>
         <option value="none">No correction (raw output)</option>
         <option value="clut">Active profile cLUT in Companion</option>
         <option value="matrix">Active profile matrix/TRC fallback</option>
+        <option value="lut3d">3D LUT from the LUT library</option>
        </select>
+      </div>
+      <div class="field" id="meterCalibrationCompanionLutField" style="display:none">
+       <label for="meterCalibrationCompanionLut">3D LUT</label>
+       <select id="meterCalibrationCompanionLut" class="meter-card-header-select" onchange="meterIccCompanionCorrectionChanged('calibration')" title="The .cube or madVR .3dlut the Companion applies to every patch. Import a madVR .3dlut in 3D LUT Tools to add it to this list."></select>
       </div>
       <div class="meter-companion-settings-note" id="meterCalibrationCompanionCorrectionNote">The Companion submits native HDR patches and can explicitly apply the active profile cLUT or matrix/TRC fallback.</div>
       <div class="meter-companion-downloads"><button type="button" class="btn btn-sm btn-primary" onclick="meterIccOpenGithubRelease()">Download ICC Tools</button><span class="meter-companion-downloads-hint" id="meterIccReleaseHint"></span><span class="meter-help-tip" title="Opens the latest release page on GitHub in a new tab, where you can pick the download for your computer. Those copies are unpaired -- the Companion finds this PGenerator+ on the network by itself and asks you to approve it below the first time it connects." aria-label="Patch Companion download help">?</span></div>
@@ -995,6 +1000,8 @@ __PG_LOGO_DARK__
     <div class="btn-row meter-lut-tools-import" style="margin:0 0 12px 0">
      <button class="btn btn-sm btn-secondary" onclick="meterOpenCubeImport()" title="Parse and preview a .cube 3D LUT file (not applied to the display)">Import .cube (preview)</button>
      <input type="file" id="meterCubeImportInput" aria-label="Import .cube LUT file" accept=".cube,text/plain" style="display:none">
+     <button class="btn btn-sm btn-secondary" onclick="meterOpenMadvrImport()" title="Add a madVR .3dlut to the LUT library so the Patch Companion can apply it to patches">Import madVR .3dlut</button>
+     <input type="file" id="meterMadvrImportInput" aria-label="Import madVR .3dlut file" accept=".3dlut" style="display:none">
     </div>
     <div id="meterCubePreviewPanel" style="display:none;margin-bottom:12px;padding:10px;background:#0d0d15;border-radius:6px;font-size:.75rem;color:var(--text2)"></div>
     <div class="meter-lut-tools-content">

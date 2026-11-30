@@ -636,24 +636,52 @@ sub webui_icc_companion_query_value (@) {
  return $1;
 }
 
+# 3D LUT correction ("lut3d") applies a LUT from the PGenerator+ LUT library
+# (.cube or madVR .3dlut) inside the Companion, so a series measured through
+# it shows what a renderer LUT such as madVR's does to the display.
+our $_icc_companion_lut_dir="/var/lib/PGenerator/lg/luts";
+our $_icc_companion_lut_min_version="1.4.29";
+
+# Library LUT name -> absolute path, or "" when the name is not a plain file
+# name in the library or the file is missing.
+sub webui_icc_companion_lut_path (@) {
+ my ($name)=@_;
+ return "" unless(defined($name) && $name=~/\A[A-Za-z0-9][A-Za-z0-9._-]{0,112}\.(?:cube|3dlut)\z/ && $name!~/\.\./);
+ my $path="$_icc_companion_lut_dir/$name";
+ return (-f $path) ? $path : "";
+}
+
+# Identity the Companion compares before downloading again: a re-solved or
+# re-imported LUT under the same name changes size or mtime.
+sub webui_icc_companion_lut_id (@) {
+ my ($name)=@_;
+ my $path=&webui_icc_companion_lut_path($name);
+ return "" if($path eq "");
+ my @st=stat($path);
+ return $name.":".(($st[7]||0)+0).":".(($st[9]||0)+0);
+}
+
 sub webui_icc_companion_settings_values () {
- my ($window_mode,$patch_size,$revision,$correction_mode,$signal_mode)=("window",100,0,"system","sdr");
+ my ($window_mode,$patch_size,$revision,$correction_mode,$signal_mode,$lut)=("window",100,0,"system","sdr","");
  if(open(my $fh,"<",$_icc_companion_settings_file)) {
   local $/; my $content=<$fh>||""; close($fh);
   $window_mode=$1 if($content=~/"window_mode"\s*:\s*"(window|fullscreen)"/);
   $patch_size=int($1) if($content=~/"patch_size"\s*:\s*(\d+)/);
   $revision=int($1) if($content=~/"revision"\s*:\s*(\d+)/);
-  $correction_mode=$1 if($content=~/"correction_mode"\s*:\s*"(system|none|clut|matrix)"/);
+  $correction_mode=$1 if($content=~/"correction_mode"\s*:\s*"(system|none|clut|matrix|lut3d)"/);
   $signal_mode=$1 if($content=~/"correction_signal_mode"\s*:\s*"(sdr|hdr10)"/);
+  $lut=$1 if($content=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,128})"/);
  }
  my %allowed=map { $_=>1 } (2,5,10,18,25,50,75,100,105,110,118,125,150);
  $patch_size=100 unless($allowed{$patch_size});
- return ($window_mode,$patch_size,$revision,$correction_mode,"",$signal_mode);
+ $lut="" unless($correction_mode eq "lut3d");
+ return ($window_mode,$patch_size,$revision,$correction_mode,"",$signal_mode,$lut);
 }
 
 sub webui_icc_companion_settings_fragment () {
- my ($window_mode,$patch_size,$revision,$correction_mode,undef,$signal_mode)=&webui_icc_companion_settings_values();
- return '"window_mode":"'.$window_mode.'","display_size":'.$patch_size.',"settings_revision":'.$revision.',"correction_mode":"'.$correction_mode.'","correction_signal_mode":"'.$signal_mode.'"';
+ my ($window_mode,$patch_size,$revision,$correction_mode,undef,$signal_mode,$lut)=&webui_icc_companion_settings_values();
+ my $lut_id=($lut ne "") ? &webui_icc_companion_lut_id($lut) : "";
+ return '"window_mode":"'.$window_mode.'","display_size":'.$patch_size.',"settings_revision":'.$revision.',"correction_mode":"'.$correction_mode.'","correction_signal_mode":"'.$signal_mode.'","correction_lut":"'.$lut.'","correction_lut_id":"'.$lut_id.'"';
 }
 
 sub webui_icc_companion_settings (@) {
@@ -674,11 +702,19 @@ sub webui_icc_companion_settings (@) {
  my $signal_mode="sdr";
  $window_mode=$1 if($body=~/"window_mode"\s*:\s*"(window|fullscreen)"/);
  $patch_size=int($1) if($body=~/"patch_size"\s*:\s*(\d+)/);
- $correction_mode=$1 if($body=~/"correction_mode"\s*:\s*"(system|none|clut|matrix)"/);
+ $correction_mode=$1 if($body=~/"correction_mode"\s*:\s*"(system|none|clut|matrix|lut3d)"/);
  $signal_mode=$1 if($body=~/"correction_signal_mode"\s*:\s*"(sdr|hdr10)"/);
+ my $lut="";
+ $lut=$1 if($body=~/"correction_lut"\s*:\s*"([^"\\]{1,128})"/);
  my %allowed=map { $_=>1 } (2,5,10,18,25,50,75,100,105,110,118,125,150);
  return '{"status":"error","message":"Invalid PGenerator+ Patch Companion window mode"}' if($window_mode eq "");
  return '{"status":"error","message":"Invalid PGenerator+ Patch Companion patch size"}' unless($allowed{$patch_size});
+ if($correction_mode eq "lut3d") {
+  return '{"status":"error","message":"Choose a 3D LUT from the LUT library"}' if($lut eq "");
+  return '{"status":"error","message":"The selected 3D LUT is not in the LUT library"}' if(&webui_icc_companion_lut_path($lut) eq "");
+ } else {
+  $lut="";
+ }
  if($correction_mode ne "system") {
   my @status_stat=stat($_icc_companion_status_file);
   my $status="";
@@ -689,13 +725,15 @@ sub webui_icc_companion_settings (@) {
    my $version=$1*1000000+$2*1000+$3;
    return '{"status":"error","message":"Install PGenerator+ Patch Companion 1.3.1 or newer before using active-profile correction"}'
     if($version<1003001);
+   return '{"status":"error","message":"Install PGenerator+ Patch Companion '.$_icc_companion_lut_min_version.' or newer before using 3D LUT correction"}'
+    if($correction_mode eq "lut3d" && $version<1004029);
   }
  }
  eval { require File::Path; File::Path::make_path($_icc_companion_dir,{mode=>0700}); } unless(-d $_icc_companion_dir);
  my (undef,undef,$previous_revision)=&webui_icc_companion_settings_values();
  my $revision=int(Time::HiRes::time()*1000);
  $revision=$previous_revision+1 if($revision<=$previous_revision);
- my $content='{"window_mode":"'.$window_mode.'","patch_size":'.$patch_size.',"revision":'.$revision.',"correction_mode":"'.$correction_mode.'","correction_signal_mode":"'.$signal_mode.'"}';
+ my $content='{"window_mode":"'.$window_mode.'","patch_size":'.$patch_size.',"revision":'.$revision.',"correction_mode":"'.$correction_mode.'","correction_signal_mode":"'.$signal_mode.'","correction_lut":"'.$lut.'"}';
  return '{"status":"error","message":"Could not save PGenerator+ Patch Companion display settings"}'
   unless(&webui_icc_companion_write_atomic($_icc_companion_settings_file,$content,0600));
  return '{"status":"ok",'.&webui_icc_companion_settings_fragment().'}';
@@ -754,7 +792,9 @@ sub webui_icc_companion_poll (@) {
  my $active_profile=&webui_icc_companion_profile_from_query($query);
  my $selected_display=&webui_icc_companion_text_from_hex_query($query,"display_hex");
  my $transform=&webui_icc_companion_query_value($query,"transform")||"system";
- $transform="system" unless($transform=~/\A(?:system|none|clut|matrix)\z/);
+ $transform="system" unless($transform=~/\A(?:system|none|clut|matrix|lut3d)\z/);
+ # lut3d: "name:size:mtime" of the LUT the Companion has loaded.
+ my $active_lut=&webui_icc_companion_text_from_hex_query($query,"lut_hex");
  my $transform_ready=($query=~/(?:^|&)transform_ready=1(?:&|$)/)?1:0;
  my $hdr=($query=~/(?:^|&)hdr=1(?:&|$)/)?1:0;
  my $output_max=0;
@@ -778,7 +818,7 @@ sub webui_icc_companion_poll (@) {
  $build_argyll=$1 if($query=~/(?:^|&)build_argyll=([0-9]+(?:\.[0-9]+){1,3})(?:&|$)/);
  my $build_targen=($build_argyll ne "" && $query=~/(?:^|&)build_targen=1(?:&|$)/)?1:0;
  &webui_icc_companion_build_state($build_argyll,$build_targen);
- my $status="{\"client\":\"".&_webui_json_escape($client)."\",\"version\":\"".&_webui_json_escape($version)."\",\"build\":\"".&_webui_json_escape($build)."\",\"renderer\":\"".&_webui_json_escape($renderer)."\",\"platform\":\"".&_webui_json_escape($platform)."\",\"selected_display\":\"".&_webui_json_escape($selected_display)."\",\"swapchain_color_space\":\"".&_webui_json_escape($swapchain_cs)."\",\"presentation_mode\":\"".&_webui_json_escape($presentation)."\",\"output_max_luminance\":".($output_max+0).",\"output_full_frame_luminance\":".($output_full+0).",\"output_bits_per_color\":".($output_bits+0).",\"active_profile\":\"".&_webui_json_escape($active_profile)."\",\"transform_mode\":\"$transform\",\"transform_ready\":".($transform_ready?"true":"false").",\"transform_note\":\"".&_webui_json_escape($transform_note)."\",\"source_rgb\":[".join(",",@patch_values[0..2])."],\"submitted_rgb\":[".join(",",@patch_values[3..5])."],\"hdr_active\":".($hdr?"true":"false").",\"last_seen\":$seen}";
+ my $status="{\"client\":\"".&_webui_json_escape($client)."\",\"version\":\"".&_webui_json_escape($version)."\",\"build\":\"".&_webui_json_escape($build)."\",\"renderer\":\"".&_webui_json_escape($renderer)."\",\"platform\":\"".&_webui_json_escape($platform)."\",\"selected_display\":\"".&_webui_json_escape($selected_display)."\",\"swapchain_color_space\":\"".&_webui_json_escape($swapchain_cs)."\",\"presentation_mode\":\"".&_webui_json_escape($presentation)."\",\"output_max_luminance\":".($output_max+0).",\"output_full_frame_luminance\":".($output_full+0).",\"output_bits_per_color\":".($output_bits+0).",\"active_profile\":\"".&_webui_json_escape($active_profile)."\",\"transform_mode\":\"$transform\",\"transform_ready\":".($transform_ready?"true":"false").",\"transform_note\":\"".&_webui_json_escape($transform_note)."\",\"active_lut\":\"".&_webui_json_escape($active_lut)."\",\"source_rgb\":[".join(",",@patch_values[0..2])."],\"submitted_rgb\":[".join(",",@patch_values[3..5])."],\"hdr_active\":".($hdr?"true":"false").",\"last_seen\":$seen}";
  &webui_icc_companion_write_atomic($_icc_companion_status_file,$status,0600);
  my $command="";
  if(open(my $fh,"<",$_icc_companion_command_file)) { local $/; $command=<$fh>||""; close($fh); }
@@ -1016,6 +1056,20 @@ sub webui_icc_companion_profile_install_status (@) {
  if(open(my $fh,"<",$_icc_companion_install_status)) { local $/; $state=<$fh>||""; close($fh); }
  return '{"status":"error","message":"Installation status is unavailable"}' unless($state=~/^\s*\{/ && $state=~/"job"\s*:\s*"\Q$job\E"/);
  return $state;
+}
+
+sub webui_icc_companion_lut_data (@) {
+ my ($query)=@_;
+ my $token=&webui_icc_companion_query_value($query,"token");
+ my $expected=&webui_icc_companion_token();
+ return (0,'{"status":"unauthorized"}') if($expected eq "" || $token ne $expected);
+ my $file=&webui_icc_companion_query_value($query,"file");
+ my (undef,undef,undef,$correction_mode,undef,undef,$lut)=&webui_icc_companion_settings_values();
+ return (0,'{"status":"error","message":"That 3D LUT is not selected"}')
+  unless($correction_mode eq "lut3d" && $lut ne "" && $file eq $lut);
+ my $path=&webui_icc_companion_lut_path($lut);
+ return (0,'{"status":"error","message":"The selected 3D LUT is not in the LUT library"}') if($path eq "");
+ return (1,$path);
 }
 
 sub webui_icc_companion_profile_install_data (@) {

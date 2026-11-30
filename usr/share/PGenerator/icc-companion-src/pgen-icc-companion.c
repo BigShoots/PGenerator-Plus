@@ -35,6 +35,11 @@
  * same application typography instead of SDL's terminal-style debug font. */
 #include "pgen-ui-font.h"
 
+/* 3D LUT correction (.cube and madVR .3dlut) for verifying a renderer LUT. */
+#define PGEN_LUT3D_ALLOC(size) SDL_malloc(size)
+#define PGEN_LUT3D_FREE(pointer) SDL_free(pointer)
+#include "pgen-lut3d.h"
+
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0600
@@ -108,7 +113,7 @@ static int reap_profile_loader(void *opaque)
 }
 #endif
 
-#define APP_VERSION "1.4.28"
+#define APP_VERSION "1.4.29"
 #define APP_BUILD "1"
 #define APP_TITLE "PGenerator+ Patch Companion " APP_VERSION " (build " APP_BUILD ")"
 #define RESPONSE_CAPACITY 32768
@@ -605,6 +610,18 @@ typedef struct {
     size_t correction_profile_size;
     uint64_t correction_lut_revision;
     char correction_error[256];
+    /* lut3d mode: the PGenerator+ LUT library entry the operator selected,
+     * its server-side identity (name:size:mtime) and the identity currently
+     * loaded, so a settings change that keeps the same LUT does not download
+     * ~100 MB again. */
+    PgenLut3d lut3d;
+    char lut3d_name[128];
+    char lut3d_id[192];
+    char lut3d_loaded_id[192];
+    uint64_t lut3d_retry_ms;
+    /* Normalized codes of black and white for the patch being prepared. */
+    double patch_code_lo;
+    double patch_code_hi;
     bool ack_pending;
     uint64_t ack_sequence;
     bool ack_ok;
@@ -2134,10 +2151,76 @@ static bool apply_vcgt(double rgb[3])
 }
 #endif
 
+static void queue_status(const char *text);
+
+static bool lut3d_name_valid(const char *name)
+{
+    size_t length = strlen(name);
+    if (length < 6 || length > 120 || strstr(name, "..")) return false;
+    for (const char *p = name; *p; p++)
+        if (!isalnum((unsigned char)*p) && *p != '.' && *p != '_' && *p != '-') return false;
+    return (length > 5 && !SDL_strcasecmp(name + length - 5, ".cube")) ||
+           (length > 6 && !SDL_strcasecmp(name + length - 6, ".3dlut"));
+}
+
+/* Download the 3D LUT the operator selected from the PGenerator+ LUT library
+ * and parse it. The transform runs entirely in this process, after which the
+ * patch takes the operating system's normal path, exactly as a video
+ * renderer's output would. */
+static bool load_lut3d(uint64_t revision)
+{
+    char request[512], error[160] = "";
+    unsigned char *data = NULL;
+    size_t length = 0;
+    int status;
+    app.correction_lut_revision = revision;
+    if (!app.lut3d_name[0] || !lut3d_name_valid(app.lut3d_name)) {
+        pgen_lut3d_free(&app.lut3d);
+        app.lut3d_loaded_id[0] = '\0';
+        app.correction_ready = false;
+        SDL_strlcpy(app.correction_error, "Choose a 3D LUT in the PGenerator+ WebUI", sizeof(app.correction_error));
+        return false;
+    }
+    if (app.lut3d.format && !strcmp(app.lut3d_loaded_id, app.lut3d_id)) {
+        app.correction_ready = true;
+        app.correction_error[0] = '\0';
+        return true;
+    }
+    pgen_lut3d_free(&app.lut3d);
+    app.lut3d_loaded_id[0] = '\0';
+    app.correction_ready = false;
+    queue_status("PGenerator+ Patch Companion | Downloading 3D LUT...");
+    SDL_snprintf(request, sizeof(request), "/api/icc/companion/lut-data?token=%s&file=%s",
+                 app.config.token, app.lut3d_name);
+    status = http_binary(&app.config, "GET", request, "text/plain", NULL, 0, &data, &length);
+    if (status != 200 || !data || !length) {
+        if (data) SDL_free(data);
+        app.lut3d_retry_ms = SDL_GetTicks() + 5000;
+        SDL_strlcpy(app.correction_error, "Could not download the selected 3D LUT from PGenerator+",
+                    sizeof(app.correction_error));
+        return false;
+    }
+    if (!pgen_lut3d_parse(data, length, &app.lut3d, error, sizeof(error))) {
+        SDL_free(data);
+        app.lut3d_retry_ms = SDL_GetTicks() + 5000;
+        SDL_snprintf(app.correction_error, sizeof(app.correction_error), "3D LUT: %s", error);
+        return false;
+    }
+    SDL_free(data);
+    SDL_strlcpy(app.lut3d_loaded_id, app.lut3d_id, sizeof(app.lut3d_loaded_id));
+    app.correction_ready = true;
+    app.correction_error[0] = '\0';
+    return true;
+}
+
 static bool load_correction_lut(uint64_t revision)
 {
     FILE *file;
     long length;
+    if (!strcmp(app.correction_mode, "lut3d")) return load_lut3d(revision);
+    /* Leaving lut3d releases the lattice; a madVR LUT holds ~100 MB. */
+    pgen_lut3d_free(&app.lut3d);
+    app.lut3d_loaded_id[0] = '\0';
     /* System and none remain usable without a readable profile. Without one,
      * system is ordinary OS handling and none can only fall back to submitting
      * the source unchanged because there is no MHC2 stage to invert. */
@@ -2214,6 +2297,15 @@ static bool apply_correction_lut(double *red, double *green, double *blue)
     static const double d65_white[3]={0.9504559,1.0,1.0890578};
     double adaptation[3][3];
 
+    if(!strcmp(app.correction_mode,"lut3d")){
+        /* The LUT replaces the renderer stage only. Windows profile handling,
+         * KWin and ColorSync stay as they are in system mode, because they
+         * also act on a video renderer's output. */
+        if(!app.correction_ready||!app.lut3d.format)return false;
+        pgen_lut3d_apply_patch(&app.lut3d,rgb,app.patch_code_lo,app.patch_code_hi);
+        *red=rgb[0];*green=rgb[1];*blue=rgb[2];
+        return true;
+    }
     /* On Windows the selected monitor's per-user profile stage is suspended
      * before none/cLUT/matrix HDR handling reaches this function. None is the
      * profiling path, so it must be literal source passthrough. Pre-inverting
@@ -4586,6 +4678,7 @@ static void poll_server(void)
     char path[3072], response[RESPONSE_CAPACITY], mode[32] = "sdr";
     char window_mode[32] = "window";
     char correction_mode[16] = "system", active_profile[192] = "", profile_hex[385] = "", correction_signal_mode[16] = "sdr";
+    char correction_lut[128] = "", correction_lut_id[192] = "", lut_hex[385] = "";
     char display_hex[385] = "";
     char reported_renderer[64] = "starting";
     /* "unknown" is the value the server treats as "nothing to report", so a
@@ -4698,8 +4791,9 @@ static void poll_server(void)
     profile_name_hex(transform_note, transform_note_hex, sizeof(transform_note_hex));
     profile_name_hex(active_profile, profile_hex, sizeof(profile_hex));
     profile_name_hex(app.selected_display, display_hex, sizeof(display_hex));
+    profile_name_hex(app.lut3d.format ? app.lut3d_loaded_id : "", lut_hex, sizeof(lut_hex));
     SDL_snprintf(path, sizeof(path),
-                 "/api/icc/companion/poll?token=%s&client=%s&version=%s&build=%s&platform=%s&renderer=%s&hdr=%d&profile_hex=%s&display_hex=%s&swapchain_cs=%s&presentation=%s&output_max=%.3f&output_full=%.3f&output_bits=%u&transform=%s&transform_ready=%d&transform_note_hex=%s&source_r=%.6f&source_g=%.6f&source_b=%.6f&submitted_r=%.6f&submitted_g=%.6f&submitted_b=%.6f&build_argyll=%s&build_targen=%d",
+                 "/api/icc/companion/poll?token=%s&client=%s&version=%s&build=%s&platform=%s&renderer=%s&hdr=%d&profile_hex=%s&display_hex=%s&swapchain_cs=%s&presentation=%s&output_max=%.3f&output_full=%.3f&output_bits=%u&transform=%s&transform_ready=%d&transform_note_hex=%s&source_r=%.6f&source_g=%.6f&source_b=%.6f&submitted_r=%.6f&submitted_g=%.6f&submitted_b=%.6f&build_argyll=%s&build_targen=%d&lut_hex=%s",
                  app.config.token, app.config.client, APP_VERSION, APP_BUILD,
                  companion_platform(),
                  reported_renderer, reported_hdr_active ? 1 : 0, profile_hex,
@@ -4710,7 +4804,7 @@ static void poll_server(void)
                  app.correction_ready ? 1 : 0, transform_note_hex,
                  app.source_r, app.source_g, app.source_b,
                  app.submitted_r, app.submitted_g, app.submitted_b,
-                 companion_argyll_version(), companion_targen_available() ? 1 : 0);
+                 companion_argyll_version(), companion_targen_available() ? 1 : 0, lut_hex);
     status = http_request(&app.config, "GET", path, NULL, response, sizeof(response));
     if (status != 200) {
         char title[256];
@@ -4725,6 +4819,8 @@ static void poll_server(void)
         uint64_t settings_revision = (uint64_t)settings_revision_value;
         json_string(response, "correction_mode", correction_mode, sizeof(correction_mode));
         json_string(response, "correction_signal_mode", correction_signal_mode, sizeof(correction_signal_mode));
+        json_string(response, "correction_lut", correction_lut, sizeof(correction_lut));
+        json_string(response, "correction_lut_id", correction_lut_id, sizeof(correction_lut_id));
 #ifdef _WIN32
         /* A previous Companion can exit while explicit cLUT handling has the
          * loader's persisted per-display isolation enabled. The new process
@@ -4807,7 +4903,9 @@ static void poll_server(void)
         }
 #endif
         if (settings_revision != app.correction_lut_revision ||
-            strcmp(active_profile, app.correction_profile)
+            strcmp(active_profile, app.correction_profile) ||
+            (!strcmp(correction_mode, "lut3d") && !app.correction_ready &&
+             SDL_GetTicks() >= app.lut3d_retry_ms)
 #ifdef _WIN32
             || (wants_isolation && !app.windows_correction_isolated &&
                 !app.correction_ready)
@@ -4820,6 +4918,9 @@ static void poll_server(void)
             SDL_strlcpy(app.correction_mode, correction_mode, sizeof(app.correction_mode));
             SDL_strlcpy(app.correction_profile, active_profile, sizeof(app.correction_profile));
             SDL_strlcpy(app.correction_signal_mode, correction_signal_mode, sizeof(app.correction_signal_mode));
+            SDL_strlcpy(app.lut3d_name, correction_lut, sizeof(app.lut3d_name));
+            SDL_strlcpy(app.lut3d_id, correction_lut_id[0] ? correction_lut_id : correction_lut,
+                        sizeof(app.lut3d_id));
 #ifdef _WIN32
             wcsncpy(app.correction_profile_path,active_profile_path,SDL_arraysize(app.correction_profile_path)-1);
             app.correction_profile_path[SDL_arraysize(app.correction_profile_path)-1]=L'\0';
@@ -4830,7 +4931,8 @@ static void poll_server(void)
 #else
             {
                 KWinOutputState output;
-                bool system_mode = !strcmp(app.correction_mode, "system");
+                bool system_mode = !strcmp(app.correction_mode, "system") ||
+                                   !strcmp(app.correction_mode, "lut3d");
                 if (kwin_output_state(app.selected_display_id, &output) &&
                     (output.hdr_icc_path[0] || output.icc_path[0]) &&
                     !kwin_set_profile_source(&output, system_mode)) {
@@ -4877,6 +4979,10 @@ static void poll_server(void)
             SDL_strlcpy(title,
                         "PGenerator+ Patch Companion | Installing and applying ICC profile...",
                         sizeof(title));
+        else if (!strcmp(app.correction_mode, "lut3d"))
+            SDL_snprintf(title, sizeof(title), "PGenerator+ Patch Companion | 3D LUT: %s%s",
+                         app.lut3d_name[0] ? app.lut3d_name : "none selected",
+                         app.correction_ready ? "" : " (not ready)");
         else if (!strcmp(app.correction_mode, "clut"))
             SDL_snprintf(title, sizeof(title), "PGenerator+ Patch Companion | Active profile cLUT: %s%s",
                          app.correction_profile[0] ? app.correction_profile : "not detected",
@@ -4958,13 +5064,31 @@ static void poll_server(void)
     app.source_r = r;
     app.source_g = g;
     app.source_b = b;
-    if (strcmp(app.correction_mode, "system") && strcmp(app.correction_mode, "none") && strcmp(mode, app.correction_signal_mode)) {
+    app.patch_code_lo = fmax(0.0, fmin(1.0, code_min / input_max));
+    app.patch_code_hi = fmax(0.0, fmin(1.0, code_max / input_max));
+    /* A madVR LUT declares whether it is for PQ content; madVR picks the
+     * LUT by the content, so a mismatch would measure a LUT madVR never
+     * applies to that signal. A .cube carries no transfer and is trusted. */
+    if (!strcmp(app.correction_mode, "lut3d") && app.lut3d.format == PGEN_LUT3D_MADVR &&
+        app.lut3d.pq != (strcmp(mode, "hdr10") == 0)) {
+        acknowledge(sequence, false, app.lut3d.pq
+                    ? "The selected madVR 3D LUT is for HDR (PQ) content, but the patch is SDR"
+                    : "The selected madVR 3D LUT is for SDR content, but the patch is HDR10",
+                    "profile", false);
+        app.next_poll_ms = SDL_GetTicks() + 250;
+        return;
+    }
+    if (strcmp(app.correction_mode, "system") && strcmp(app.correction_mode, "none") &&
+        strcmp(app.correction_mode, "lut3d") && strcmp(mode, app.correction_signal_mode)) {
         acknowledge(sequence, false, "The selected ICC correction does not match the patch signal mode", "profile", false);
         app.next_poll_ms = SDL_GetTicks() + 250;
         return;
     }
     if (!apply_correction_lut(&r, &g, &b)) {
-        acknowledge(sequence, false, app.correction_error[0] ? app.correction_error : "The selected ICC correction is not ready", "profile", false);
+        acknowledge(sequence, false, app.correction_error[0] ? app.correction_error
+                    : (!strcmp(app.correction_mode, "lut3d") ? "The selected 3D LUT is not ready"
+                                                             : "The selected ICC correction is not ready"),
+                    "profile", false);
         app.next_poll_ms = SDL_GetTicks() + 250;
         return;
     }
@@ -5661,6 +5785,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
 #endif
         SDL_free(state->correction_lut);
         SDL_free(state->correction_profile_data);
+        pgen_lut3d_free(&state->lut3d);
         if (state->window) SDL_DestroyWindow(state->window);
         if (state->network_mutex) SDL_DestroyMutex(state->network_mutex);
     }
