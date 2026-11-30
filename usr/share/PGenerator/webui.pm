@@ -966,7 +966,8 @@ sub webui_route_is_concurrent_safe (@) {
  # Companion has a token at all, and pair-decide is the matching one-shot
  # click from the WebUI -- but they stay safe under two concurrent workers
  # because the pairing store's read-modify-write cycle is lock()-guarded.
- return 1 if($path eq "/api/icc/companion/poll" || $path eq "/api/icc/companion/ack" || $path eq "/api/icc/companion/status" || $path eq "/api/icc/companion/settings" || $path eq "/api/icc/companion/build-result" || $path eq "/api/icc/companion/build-ti3" || $path eq "/api/icc/companion/build-input" || $path eq "/api/icc/companion/pair-request" || $path eq "/api/icc/companion/pair-status" || $path eq "/api/icc/companion/pair-decide" || $path eq "/api/icc/companion/lut-data");
+ return 1 if($path eq "/api/icc/companion/poll" || $path eq "/api/icc/companion/ack" || $path eq "/api/icc/companion/status" || $path eq "/api/icc/companion/settings" || $path eq "/api/icc/companion/build-result" || $path eq "/api/icc/companion/build-ti3" || $path eq "/api/icc/companion/build-input" || $path eq "/api/icc/companion/pair-request" || $path eq "/api/icc/companion/pair-status" || $path eq "/api/icc/companion/pair-decide" || $path eq "/api/icc/companion/lut-data"
+  || $path=~m{\A/api/madtpg/(?:status|connect|disconnect|pattern)\z});
  return 0;
 }
 
@@ -2493,6 +2494,16 @@ sub webui_handle_request (@) {
     if($ok) { print $client "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.iccprofile\r\nContent-Length: ".length($data)."\r\n$cors\r\n"; print $client $data; }
     else { print $client "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ".length($data)."\r\n$cors\r\n$data"; }
    }
+   elsif($path=~m{\A/api/madtpg/(status|connect|disconnect|pattern)\z}) {
+    my $action=$1;
+    my $result;
+    if($action eq "status") { $result=&webui_madtpg_status(); }
+    elsif($method ne "POST") { $result='{"status":"error","message":"POST required"}'; }
+    elsif($action eq "connect") { $result=&webui_madtpg_connect($body); }
+    elsif($action eq "disconnect") { $result=&webui_madtpg_disconnect(); }
+    else { $result=&webui_madtpg_pattern($body); }
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ".length($result)."\r\n$cors\r\n$result";
+   }
    elsif($path eq "/api/icc/companion/lut-data") {
     my ($ok,$data)=&webui_icc_companion_lut_data($request_query);
     my $fh;
@@ -3729,7 +3740,7 @@ sub webui_meter_session_start (@) {
  $meter_usb_id="" if(!defined($meter_usb_id));
  $meter_usb_id="" if($meter_usb_id!~/^[0-9a-fA-F]{4}:[0-9a-fA-F]{4}$/);
  $observer="1931_2" if(!defined($observer) || $observer!~/^(?:1931_2|1964_10|2015_2|2015_10)$/);
- $pattern_provider="local" if(!defined($pattern_provider) || $pattern_provider ne "companion");
+ $pattern_provider="local" if(!defined($pattern_provider) || $pattern_provider!~/\A(?:companion|madtpg)\z/);
  my $aio_flag=$disable_aio ? "1" : "0";
  $require_device_ready=0 if(!defined($require_device_ready) || $require_device_ready!~/^1$/);
  $signal_mode=&webui_pattern_signal_mode("") if(!defined($signal_mode) || $signal_mode eq "");
@@ -3964,13 +3975,15 @@ sub webui_meter_read (@) {
  }
  my $observer="1931_2";
  $observer=$1 if($body=~/"observer"\s*:\s*"(1931_2|1964_10|2015_2|2015_10)"/);
- my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"companion"/i)?"companion":"local";
+ my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"(companion|madtpg)"/i) ? lc($1) : "local";
  # Calibration-workspace correction LUT for patches on the PGenerator+
- # output (the Patch Companion applies its own through lut3d mode).
+ # output and madTPG (the Patch Companion applies its own through lut3d
+ # mode). With madTPG, "madvr" means madVR's own active 3D LUT.
  my $correction_lut="";
- if($pattern_provider eq "local" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
+ if($pattern_provider ne "companion" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
   $correction_lut=$1;
-  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}' if(PGLut3d::lut_path($correction_lut) eq "");
+  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}'
+   if(PGLut3d::lut_path($correction_lut) eq "" && !($pattern_provider eq "madtpg" && $correction_lut eq "madvr"));
  }
  if(&webui_meter_is_spyderx($measurement_meter_usb_id,$measurement_meter_port)) {
   # SpyderX exposes four built-in display calibrations and device-specific
@@ -4177,6 +4190,7 @@ sub webui_meter_read (@) {
    my $startup_level=int($signal_range)==1 ? int(16 + 0.8 * 219 + .5) : int(0.8 * 255 + .5);
    my $startup_patch='{"name":"patch","r":'.$startup_level.',"g":'.$startup_level.',"b":'.$startup_level.',"size":100,"input_max":255,"signal_mode":"'.$signal_mode.'","max_luma":'.$max_luma.',"signal_range":"'.$signal_range.'","transport_signal_range":"'.$transport_signal_range.'"}';
    if($pattern_provider eq "companion") { &webui_icc_companion_pattern($startup_patch); }
+   elsif($pattern_provider eq "madtpg") { &webui_madtpg_pattern($startup_patch); }
    else { &webui_pattern($startup_patch); }
    select(undef,undef,undef,0.5);
   }
@@ -4805,13 +4819,15 @@ $patch_insert_time_level=100 if($patch_insert_time_level > 100);
  # this independent of the chart observer and of transient meter inventory
  # state so tristimulus meters never receive an unsupported spectral mode.
  $observer="1931_2" if($points==990001);
- my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"companion"/i)?"companion":"local";
+ my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"(companion|madtpg)"/i) ? lc($1) : "local";
  # Calibration-workspace correction LUT for patches on the PGenerator+
- # output (the Patch Companion applies its own through lut3d mode).
+ # output and madTPG (the Patch Companion applies its own through lut3d
+ # mode). With madTPG, "madvr" means madVR's own active 3D LUT.
  my $correction_lut="";
- if($pattern_provider eq "local" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
+ if($pattern_provider ne "companion" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
   $correction_lut=$1;
-  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}' if(PGLut3d::lut_path($correction_lut) eq "");
+  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}'
+   if(PGLut3d::lut_path($correction_lut) eq "" && !($pattern_provider eq "madtpg" && $correction_lut eq "madvr"));
  }
  if(&webui_meter_is_spyderx($measurement_meter_usb_id,$measurement_meter_port)) {
   $display_type=&webui_spyderx_native_display_type($display_type_key);
@@ -8505,6 +8521,153 @@ sub webui_3d_lut_import (@) {
 # in base64 chunks exactly like a system backup. The finished file is checked
 # against the 3DLT v1 header before it joins the library.
 our $_madvr_lut_max_bytes=160*1024*1024;
+###############################################
+#   madTPG (madVR test pattern generator)     #
+###############################################
+# madTPG on a Windows PC as the patch generator: measurements go through
+# madVR's real pipeline. /usr/bin/pgen-madtpg.pl holds the network session
+# (PGMadTPG.pm) and shows patches on request over 127.0.0.1.
+our $_madtpg_settings_file="/var/lib/PGenerator/madtpg.json";
+our $_madtpg_status_file="/tmp/pgen-madtpg.json";
+our $_madtpg_ctl_port=60599;
+
+sub _webui_madtpg_host {
+ my $host="";
+ if(open(my $fh,"<",$_madtpg_settings_file)) { local $/; my $c=<$fh>||""; close($fh); $host=$1 if($c=~/"host"\s*:\s*"([A-Za-z0-9._-]{1,253})"/); }
+ return $host;
+}
+
+sub _webui_madtpg_helper_status {
+ my $s="";
+ if(open(my $fh,"<",$_madtpg_status_file)) { local $/; $s=<$fh>||""; close($fh); }
+ my ($pid)=$s=~/"pid"\s*:\s*(\d+)/;
+ return ($pid && kill(0,$pid)) ? $s : "";
+}
+
+sub _webui_madtpg_request {
+ my ($req,$timeout)=@_;
+ my $sock=IO::Socket::INET->new(PeerAddr=>"127.0.0.1",PeerPort=>$_madtpg_ctl_port,Proto=>"tcp",Timeout=>2) or return undef;
+ print $sock JSON::PP->new->canonical->encode($req)."\n";
+ my $sel=IO::Select->new($sock);
+ my $line="";
+ my $deadline=Time::HiRes::time()+($timeout||10);
+ while((my $left=$deadline-Time::HiRes::time())>0 && $sel->can_read($left)) {
+  my $n=sysread($sock,my $buf,65536); last if(!$n); $line.=$buf; last if($line=~/\n/);
+ }
+ close($sock);
+ my $reply=eval { JSON::PP::decode_json((split(/\n/,$line))[0]||"") };
+ return ref($reply) eq "HASH" ? $reply : undef;
+}
+
+sub _webui_madtpg_start {
+ my ($host)=@_;
+ if(&_webui_madtpg_helper_status() ne "") { &_webui_madtpg_request({cmd=>"quit"},3); Time::HiRes::sleep(0.3); }
+ unlink($_madtpg_status_file);
+ system("setsid /usr/bin/perl /usr/bin/pgen-madtpg.pl --host '$host' --ctl-port $_madtpg_ctl_port --status $_madtpg_status_file >>/tmp/pgen-madtpg.log 2>&1 </dev/null &");
+ # The first connection tries madTPG's ports in turn; wait for its verdict.
+ my $deadline=Time::HiRes::time()+12;
+ while(Time::HiRes::time()<$deadline) {
+  Time::HiRes::sleep(0.25);
+  my $s=&_webui_madtpg_helper_status();
+  return 1 if($s=~/"connected"\s*:\s*true/ || ($s ne "" && $s=~/"error"\s*:\s*"[^"]+"/));
+ }
+ return 0;
+}
+
+sub webui_madtpg_status {
+ my $host=&_webui_madtpg_host();
+ my $s=&_webui_madtpg_helper_status();
+ my $connected=($s=~/"connected"\s*:\s*true/) ? "true" : "false";
+ my $field=sub { my ($k)=@_; return ($s=~/"$k"\s*:\s*"((?:[^"\\]|\\.)*)"/) ? $1 : ""; };
+ my ($levels)=$s=~/"levels"\s*:\s*(\[[^\]]*\])/;
+ return '{"status":"ok","host":"'.$host.'","running":'.($s ne "" ? "true" : "false").',"connected":'.$connected
+  .',"version":"'.$field->("version").'","computer":"'.$field->("computer").'","error":"'.$field->("error").'","levels":'.($levels||"[]").'}';
+}
+
+sub webui_madtpg_connect {
+ my ($body)=@_;
+ my $host="";
+ $host=$1 if(defined($body) && $body=~/"host"\s*:\s*"\s*([^"\s]{1,253})\s*"/);
+ return '{"status":"error","message":"Enter the IP address or name of the PC running madTPG"}'
+  unless($host=~/\A[A-Za-z0-9][A-Za-z0-9._-]{0,252}\z/);
+ return '{"status":"error","message":"Stop the active measurement before connecting to madTPG"}'
+  if(&_webui_system_backup_busy());
+ &webui_icc_companion_write_atomic($_madtpg_settings_file,'{"host":"'.$host.'"}',0644)
+  or return '{"status":"error","message":"Could not save the madTPG address"}';
+ &_webui_madtpg_start($host);
+ return &webui_madtpg_status();
+}
+
+sub webui_madtpg_disconnect {
+ &_webui_madtpg_request({cmd=>"quit"},5) if(&_webui_madtpg_helper_status() ne "");
+ unlink($_madtpg_status_file);
+ return &webui_madtpg_status();
+}
+
+# A measurement patch for madTPG. Same request body as /api/pattern: codes
+# in input_max scale, carried in the pattern signal range, are turned into
+# madVR signal levels (black 0.0, white 1.0); madTPG maps those to the PC's
+# output levels itself.
+sub webui_madtpg_pattern {
+ my ($body)=@_;
+ $body="" unless(defined $body);
+ my ($name)=$body=~/"name"\s*:\s*"([A-Za-z_]+)"/;
+ $name||="patch";
+ if(&_webui_madtpg_helper_status() eq "") {
+  my $host=&_webui_madtpg_host();
+  return '{"status":"error","message":"Connect to madTPG in the Patch Generator settings first"}' if($host eq "");
+  &_webui_madtpg_start($host);
+ }
+ my %req=(cmd=>"show");
+ if($name ne "patch") {
+  # Idle/stop/alignment requests: leave black on screen.
+  $req{rgb}=[0,0,0];
+  my $r=&_webui_madtpg_request(\%req,10);
+  return '{"status":"ok","pattern":"'.$name.'"}' if($r && $r->{ok});
+  return '{"status":"error","message":"'.&_webui_json_escape(($r && $r->{message}) || "madTPG did not answer").'"}';
+ }
+ my @rgb=map { ($body=~/"$_"\s*:\s*(-?\d+(?:\.\d+)?)/) ? $1+0 : 0 } qw(r g b);
+ my $input_max=($body=~/"input_max"\s*:\s*(\d+)/) ? int($1) : 255;
+ $input_max=255 if($input_max<1);
+ my $signal_mode=($body=~/"signal_mode"\s*:\s*"(sdr|hdr10|hlg|dv)"/) ? $1 : "sdr";
+ return '{"status":"error","message":"madTPG shows SDR and HDR10 patches only; switch the signal mode"}' if($signal_mode eq "hlg" || $signal_mode eq "dv");
+ my ($range)=$body=~/"pattern_signal_range"\s*:\s*"?(\d)"?/;
+ ($range)=$body=~/"signal_range"\s*:\s*"?(\d)"?/ unless(defined $range);
+ my %k=(255=>1,1023=>4,4095=>16);
+ my $k=$k{$input_max} || $input_max/255;
+ my ($lo,$hi)=(defined($range) && $range==1) ? (16*$k,235*$k) : (0,$input_max);
+ my @s=map { ($_-$lo)/($hi-$lo) } @rgb;
+ my $lut=($body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) ? $1 : "";
+ if($lut eq "madvr") { $req{lut3d}=1; }
+ else {
+  $req{lut3d}=0;
+  if($lut ne "") {
+   my ($meta,$error)=PGLut3d::load($lut);
+   return '{"status":"error","message":"'.&_webui_json_escape($error).'"}' unless($meta);
+   return '{"status":"error","message":"The selected madVR correction LUT does not match the patch signal mode"}'
+    if($meta->{format} eq "madvr" && $meta->{pq}!=($signal_mode eq "hdr10" ? 1 : 0));
+   @s=PGLut3d::apply_signal($meta,map { $_<0 ? 0 : ($_>1 ? 1 : $_) } @s);
+   return '{"status":"error","message":"Could not read the correction LUT"}' unless(@s==3);
+  }
+ }
+ $req{rgb}=[map { sprintf("%.6f",$_)+0 } @s];
+ my $size=($body=~/"size"\s*:\s*(\d+)/) ? int($1) : 100;
+ if($size>100 && $size<=998) { $req{area}=10; $req{bg}=$size-100; }
+ else { $req{area}=($size>=1 && $size<=100) ? $size : 100; $req{bg}=0; }
+ $req{hdr}=($signal_mode eq "hdr10") ? 1 : 0;
+ if($req{hdr}) {
+  my $max=$pgenerator_conf{"max_luma"} || 1000;
+  my $min=$pgenerator_conf{"min_luma"}; $min=50 unless(defined($min) && $min ne "");
+  $min=$min>=1 ? $min/10000 : $min;   # conf is CTA-861 units (0.0001 cd/m2)
+  my $cll=$pgenerator_conf{"max_cll"} || $max;
+  my $fall=$pgenerator_conf{"max_fall"} || 400;
+  $req{hdr_meta}=[0.708,0.292,0.170,0.797,0.131,0.046,0.3127,0.3290,$min+0,$max+0,$cll+0,$fall+0];
+ }
+ my $r=&_webui_madtpg_request(\%req,15);
+ return '{"status":"ok","pattern":"patch"}' if($r && $r->{ok});
+ return '{"status":"error","message":"'.&_webui_json_escape(($r && $r->{message}) || "madTPG did not answer; check the connection in the Patch Generator settings").'"}';
+}
+
 sub webui_3d_lut_import_madvr_chunk (@) {
  my ($body,$dir)=@_;
  $dir="/var/lib/PGenerator/lg/luts" if(!defined($dir) || $dir eq "");

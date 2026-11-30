@@ -520,6 +520,7 @@ let meterCorrectionLutLibrary=null;
 function meterCorrectionLutValue(){
  const select=document.getElementById('meterCorrectionLut');
  const value=String((select&&!select.disabled&&select.value)||'');
+ if(value==='madvr') return (typeof meterCalibrationUsesMadTpg==='function'&&meterCalibrationUsesMadTpg())?value:'';
  return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(value)?value:'';
 }
 function meterCorrectionLutForRun(){
@@ -534,7 +535,7 @@ function meterIccCompanionEffectiveCorrection(){
  return meterCorrectionLutValue()?'lut3d':meterIccCompanionCorrectionValue();
 }
 function meterCorrectionLutSetSaved(name){
- meterCorrectionLutSaved=/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(String(name||''))?String(name):'';
+ meterCorrectionLutSaved=(String(name||'')==='madvr'||/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(String(name||'')))?String(name):'';
  const select=document.getElementById('meterCorrectionLut');
  if(!select) return;
  if(meterCorrectionLutSaved&&!Array.prototype.some.call(select.options,function(o){return o.value===meterCorrectionLutSaved;})){
@@ -553,11 +554,26 @@ function meterCorrectionLutSyncUi(){
  const col=document.getElementById('meterCorrectionLutCol');
  const usesCompanion=typeof meterCalibrationUsesCompanion==='function'&&meterCalibrationUsesCompanion();
  const oldCompanion=usesCompanion&&!!meterIccCompanionVersion&&meterIccVersionBelow(meterIccCompanionVersion,'1.4.29');
+ // madTPG adds madVR's own active 3D LUT as a choice.
+ const usesMadTpg=typeof meterCalibrationUsesMadTpg==='function'&&meterCalibrationUsesMadTpg();
+ let madvrOption=Array.prototype.find.call(select.options,function(o){return o.value==='madvr';});
+ if(usesMadTpg&&!madvrOption){
+  madvrOption=document.createElement('option');
+  madvrOption.value='madvr'; madvrOption.textContent="madVR's active 3D LUT";
+  select.insertBefore(madvrOption,select.options[1]||null);
+  if(meterCorrectionLutSaved==='madvr') select.value='madvr';
+ } else if(!usesMadTpg&&madvrOption){
+  if(select.value==='madvr') select.value='';
+  madvrOption.remove();
+ }
+ if(select.options[0]&&select.options[0].value==='') select.options[0].textContent=(usesMadTpg||(meterCorrectionLutLibrary&&meterCorrectionLutLibrary.length))?'None':'No LUTs in the library';
  let reason='';
- if(meterCorrectionLutLibrary&&!meterCorrectionLutLibrary.length) reason='No 3D LUTs in the LUT library. Import a .cube or madVR .3dlut in 3D LUT Tools, or build one with Build 3D LUT.';
+ if(!usesMadTpg&&meterCorrectionLutLibrary&&!meterCorrectionLutLibrary.length) reason='No 3D LUTs in the LUT library. Import a .cube or madVR .3dlut in 3D LUT Tools, or build one with Build 3D LUT.';
  else if(oldCompanion) reason='Update the PGenerator+ Patch Companion to 1.4.29 or newer to apply a correction LUT.';
  select.disabled=!!reason;
- select.title=reason||'Apply a 3D LUT from the LUT library to every measurement patch, as a video renderer such as madVR would. None measures the display without it.';
+ select.title=reason||(usesMadTpg
+  ?"None measures with madVR's 3D LUT bypassed; madVR's active 3D LUT measures through it; a library LUT is applied by PGenerator+ with madVR's LUT bypassed."
+  :'Apply a 3D LUT from the LUT library to every measurement patch, as a video renderer such as madVR would. None measures the display without it.');
  if(col){ col.classList.toggle('is-unavailable',!!reason); col.title=reason; }
 }
 async function meterCorrectionLutLoadList(){
@@ -585,7 +601,7 @@ async function meterCorrectionLutLoadList(){
   select.appendChild(option);
  });
  // A LUT deleted from the library can no longer be applied.
- const present=luts.some(function(l){return l&&l.name===keep;});
+ const present=keep==='madvr'||luts.some(function(l){return l&&l.name===keep;});
  select.value=present?keep:'';
  if(keep&&!present){ meterCorrectionLutSaved=''; try{ saveMeterSettings(); }catch(e){} }
  meterCorrectionLutSyncUi();
@@ -1464,7 +1480,81 @@ function meterIccOpenGithubRelease(){
 let meterCalibrationCompanionTimer=null;
 function meterCalibrationPatternProvider(){
  const select=document.getElementById('meterPatternProvider');
- return select&&select.value==='companion'?'companion':'local';
+ const value=select?select.value:'local';
+ return value==='companion'||value==='madtpg'?value:'local';
+}
+function meterCalibrationUsesMadTpg(){ return meterCalibrationPatternProvider()==='madtpg'; }
+// Where measurement patches for the selected Patch Generator go.
+function meterPatternEndpoint(){
+ const provider=meterCalibrationReadPatternProvider();
+ return provider==='companion'?'/api/icc/companion/pattern':(provider==='madtpg'?'/api/madtpg/pattern':'/api/pattern');
+}
+
+// ---- madTPG (madVR test pattern generator) ----
+// PGenerator+ talks to madTPG on the madVR PC directly over the network; the
+// PC only needs madTPG running with LAN Access enabled in the madVR tray.
+let meterMadTpgState={connected:false,host:''};
+let meterMadTpgTimer=null;
+function meterMadTpgRender(){
+ const target=document.getElementById('meterMadTpgStatus');
+ const host=document.getElementById('meterMadTpgHost');
+ if(host&&!host.value&&meterMadTpgState.host) host.value=meterMadTpgState.host;
+ if(!target) return;
+ target.textContent='';
+ if(!meterCalibrationUsesMadTpg()) return;
+ const s=meterMadTpgState;
+ const color=s.connected?'var(--green)':'var(--red)';
+ target.style.color=color;
+ const dot=document.createElement('span'); dot.style.color=color; dot.textContent='\u25cf';
+ let text;
+ if(s.connected){
+  const levels=Array.isArray(s.levels)&&s.levels.length===2?(' ['+(Number(s.levels[0])>0?'TV':'PC')+' levels '+s.levels[0]+'-'+s.levels[1]+']'):'';
+  text='Connected: madTPG on '+(s.computer||s.host)+(s.version?' (madVR '+s.version+')':'')+levels;
+ } else if(s.host){
+  text='Not connected to madTPG on '+s.host+(s.error?': '+s.error:'');
+ } else text='Enter the madVR PC address in the madTPG settings and connect';
+ target.append(dot,document.createTextNode(' '+text));
+}
+async function meterMadTpgRefreshStatus(){
+ try{
+  const r=await fetchJSON('/api/madtpg/status?_='+Date.now(),{_quiet:true,_timeoutMs:5000,cache:'no-store'});
+  if(r&&r.status==='ok') meterMadTpgState=r;
+ }catch(e){}
+ meterMadTpgRender();
+ return !!meterMadTpgState.connected;
+}
+async function meterMadTpgConnect(){
+ const input=document.getElementById('meterMadTpgHost');
+ const host=String((input&&input.value)||'').trim();
+ if(!host){ toast('Enter the IP address or name of the madVR PC',true); return; }
+ const btn=document.getElementById('meterMadTpgConnectBtn');
+ if(btn){ btn.disabled=true; btn.textContent='Connecting\u2026'; }
+ try{
+  const r=await fetchJSON('/api/madtpg/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({host:host}),_timeoutMs:20000});
+  if(r&&r.status==='ok') meterMadTpgState=r;
+  else if(r&&r.message) toast(r.message,true);
+  meterMadTpgRender();
+  if(meterMadTpgState.connected) toast('Connected to madTPG'+(meterMadTpgState.version?' (madVR '+meterMadTpgState.version+')':''));
+  else if(meterMadTpgState.error) toast(meterMadTpgState.error,true);
+ }catch(e){ toast('Could not reach PGenerator+ to connect madTPG',true); }
+ if(btn){ btn.disabled=false; btn.textContent='Connect'; }
+}
+async function meterMadTpgDisconnect(){
+ try{ const r=await fetchJSON('/api/madtpg/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',_timeoutMs:8000}); if(r&&r.status==='ok') meterMadTpgState=r; }catch(e){}
+ meterMadTpgRender();
+}
+function meterMadTpgSyncUi(){
+ const uses=meterCalibrationUsesMadTpg();
+ const wrap=document.getElementById('meterMadTpgGearWrap');
+ if(wrap) wrap.classList.toggle('is-hidden',!uses);
+ if(!uses){
+  const pop=document.getElementById('meterMadTpgGearPopover'); const gear=document.getElementById('meterMadTpgGear');
+  if(pop) pop.classList.remove('open');
+  if(gear){ gear.classList.remove('active'); gear.setAttribute('aria-expanded','false'); }
+ }
+ if(uses&&!meterMadTpgTimer){ meterMadTpgTimer=setInterval(meterMadTpgRefreshStatus,4000); meterMadTpgRefreshStatus(); }
+ if(!uses&&meterMadTpgTimer){ clearInterval(meterMadTpgTimer); meterMadTpgTimer=null; }
+ meterMadTpgRender();
 }
 function meterCalibrationUsesCompanion(){ return meterCalibrationPatternProvider()==='companion'; }
 function meterCalibrationAutoCalUsesLocalOutput(){
@@ -1513,6 +1603,7 @@ function meterCalibrationShowCompanionStatus(connected,text,busy){
 function meterCalibrationSyncPatternProviderUi(){
  const col=document.getElementById('meterPatternProviderCol');
  const gearWrap=document.getElementById('meterCompanionGearWrap');
+ meterMadTpgSyncUi();
  meterCorrectionLutSyncUi();
  if(col) col.classList.toggle('companion-selected',meterCalibrationUsesCompanion());
  if(gearWrap) gearWrap.classList.toggle('is-hidden',!meterCalibrationUsesCompanion());
@@ -1540,6 +1631,7 @@ async function meterCalibrationPatternProviderChanged(){
  if(select) select.dataset.previousValue=select.value;
  meterCalibrationSyncPatternProviderUi();
  await saveMeterSettings();
+ if(meterCalibrationUsesMadTpg()){ await meterMadTpgRefreshStatus(); return; }
  const connected=await meterIccRefreshCompanionStatus();
  if(meterCalibrationUsesCompanion()&&connected){
   if(!await meterCalibrationPushCompanionCorrection()) return;
@@ -1557,6 +1649,11 @@ async function meterCalibrationPushCompanionCorrection(){
  return meterIccPushCompanionDisplaySettings(true);
 }
 async function meterCalibrationRequirePatternProvider(){
+ if(meterCalibrationReadPatternProvider()==='madtpg'){
+  if(await meterMadTpgRefreshStatus()) return true;
+  toast('Connect to madTPG in the Patch Generator settings before reading',true);
+  return false;
+ }
  if(meterCalibrationReadPatternProvider()!=='companion') return true;
  const connected=await meterIccRefreshCompanionStatus();
  if(connected) return meterCalibrationPushCompanionCorrection();

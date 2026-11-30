@@ -392,7 +392,20 @@ __PG_LOGO_DARK__
      <select id="meterPatternProvider" aria-label="Patch generator" class="meter-card-header-select" onchange="meterCalibrationPatternProviderChanged()">
       <option value="local">PGenerator+ output</option>
       <option value="companion" disabled title="Run PGenerator+ Patch Companion on the target computer to enable this option">PGenerator+ Patch Companion</option>
+      <option value="madtpg" title="madVR's test pattern generator on a Windows PC: patches go through madVR's own processing">madTPG (madVR)</option>
      </select>
+     <span id="meterMadTpgGearWrap" class="meter-xyz-gear-wrap is-hidden"><button type="button" id="meterMadTpgGear" class="meter-xyz-gear" aria-label="madTPG settings" aria-expanded="false" title="madTPG settings">&#9881;</button><div class="meter-xyz-gear-popover" id="meterMadTpgGearPopover" role="dialog" aria-label="madTPG settings">
+      <div class="meter-profile-title">madTPG (madVR) Settings</div>
+      <div class="field">
+       <label for="meterMadTpgHost">madVR PC address</label>
+       <input type="text" id="meterMadTpgHost" class="meter-card-header-select" placeholder="IP address or PC name" autocomplete="off" spellcheck="false" style="background-image:none;padding-right:10px" onkeydown="if(event.key==='Enter'){event.preventDefault();meterMadTpgConnect();}">
+      </div>
+      <div class="btn-row" style="margin:6px 0">
+       <button type="button" class="btn btn-sm btn-primary" id="meterMadTpgConnectBtn" onclick="meterMadTpgConnect()">Connect</button>
+       <button type="button" class="btn btn-sm btn-secondary" id="meterMadTpgDisconnectBtn" onclick="meterMadTpgDisconnect()">Disconnect</button>
+      </div>
+      <div class="meter-companion-settings-note">On the madVR PC, run madTPG and enable <b>LAN Access</b> in the madVR tray menu. Patches use madTPG's own window: make it fullscreen on the display being measured. madVR maps the levels and, with HDR10 patches, switches madTPG to HDR.</div>
+     </div></span>
      <span id="meterCompanionGearWrap" class="meter-xyz-gear-wrap is-hidden"><button type="button" id="meterCompanionGear" class="meter-xyz-gear" aria-label="PGenerator+ Patch Companion settings" aria-expanded="false" title="PGenerator+ Patch Companion settings">&#9881;</button><div class="meter-xyz-gear-popover" id="meterCompanionGearPopover" role="dialog" aria-label="PGenerator+ Patch Companion settings">
       <div class="meter-profile-title">PGenerator+ Patch Companion Settings</div>
       <div class="field">
@@ -431,6 +444,7 @@ __PG_LOGO_DARK__
     </div>
     </div>
     <div id="meterCalibrationCompanionStatus" class="meter-companion-status"></div>
+    <div id="meterMadTpgStatus" class="meter-companion-status"></div>
     <div id="meterCalibrationPairRequests"></div>
    </div>
   </div>

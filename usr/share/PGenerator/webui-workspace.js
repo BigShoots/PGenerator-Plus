@@ -3673,7 +3673,7 @@ async function meterDisplayPatch(step,options){
 	 const payload=meterMeasurementSignalContext({name:'patch',r:freshStep.r,g:freshStep.g,b:freshStep.b,size:psize,input_max:meterStepInputMax(freshStep),signal_range:signalRange||undefined,pattern_session:String(displayToken),correction_lut:meterCorrectionLutForRun()||undefined});
 	 if(options&&options.allowAfterStop) payload.allow_after_stop=true;
 	 if(displayToken!==meterPatternDisplayToken) return;
-	 const endpoint=meterCalibrationReadPatternProvider()==='companion'?'/api/icc/companion/pattern':'/api/pattern';
+	 const endpoint=meterPatternEndpoint();
 	 const send=async()=>{
 	  // A newer click supersedes this one before it reaches the generator.
 	  // Serializing writes also prevents a slow older HTTP request from
@@ -5050,7 +5050,7 @@ function meterRefreshStabilizationIdlePattern(force){
  if(!meterStabilizationUiIdle()) return Promise.resolve(null);
  if(!force&&!(checkbox&&checkbox.checked)) return Promise.resolve(null);
  const displayToken=++meterPatternDisplayToken;
- const endpoint=meterCalibrationReadPatternProvider()==='companion'?'/api/icc/companion/pattern':'/api/pattern';
+ const endpoint=meterPatternEndpoint();
  const send=()=>displayToken===meterPatternDisplayToken
   ?fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'stop',only_if_idle:true}),_quiet:true,_timeoutMs:5000})
   :null;
@@ -5064,7 +5064,7 @@ function meterRefreshStabilizationIdlePattern(force){
 // run reaches a terminal state so the panel returns to idle immediately.
 function meterClearDisplayPattern(){
  const displayToken=++meterPatternDisplayToken;
- const endpoint=meterCalibrationReadPatternProvider()==='companion'?'/api/icc/companion/pattern':'/api/pattern';
+ const endpoint=meterPatternEndpoint();
  const send=()=>displayToken===meterPatternDisplayToken
   ?fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'stop',only_if_unowned:true}),_quiet:true,_timeoutMs:5000})
   :null;
@@ -5072,7 +5072,7 @@ function meterClearDisplayPattern(){
 }
 async function meterStopCalibrationPattern(){
  const displayToken=++meterPatternDisplayToken;
- const endpoint=meterCalibrationReadPatternProvider()==='companion'?'/api/icc/companion/pattern':'/api/pattern';
+ const endpoint=meterPatternEndpoint();
  const send=()=>displayToken===meterPatternDisplayToken
   ?fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'stop'}),_quiet:true,_timeoutMs:5000})
   :null;
@@ -22703,7 +22703,7 @@ async function loadMeterSettings(attempt){
 	 meterApplyPatternInsertionDefaults(true);
 	 meterSecondsLoadValue('meterPatternDelay',s.pattern_delay,0);
 	 if(s.patch_size) document.getElementById('meterPatchSize').value=s.patch_size;
- setVal('meterPatternProvider',s.pattern_provider==='companion'?'companion':'local');
+ setVal('meterPatternProvider',(s.pattern_provider==='companion'||s.pattern_provider==='madtpg')?s.pattern_provider:'local');
  if(typeof meterCorrectionLutSetSaved==='function'){ meterCorrectionLutSetSaved(s.correction_lut); meterCorrectionLutLoadList(); }
  const patternProviderEl=document.getElementById('meterPatternProvider');
  if(patternProviderEl) patternProviderEl.dataset.previousValue=patternProviderEl.value;
@@ -22863,7 +22863,7 @@ if(meterDisplayTypeCapabilityEl) meterDisplayTypeCapabilityEl.addEventListener('
   const pop=document.getElementById(popId);
   if(!gear||!pop) return;
   const close=()=>{pop.classList.remove('open');gear.classList.remove('active');gear.setAttribute('aria-expanded','false');};
-  const open=()=>{pop.classList.add('open');gear.classList.add('active');gear.setAttribute('aria-expanded','true');if(gearId==='meterProfileGear'){try{meterUpdateProfileFieldVisibility();}catch(e){}}if(gearId==='meterCompanionGear'){try{meterIccPrepareMeasurementControls();meterIccSyncUi();meterIccLoadProfiles();meterIccRefreshCompanionStatus();}catch(e){}}};
+  const open=()=>{pop.classList.add('open');gear.classList.add('active');gear.setAttribute('aria-expanded','true');if(gearId==='meterProfileGear'){try{meterUpdateProfileFieldVisibility();}catch(e){}}if(gearId==='meterMadTpgGear'){try{meterMadTpgRefreshStatus();}catch(e){}}if(gearId==='meterCompanionGear'){try{meterIccPrepareMeasurementControls();meterIccSyncUi();meterIccLoadProfiles();meterIccRefreshCompanionStatus();}catch(e){}}};
   gear.addEventListener('click',e=>{e.stopPropagation();pop.classList.contains('open')?close():open();});
   document.addEventListener('click',e=>{if(!pop.contains(e.target)&&e.target!==gear) close();});
   document.addEventListener('keydown',e=>{if(e.key==='Escape') close();});
@@ -22874,7 +22874,8 @@ if(meterDisplayTypeCapabilityEl) meterDisplayTypeCapabilityEl.addEventListener('
   stabilization:setupGear('meterStabilizationGear','meterStabilizationPopover'),
   customD65:setupGear('meterCustomD65Gear','meterCustomD65GearPopover'),
   meterProfile:setupGear('meterProfileGear','meterProfileGearPopover'),
-  iccCompanion:setupGear('meterCompanionGear','meterCompanionGearPopover')
+  iccCompanion:setupGear('meterCompanionGear','meterCompanionGearPopover'),
+  madtpg:setupGear('meterMadTpgGear','meterMadTpgGearPopover')
  };
  const gearWrap=id=>{const g=document.getElementById(id);return g&&g.parentElement;};
  window.meterUpdateGearVisibility=function(){

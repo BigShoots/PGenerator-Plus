@@ -2,9 +2,9 @@
 # Shared local-renderer acknowledgement contract for session and series reads.
 # Success means the requested patch was accepted, not proof of TV light output.
 meter_post_local_patch() {
- local api_base="$1" payload="$2" response transport_status
+ local api_base="$1" payload="$2" endpoint="${3:-pattern}" response transport_status
  METER_PATTERN_ERROR=''
- response=$(curl -f -sS --max-time 8 "$api_base/pattern" -X POST \
+ response=$(curl -f -sS --max-time 20 "$api_base/$endpoint" -X POST \
   -H 'Content-Type: application/json' -d "$payload" 2>&1)
  transport_status=$?
  if (( transport_status != 0 )); then
@@ -19,6 +19,12 @@ meter_post_local_patch() {
   }
  ')
  return $?
+}
+
+# madTPG (madVR's test pattern generator) through the WebUI's madTPG route;
+# same request body and success contract as the PGenerator+ output.
+meter_post_madtpg_patch() {
+ meter_post_local_patch "$1" "$2" "madtpg/pattern"
 }
 
 meter_pattern_error_json() {

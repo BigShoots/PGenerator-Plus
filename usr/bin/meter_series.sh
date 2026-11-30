@@ -91,7 +91,7 @@ OBSERVER_FLAG=""
 # ICC profiling can display patches through a paired target-computer
 # companion. All other series continue to use the local PGenerator renderer.
 PATTERN_PROVIDER="${34:-local}"
-[[ "$PATTERN_PROVIDER" == "companion" ]] || PATTERN_PROVIDER="local"
+[[ "$PATTERN_PROVIDER" == "companion" || "$PATTERN_PROVIDER" == "madtpg" ]] || PATTERN_PROVIDER="local"
 MIN_LUMA="${35:-0.005}"
 MAX_CLL="${36:-$MAX_LUMA}"
 MAX_FALL="${37:-400}"
@@ -394,7 +394,9 @@ post_patch() {
   post_companion_patch "$@"
   return $?
  fi
- if ! meter_post_local_patch "$API_BASE" "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "${8:-$TRANSPORT_SIGNAL_RANGE}" "$9")"; then
+ local patch_poster=meter_post_local_patch
+ [[ "$PATTERN_PROVIDER" == "madtpg" ]] && patch_poster=meter_post_madtpg_patch
+ if ! "$patch_poster" "$API_BASE" "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "${8:-$TRANSPORT_SIGNAL_RANGE}" "$9")"; then
   log "$METER_PATTERN_ERROR"
   series_meter_read_failure_exit "$METER_PATTERN_ERROR" "pattern-request-failed"
  fi
@@ -405,7 +407,9 @@ post_patch_timeout() {
   post_companion_patch "$@"
   return $?
  fi
- timeout 5 curl -s "$API_BASE/pattern" -X POST -H 'Content-Type: application/json' \
+ local patch_endpoint=pattern
+ [[ "$PATTERN_PROVIDER" == "madtpg" ]] && patch_endpoint=madtpg/pattern
+ timeout 15 curl -s "$API_BASE/$patch_endpoint" -X POST -H 'Content-Type: application/json' \
   -d "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "${8:-$TRANSPORT_SIGNAL_RANGE}" "$9")" >/dev/null 2>&1 || true
 }
 
@@ -3014,6 +3018,9 @@ series_quit_spotread
 # Restore the companion's meter-alignment target after the series.
 if [[ "$PATTERN_PROVIDER" == "companion" ]]; then
  companion_show_alignment
+elif [[ "$PATTERN_PROVIDER" == "madtpg" ]]; then
+ curl -s --max-time 10 "$API_BASE/madtpg/pattern" -X POST -H 'Content-Type: application/json' \
+  -d '{"name":"stop"}' >/dev/null 2>&1
 else
  curl -s "$API_BASE/pattern" -X POST -H 'Content-Type: application/json' \
   -d '{"name":"stop"}' >/dev/null 2>&1

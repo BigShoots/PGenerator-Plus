@@ -67,7 +67,7 @@ export OBSERVER
 OBSERVER_FLAG=""
 [[ "$OBSERVER" != "1931_2" ]] && OBSERVER_FLAG="-Q $OBSERVER"
 PATTERN_PROVIDER="${13:-local}"
-[[ "$PATTERN_PROVIDER" == "companion" ]] || PATTERN_PROVIDER="local"
+[[ "$PATTERN_PROVIDER" == "companion" || "$PATTERN_PROVIDER" == "madtpg" ]] || PATTERN_PROVIDER="local"
 
 # SpyderX supports its built-in display calibrations and device-specific CCMX
 # matrices. It does not expose CCSS spectral-sample or manual refresh-override
@@ -419,7 +419,9 @@ post_patch() {
   post_companion_patch "$@"
   return $?
  fi
- if ! meter_post_local_patch "$API_BASE" "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9")"; then
+ local patch_poster=meter_post_local_patch
+ [[ "$PATTERN_PROVIDER" == "madtpg" ]] && patch_poster=meter_post_madtpg_patch
+ if ! "$patch_poster" "$API_BASE" "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9")"; then
   log "$METER_PATTERN_ERROR"
   write_state "$(meter_pattern_error_json "${REQUEST_ID:-}")"
   return 1
@@ -431,7 +433,9 @@ post_patch_timeout() {
   post_companion_patch "$@"
   return $?
  fi
- timeout 5 curl -s "$API_BASE/pattern" -X POST -H 'Content-Type: application/json' \
+ local patch_endpoint=pattern
+ [[ "$PATTERN_PROVIDER" == "madtpg" ]] && patch_endpoint=madtpg/pattern
+ timeout 15 curl -s "$API_BASE/$patch_endpoint" -X POST -H 'Content-Type: application/json' \
   -d "$(patch_request_body "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8" "$9")" >/dev/null 2>&1 || true
 }
 
