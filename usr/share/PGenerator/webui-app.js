@@ -1863,7 +1863,7 @@ const DIAG_VIDEO_SEQUENCE_MAX_FRAMES=24;
 const DIAG_VIDEO_SEQUENCE_MAX_SECONDS=3;
 let diagCustomAssets={video:[],image:[]};
 let activePattern=null;
-function clearActive(){document.querySelectorAll('.pat-btn').forEach(b=>b.classList.remove('active'));if(document.activeElement&&document.activeElement.classList&&document.activeElement.classList.contains('pat-btn'))document.activeElement.blur();activePattern=null;}
+function clearActive(){document.querySelectorAll('.pat-btn').forEach(b=>b.classList.remove('active'));if(document.activeElement&&document.activeElement.classList&&document.activeElement.classList.contains('pat-btn'))document.activeElement.blur();activePattern=null;diagSetNow('');}
 function isAvsHd709Pattern(name){return !!AVS_HD_709_PATTERNS[String(name||'')];}
 function diagSetInfoHtml(html){
  const el=document.getElementById('diagInfo');
@@ -1871,16 +1871,15 @@ function diagSetInfoHtml(html){
  if(html){el.innerHTML=html;el.style.display='';}
  else el.style.display='none';
 }
-function diagAssetSelectId(kind){return kind==='video'?'diagCustomVideoSelect':'diagCustomImageSelect';}
-function diagAssetInputId(kind){return kind==='video'?'diagCustomVideoInput':'diagCustomImageInput';}
 function diagAssetBaseLabel(filename){return String(filename||'').replace(/\.[^.]+$/,'');}
 function diagAssetDisplayLabel(filename){return diagAssetBaseLabel(filename).replace(/_/g,' ');}
 function diagAssetPatternToken(kind,filename){return (kind==='video'?'uploaded_diag_video:':'uploaded_diag_image:')+String(filename||'');}
 function diagBlurElement(el){if(el&&typeof el.blur==='function')el.blur();}
+function diagEscapeHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function diagAssetInfoHtml(kind,filename){
- const label=diagAssetDisplayLabel(filename);
- if(kind==='video') return '<b>Custom Diagnostic Video</b> &mdash; '+label+'.';
- return '<b>Custom Diagnostic Image</b> &mdash; '+label+'.';
+ const label=diagEscapeHtml(diagAssetDisplayLabel(filename));
+ if(kind==='video') return '<b>Your video</b> &mdash; '+label+'.';
+ return '<b>Your image</b> &mdash; '+label+'.';
 }
 function diagUpdateUploadStatus(message,isError){
  const el=document.getElementById('diagUploadStatus');
@@ -1890,41 +1889,69 @@ function diagUpdateUploadStatus(message,isError){
  el.style.color=isError?'var(--red)':'var(--text2)';
  el.style.display=text?'block':'none';
 }
-function diagRenderAssetSelect(kind,selectedValue){
- const sel=document.getElementById(diagAssetSelectId(kind));
- if(!sel) return;
- const files=Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[];
- const placeholder=kind==='video'?'Custom Diagnostic Video...':'Custom Diagnostic Image...';
- let html='<option value="">'+placeholder+'</option>';
- files.forEach(filename=>{
-  html+='<option value="'+filename+'">'+diagAssetDisplayLabel(filename)+'</option>';
+// The "Showing" bar: what this panel put on the display, with Stop.
+function diagSetNow(label){
+ const now=document.getElementById('diagNow');
+ if(!now) return;
+ const name=document.getElementById('diagNowName');
+ const stop=document.getElementById('diagStopBtn');
+ now.dataset.state=label?'showing':'idle';
+ if(name) name.textContent=label||'No diagnostic pattern';
+ if(stop) stop.disabled=!label;
+}
+function diagTileLabel(btn){
+ if(!btn||!btn.querySelector) return '';
+ const name=btn.querySelector('.diag-tile-name');
+ const meta=btn.querySelector('.diag-tile-meta');
+ if(!name) return (btn.textContent||'').trim();
+ return name.textContent.trim()+(meta&&meta.textContent.trim()?' · '+meta.textContent.trim():'');
+}
+function diagMarkActive(token){
+ document.querySelectorAll('.diag-tile[data-pattern]').forEach(b=>{ if(b.dataset.pattern===token) b.classList.add('active'); });
+}
+// Uploaded images and videos are tiles like the built-in patterns: click to
+// show, click again to clear, x to delete. The add tile stays last.
+function diagRenderCustomTiles(){
+ const grid=document.getElementById('diagCustomGrid');
+ if(!grid) return;
+ const add=document.getElementById('diagAddTile');
+ grid.querySelectorAll('.diag-custom-tile').forEach(n=>n.remove());
+ ['image','video'].forEach(kind=>{
+  (Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[]).forEach(filename=>{
+   const token=diagAssetPatternToken(kind,filename);
+   const label=diagAssetDisplayLabel(filename);
+   const wrap=document.createElement('div');
+   wrap.className='diag-custom-tile';
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='pat-btn diag-tile';
+   btn.dataset.pattern=token;
+   btn.title=label;
+   const n=document.createElement('span');
+   n.className='diag-tile-name';
+   n.textContent=label;
+   const m=document.createElement('span');
+   m.className='diag-tile-meta';
+   m.textContent=kind==='video'?'Your video':'Your image';
+   btn.append(n,m);
+   btn.addEventListener('click',()=>diagShowUploadedAsset(kind,filename));
+   if(activePattern===token) btn.classList.add('active');
+   const del=document.createElement('button');
+   del.type='button';
+   del.className='diag-tile-del';
+   del.textContent='×';
+   del.title='Delete '+label;
+   del.setAttribute('aria-label','Delete '+label);
+   del.addEventListener('click',ev=>{ ev.stopPropagation(); diagDeleteAsset(kind,filename); });
+   wrap.append(btn,del);
+   grid.insertBefore(wrap,add||null);
+  });
  });
- html+='<option value="'+DIAG_UPLOAD_SENTINEL+'">Upload '+kind+'...</option>';
- sel.innerHTML=html;
- if(selectedValue&&files.includes(selectedValue)) sel.value=selectedValue;
- else if(sel.dataset.lastSelected&&files.includes(sel.dataset.lastSelected)) sel.value=sel.dataset.lastSelected;
- else sel.value='';
- if(sel.value!==DIAG_UPLOAD_SENTINEL) sel.dataset.lastSelected=sel.value;
- diagUpdateDeleteButtonState(kind);
 }
-function diagUpdateDeleteButtonState(kind){
- const sel=document.getElementById(diagAssetSelectId(kind));
- const btn=document.getElementById(kind==='video'?'diagCustomVideoDelete':'diagCustomImageDelete');
- if(!sel||!btn) return;
- const v=sel.value||'';
+async function diagDeleteAsset(kind,filename){
  const files=Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[];
- btn.disabled=!(v && v!==DIAG_UPLOAD_SENTINEL && files.includes(v));
-}
-async function diagDeleteSelectedAsset(kind){
- const sel=document.getElementById(diagAssetSelectId(kind));
- if(!sel) return;
- const filename=sel.value||'';
- if(!filename || filename===DIAG_UPLOAD_SENTINEL) return;
- const files=Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[];
- if(!files.includes(filename)) return;
- if(!confirm('Delete custom diagnostic '+kind+' "'+diagAssetDisplayLabel(filename)+'"?')) return;
- const btn=document.getElementById(kind==='video'?'diagCustomVideoDelete':'diagCustomImageDelete');
- if(btn) btn.disabled=true;
+ if(!filename||!files.includes(filename)) return;
+ if(!confirm('Delete your '+kind+' "'+diagAssetDisplayLabel(filename)+'"?')) return;
  try{
   if(activePattern===diagAssetPatternToken(kind,filename)) await stopPattern();
   const r=await fetchJSON('/api/diagnostic/delete',{
@@ -1934,37 +1961,31 @@ async function diagDeleteSelectedAsset(kind){
    _timeoutMs:8000
   });
   if(!r||r.status!=='ok') throw new Error(r&&r.message?r.message:'Delete failed');
-  sel.dataset.lastSelected='';
-  sel.value='';
-  await diagLoadAssetCatalog(kind,'');
+  await diagLoadAssetCatalog(kind);
+  diagUpdateUploadStatus('');
   toast('Deleted '+diagAssetDisplayLabel(filename));
  }catch(e){
   toast(e&&e.message?e.message:'Delete failed',true);
- } finally {
-  diagUpdateDeleteButtonState(kind);
  }
 }
-async function diagPlaySelectedAsset(kind){
- const sel=document.getElementById(diagAssetSelectId(kind));
- if(!sel) return;
- const value=sel.value||sel.dataset.lastSelected||'';
- if(!value||value===DIAG_UPLOAD_SENTINEL){
-  toast('Choose a custom diagnostic '+kind+' first',true);
-  return;
- }
- sel.value=value;
- sel.dataset.lastSelected=value;
- diagBlurElement(sel);
- await diagShowUploadedAsset(kind,value,true);
-}
-async function diagLoadAssetCatalog(kind,preserveValue){
+async function diagLoadAssetCatalog(kind){
  const path=kind==='video'?'/api/diagnostic/videos':'/api/diagnostic/images';
  const r=await fetchJSON(path,{_quiet:true,_timeoutMs:10000});
  diagCustomAssets[kind]=r&&Array.isArray(r.files)?r.files:[];
- diagRenderAssetSelect(kind,preserveValue||'');
+ diagRenderCustomTiles();
 }
 async function diagRefreshCustomAssets(){
  await Promise.all([diagLoadAssetCatalog('video'),diagLoadAssetCatalog('image')]);
+}
+function diagChooseUpload(){
+ const input=document.getElementById('diagCustomFileInput');
+ if(input){ input.value=''; input.click(); }
+}
+function diagKindForFile(file){
+ const type=String(file&&file.type||'');
+ if(type.indexOf('video/')===0) return 'video';
+ if(type.indexOf('image/')===0) return 'image';
+ return /\.(mp4|m4v|mov|webm|mkv|avi|hevc|h265|h264|ts|m2ts)$/i.test(String(file&&file.name||''))?'video':'image';
 }
 function diagBlobToBase64(blob){
  return new Promise((resolve,reject)=>{
@@ -2172,92 +2193,60 @@ async function diagShowUploadedAsset(kind,filename,forcePlay){
  meterClearInteractiveSelection(true);
  clearActive();
  activePattern=token;
+ diagMarkActive(token);
+ diagSetNow(diagAssetDisplayLabel(filename)+' · '+(kind==='video'?'Your video':'Your image'));
  diagSetInfoHtml(diagAssetInfoHtml(kind,filename));
  const body={name:kind==='video'?'uploaded_diag_video':'uploaded_diag_image',filename:filename,signal_mode:getVal('signal_mode'),max_luma:document.getElementById('max_luma').value};
  const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(r&&r.status==='ok') toast('Pattern: '+diagAssetDisplayLabel(filename));
- else toast(r&&r.message?r.message:'Pattern error',true);
-}
-async function diagHandleAssetSelect(kind){
- const sel=document.getElementById(diagAssetSelectId(kind));
- if(!sel) return;
- const value=sel.value||'';
- if(value===DIAG_UPLOAD_SENTINEL){
-  sel.value=sel.dataset.lastSelected||'';
-  diagBlurElement(sel);
-  const input=document.getElementById(diagAssetInputId(kind));
-  if(input){input.value='';input.click();}
-  return;
+ else {
+  clearActive();
+  diagSetInfoHtml('');
+  toast(r&&r.message?r.message:'Pattern error',true);
  }
- if(value===''){
-  sel.dataset.lastSelected='';
-  diagBlurElement(sel);
-  if(activePattern&&activePattern.indexOf('uploaded_diag_'+kind+':')===0) await stopPattern();
-  return;
- }
-  sel.dataset.lastSelected=value;
-  diagBlurElement(sel);
-  diagSetInfoHtml(diagAssetInfoHtml(kind,value));
-  diagUpdateDeleteButtonState(kind);
 }
 async function diagHandleAssetUpload(kind,evt){
  const input=evt&&evt.target?evt.target:null;
  const file=input&&input.files&&input.files[0]?input.files[0]:null;
  if(!file) return;
+ const add=document.getElementById('diagAddTile');
+ if(add) add.disabled=true;
  try{
   const r=await diagUploadAsset(kind,file);
-  let statusMessage=r&&r.message?r.message:'Upload complete';
-   if(kind==='video'){
-    try{
-     const range=await diagPromptVideoRange();
-     const seq=await diagUploadVideoSequence(r&&r.filename?r.filename:file.name,file,range);
-     statusMessage='Uploaded diagnostic video and '+seq.frameCount+' renderer frames ('+(range==='full'?'full':'limited')+' range)';
+  const filename=(r&&r.filename)||file.name;
+  const label=diagAssetDisplayLabel(filename);
+  let statusMessage='Added '+label+'. Click its tile to show it.';
+  if(kind==='video'){
+   try{
+    const range=await diagPromptVideoRange();
+    const seq=await diagUploadVideoSequence(filename,file,range);
+    statusMessage='Added '+label+' ('+seq.frameCount+' frames, '+(range==='full'?'full':'limited')+' range). Click its tile to show it.';
    }catch(seqErr){
-    const seqMessage='Uploaded diagnostic video; using Pi video player';
-    await diagLoadAssetCatalog(kind,r.filename||file.name);
-    const sel=document.getElementById(diagAssetSelectId(kind));
-    if(sel && r && r.filename){
-     sel.value=r.filename;
-     sel.dataset.lastSelected=r.filename;
-    }
-    diagUpdateUploadStatus(seqMessage);
-    toast(seqMessage);
-    if(input) input.value='';
-    return;
+    statusMessage='Added '+label+'; it plays through the Pi video player. Click its tile to show it.';
    }
   }
-  await diagLoadAssetCatalog(kind,r.filename||file.name);
-  const sel=document.getElementById(diagAssetSelectId(kind));
-  if(sel && r && r.filename){
-   sel.value=r.filename;
-   sel.dataset.lastSelected=r.filename;
-  }
+  await diagLoadAssetCatalog(kind);
   diagUpdateUploadStatus(statusMessage);
   toast(statusMessage);
-  if(r&&r.filename) diagSetInfoHtml(diagAssetInfoHtml(kind,r.filename));
  }catch(e){
   const message=e&&e.message?e.message:'Upload failed';
   diagUpdateUploadStatus(message,true);
   toast(message,true);
+ }finally{
+  if(add) add.disabled=false;
+  if(input) input.value='';
  }
- if(input) input.value='';
 }
 function updateDiagAvsHd709Visibility(){
- const el=document.getElementById('diagAvsHd709Section');
  const isSdr=getVal('signal_mode')==='sdr';
  // Keep the built-in videos listed outside SDR, greyed out with a note, so
  // they don't look like they were removed.
- if(el){
-  el.style.display='';
-  el.querySelectorAll('.pat-btn').forEach(b=>{
-   b.disabled=!isSdr;
-   b.title=isSdr?'':'SDR only: switch Signal Mode to SDR to play this video';
-  });
- }
+ document.querySelectorAll('.diag-tile.diag-avs').forEach(b=>{
+  b.disabled=!isSdr;
+  b.title=isSdr?'':'SDR only: switch Signal Mode to SDR to play this video';
+ });
  const note=document.getElementById('diagAvsHd709SdrNote');
  if(note) note.style.display=isSdr?'none':'';
- const vlabel=document.getElementById('diagVideoLabel');
- if(vlabel) vlabel.style.display='none';
  if(!isSdr&&activePattern&&isAvsHd709Pattern(activePattern)) stopPattern();
 }
 function updateDiagInfo(name){
@@ -2277,7 +2266,8 @@ async function showPattern(name,ev){
  if(ev&&ev.currentTarget)ev.currentTarget.classList.add('active');
  activePattern=name;
  updateDiagInfo(name);
- const label=ev&&ev.currentTarget?ev.currentTarget.textContent.trim():name.replace(/_/g,' ');
+ const label=ev&&ev.currentTarget?diagTileLabel(ev.currentTarget):name.replace(/_/g,' ');
+ diagSetNow(label);
  try{
   const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({name:name,signal_mode:getVal('signal_mode'),
@@ -2302,15 +2292,16 @@ async function showPatch(id,pr,pg,pb,ev){
 async function stopPattern(){
  meterClearInteractiveSelection(true);
  clearActive();
- diagBlurElement(document.getElementById('diagCustomVideoSelect'));
- diagBlurElement(document.getElementById('diagCustomImageSelect'));
  diagSetInfoHtml('');
  const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({name:'stop'})});
  if(r&&r.status==='ok') toast('Pattern stopped');
 }
-document.getElementById('diagCustomVideoInput').addEventListener('change',evt=>diagHandleAssetUpload('video',evt));
-document.getElementById('diagCustomImageInput').addEventListener('change',evt=>diagHandleAssetUpload('image',evt));
+document.getElementById('diagCustomFileInput').addEventListener('change',evt=>{
+ const input=evt&&evt.target;
+ const file=input&&input.files&&input.files[0];
+ if(file) diagHandleAssetUpload(diagKindForFile(file),evt);
+});
 function toggleSection(el){el.parentElement.classList.toggle('collapsed');}
 function getPatternTargetMax(){
  const sm=getVal('signal_mode');

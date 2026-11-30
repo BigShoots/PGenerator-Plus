@@ -305,63 +305,59 @@ __PG_LOGO_DARK__
   <h2><span class="drag-handle">&#9776;</span>Diagnostic Patterns</h2>
   <div class="pat-section">
    <div class="pat-content">
-    <div style="font-size:.65rem;color:var(--text2);margin-bottom:6px;line-height:1.4">Visual setup patterns for display calibration. Use these to verify your display&#39;s basic picture settings before running a full calibration.</div>
-    <div class="diag-pattern-layout">
-     <div class="diag-pattern-column">
-      <div class="diag-pattern-title" id="diagVideoLabel" style="display:none">Videos</div>
-      <div id="diagAvsHd709Section" style="display:none">
-       <div class="diag-pattern-title">AVS HD 709 Videos (SDR Only)</div>
-       <div id="diagAvsHd709SdrNote" style="display:none;font-size:.64rem;color:var(--text2);margin:0 0 6px 2px">These videos are SDR content. Switch Signal Mode to SDR and apply to play them.</div>
-       <div class="pat-grid">
-        <button class="pat-btn" onclick="showPattern('avs_hd_709_white_clipping',event)">White Clipping</button>
-        <button class="pat-btn" onclick="showPattern('avs_hd_709_black_clipping',event)">Black Clipping</button>
-        <button class="pat-btn" onclick="showPattern('avs_hd_709_flashing_color_bars',event)">Flashing Color Bars</button>
-        <button class="pat-btn" onclick="showPattern('avs_hd_709_apl_clipping',event)">APL Clipping</button>
-        <button class="pat-btn" onclick="showPattern('avs_hd_709_sharpness_overscan',event)">Sharpness & Overscan</button>
-       </div>
-      </div>
-      <div class="diag-custom-asset" style="margin-top:10px">
-       <div class="diag-custom-picker">
-        <select id="diagCustomVideoSelect" aria-label="Custom diagnostic video" class="inline-select" style="width:100%" onchange="diagHandleAssetSelect('video')">
-         <option value="">Custom Diagnostic Video...</option>
-         <option value="__upload__">Upload video...</option>
-        </select>
-        <button class="btn btn-sm btn-secondary diag-asset-icon-btn" type="button" onclick="diagPlaySelectedAsset('video')" title="Play custom diagnostic video" aria-label="Play custom diagnostic video"><span class="diag-asset-icon diag-play-icon"></span></button>
-        <button class="btn btn-sm btn-secondary diag-asset-icon-btn" type="button" onclick="stopPattern()" title="Stop custom diagnostic video" aria-label="Stop custom diagnostic video"><span class="diag-asset-icon diag-stop-icon"></span></button>
-        <button id="diagCustomVideoDelete" class="btn btn-sm btn-secondary diag-asset-icon-btn diag-asset-icon-btn-delete" type="button" onclick="diagDeleteSelectedAsset('video')" title="Delete selected custom diagnostic video" aria-label="Delete selected custom diagnostic video" disabled>&#10006;</button>
-       </div>
-       <div style="font-size:.64rem;color:var(--text2);margin:4px 0 0 2px">Uploaded videos extract to renderer frames in-browser before playback.</div>
-      </div>
-     </div>
-     <div class="diag-pattern-column">
-      <div class="diag-pattern-title">Images</div>
-      <div class="pat-grid">
-       <button class="pat-btn" onclick="showPattern('white_clipping',event)">White Clipping</button>
-       <button class="pat-btn" onclick="showPattern('black_clipping',event)">Black Clipping</button>
-       <button class="pat-btn" onclick="showPattern('color_bars',event)">Color Bars</button>
-       <button class="pat-btn" onclick="showPattern('gray_ramp',event)">Gray Ramp</button>
-       <button class="pat-btn" onclick="showPattern('overscan',event)">Overscan</button>
-      </div>
-      <div class="diag-custom-asset" style="margin-top:10px">
-       <div class="diag-custom-picker">
-        <select id="diagCustomImageSelect" aria-label="Custom diagnostic image" class="inline-select" style="width:100%" onchange="diagHandleAssetSelect('image')">
-         <option value="">Custom Diagnostic Image...</option>
-         <option value="__upload__">Upload image...</option>
-        </select>
-        <button class="btn btn-sm btn-secondary diag-asset-icon-btn" type="button" onclick="diagPlaySelectedAsset('image')" title="Play custom diagnostic image" aria-label="Play custom diagnostic image"><span class="diag-asset-icon diag-play-icon"></span></button>
-        <button class="btn btn-sm btn-secondary diag-asset-icon-btn" type="button" onclick="stopPattern()" title="Stop custom diagnostic image" aria-label="Stop custom diagnostic image"><span class="diag-asset-icon diag-stop-icon"></span></button>
-        <button id="diagCustomImageDelete" class="btn btn-sm btn-secondary diag-asset-icon-btn diag-asset-icon-btn-delete" type="button" onclick="diagDeleteSelectedAsset('image')" title="Delete selected custom diagnostic image" aria-label="Delete selected custom diagnostic image" disabled>&#10006;</button>
-       </div>
-       <div style="font-size:.64rem;color:var(--text2);margin:4px 0 0 2px">Uploaded images render through the IMAGE pattern path.</div>
-      </div>
-     </div>
+    <div class="diag-intro">Set the TV&#39;s basic picture controls before calibrating. Click a pattern to put it on the display; click it again or press Stop to clear it.</div>
+    <div class="diag-now" id="diagNow" data-state="idle" role="status" aria-live="polite">
+     <span class="diag-now-dot" aria-hidden="true"></span>
+     <span class="diag-now-text"><span class="diag-now-label">Showing</span> <span id="diagNowName">No diagnostic pattern</span></span>
+     <button class="btn btn-sm btn-secondary diag-now-stop" id="diagStopBtn" type="button" onclick="stopPattern()" disabled>Stop</button>
     </div>
-    <div style="margin-top:10px">
-     <input type="file" id="diagCustomVideoInput" aria-label="Upload custom diagnostic video" accept="video/mp4,.mp4,.m4v,.mov,.webm,.mkv,.avi,.hevc,.h265,.h264,.ts,.m2ts" style="display:none">
-     <input type="file" id="diagCustomImageInput" aria-label="Upload custom diagnostic image" accept="image/png,.png,image/jpeg,.jpg,.jpeg,image/bmp,.bmp,.ppm,image/gif,.gif" style="display:none">
-     <div id="diagUploadStatus" style="display:none;font-size:.68rem;color:var(--text2);margin-top:8px"></div>
+    <div id="diagInfo" class="diag-info" style="display:none"></div>
+    <div id="diagAvsHd709SdrNote" class="diag-sdr-note" style="display:none">The AVS HD 709 videos are SDR content. Switch Signal Mode to SDR and apply to play them.</div>
+    <div class="diag-groups">
+     <section class="diag-group" aria-labelledby="diagGroupBlack">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupBlack">Brightness</span><span class="diag-group-hint">Black level</span></div>
+      <div class="diag-grid">
+       <button class="pat-btn diag-tile" type="button" data-pattern="black_clipping" onclick="showPattern('black_clipping',event)"><span class="diag-tile-name">Black Clipping</span><span class="diag-tile-meta">Test image</span></button>
+       <button class="pat-btn diag-tile diag-avs" type="button" data-pattern="avs_hd_709_black_clipping" onclick="showPattern('avs_hd_709_black_clipping',event)"><span class="diag-tile-name">Black Clipping</span><span class="diag-tile-meta">AVS video &middot; SDR</span></button>
+      </div>
+     </section>
+     <section class="diag-group" aria-labelledby="diagGroupWhite">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupWhite">Contrast</span><span class="diag-group-hint">White level</span></div>
+      <div class="diag-grid">
+       <button class="pat-btn diag-tile" type="button" data-pattern="white_clipping" onclick="showPattern('white_clipping',event)"><span class="diag-tile-name">White Clipping</span><span class="diag-tile-meta">Test image</span></button>
+       <button class="pat-btn diag-tile diag-avs" type="button" data-pattern="avs_hd_709_white_clipping" onclick="showPattern('avs_hd_709_white_clipping',event)"><span class="diag-tile-name">White Clipping</span><span class="diag-tile-meta">AVS video &middot; SDR</span></button>
+       <button class="pat-btn diag-tile diag-avs" type="button" data-pattern="avs_hd_709_apl_clipping" onclick="showPattern('avs_hd_709_apl_clipping',event)"><span class="diag-tile-name">APL Clipping</span><span class="diag-tile-meta">AVS video &middot; SDR</span></button>
+      </div>
+     </section>
+     <section class="diag-group" aria-labelledby="diagGroupColor">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupColor">Color</span><span class="diag-group-hint">Color &amp; tint</span></div>
+      <div class="diag-grid">
+       <button class="pat-btn diag-tile" type="button" data-pattern="color_bars" onclick="showPattern('color_bars',event)"><span class="diag-tile-name">Color Bars</span><span class="diag-tile-meta">Test image</span></button>
+       <button class="pat-btn diag-tile diag-avs" type="button" data-pattern="avs_hd_709_flashing_color_bars" onclick="showPattern('avs_hd_709_flashing_color_bars',event)"><span class="diag-tile-name">Flashing Color Bars</span><span class="diag-tile-meta">AVS video &middot; SDR</span></button>
+      </div>
+     </section>
+     <section class="diag-group" aria-labelledby="diagGroupGrad">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupGrad">Gradation</span><span class="diag-group-hint">Banding &amp; neutral grey</span></div>
+      <div class="diag-grid">
+       <button class="pat-btn diag-tile" type="button" data-pattern="gray_ramp" onclick="showPattern('gray_ramp',event)"><span class="diag-tile-name">Gray Ramp</span><span class="diag-tile-meta">Test image</span></button>
+      </div>
+     </section>
+     <section class="diag-group" aria-labelledby="diagGroupGeom">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupGeom">Picture size</span><span class="diag-group-hint">Overscan &amp; sharpness</span></div>
+      <div class="diag-grid">
+       <button class="pat-btn diag-tile" type="button" data-pattern="overscan" onclick="showPattern('overscan',event)"><span class="diag-tile-name">Overscan</span><span class="diag-tile-meta">Test image</span></button>
+       <button class="pat-btn diag-tile diag-avs" type="button" data-pattern="avs_hd_709_sharpness_overscan" onclick="showPattern('avs_hd_709_sharpness_overscan',event)"><span class="diag-tile-name">Sharpness &amp; Overscan</span><span class="diag-tile-meta">AVS video &middot; SDR</span></button>
+      </div>
+     </section>
+     <section class="diag-group diag-group-custom" aria-labelledby="diagGroupCustom">
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupCustom">Your patterns</span><span class="diag-group-hint">Images &amp; videos you add</span></div>
+      <div class="diag-grid" id="diagCustomGrid">
+       <button class="pat-btn diag-tile diag-add-tile" id="diagAddTile" type="button" onclick="diagChooseUpload()"><span class="diag-tile-name">+ Add image or video</span><span class="diag-tile-meta">PNG, JPEG, GIF, MP4, MOV&hellip;</span></button>
+      </div>
+     </section>
     </div>
-    <div id="diagInfo" style="font-size:.7rem;color:var(--text2);margin-top:8px;padding:8px 10px;background:#0d0d15;border-radius:6px;line-height:1.5;display:none"></div>
+    <input type="file" id="diagCustomFileInput" aria-label="Add a diagnostic image or video" accept="image/png,.png,image/jpeg,.jpg,.jpeg,image/bmp,.bmp,.ppm,image/gif,.gif,video/mp4,.mp4,.m4v,.mov,.webm,.mkv,.avi,.hevc,.h265,.h264,.ts,.m2ts" style="display:none">
+    <div id="diagUploadStatus" class="diag-upload-status" style="display:none"></div>
    </div>
   </div>
 
