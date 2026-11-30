@@ -2417,11 +2417,25 @@ async function applySettings(){
   colorimetry:getVal('colorimetry'),
   rgb_quant_range:getVal('rgb_quant_range'),
  };
+ // captureSettings() also tracks the HDR metadata and Dolby Vision fields that
+ // are hidden in SDR (and the DV ones in HDR10/HLG). Save them too, or Apply
+ // drops what Defaults or an earlier edit put there, the form reloads the old
+ // values and the same fields show as changed again on the next Defaults.
+ const keepHidden=keys=>{
+  const out={};
+  keys.forEach(key=>{
+   if(key==='dv_transport'||key==='dv_map_mode'){ const v=getVal(key); if(v!=='') out[key]=v; return; }
+   const el=document.getElementById(meterHdrMetadataFieldId(key));
+   if(el&&el.value!==''&&el.getAttribute('aria-invalid')!=='true') out[key]=el.value;
+  });
+  return out;
+ };
  if(sm==='sdr'){
-  Object.assign(changes,{is_sdr:'1',is_hdr:'0',eotf:'0',
+  Object.assign(changes,keepHidden(['max_luma','min_luma','max_cll','max_fall','dv_transport','dv_map_mode']),{is_sdr:'1',is_hdr:'0',eotf:'0',
    primaries:'0',is_ll_dovi:'0',is_std_dovi:'0',dv_status:'0',
    dv_interface:'0',dv_metadata:'0'});
  }else if(sm==='hdr10'||sm==='hlg'){
+  Object.assign(changes,keepHidden(['dv_transport','dv_map_mode']));
   Object.assign(changes,{is_sdr:'0',is_hdr:'1',
    is_ll_dovi:'0',is_std_dovi:'0',dv_status:'0',dv_interface:'0',dv_metadata:'0',
    eotf:getVal('eotf'),primaries:getVal('primaries'),
