@@ -81,6 +81,13 @@ case "$OBSERVER" in
  *) OBSERVER="1931_2" ;;
 esac
 export OBSERVER
+# spotread's default observer is CIE 1931 2deg, but an explicit "-Q 1931_2"
+# is treated as a non-default observer and rejected by tristimulus-only
+# colorimeters without CCSS support (i1 Display 1/2/LT, Huey, DTP-94, ...):
+# "Non standard observer needs spectral information or CCSS capability".
+# Pass -Q only for an alternate observer.
+OBSERVER_FLAG=""
+[[ "$OBSERVER" != "1931_2" ]] && OBSERVER_FLAG="-Q $OBSERVER"
 # ICC profiling can display patches through a paired target-computer
 # companion. All other series continue to use the local PGenerator renderer.
 PATTERN_PROVIDER="${34:-local}"
@@ -1710,7 +1717,7 @@ EOJSON
    [[ -f "$SPECTRO_STARTUP_MARKER" ]] && NOINITCAL_FLAG="-N"
    ;;
  esac
- SR_CMD="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -c $PORT_NUM -Q $OBSERVER -x"
+ SR_CMD="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -c $PORT_NUM $OBSERVER_FLAG -x"
   if [[ "$REQUIRE_DEVICE_READY" == "1" ]]; then
    # Spectrophotometer: no -X (CCSS is a colorimeter correction) and no -y
    # (display type selection is a colorimeter concept). Passing -y makes
@@ -1722,7 +1729,7 @@ EOJSON
    # the checked calibration with -N.
    SPECTRO_NOINITCAL_FLAG=""
    [[ -f "$SPECTRO_STARTUP_MARKER" ]] && SPECTRO_NOINITCAL_FLAG="-N"
-   SR_CMD="$SPOTREAD_BIN $SPECTRO_NOINITCAL_FLAG -e -c $PORT_NUM -Q $OBSERVER -x"
+   SR_CMD="$SPOTREAD_BIN $SPECTRO_NOINITCAL_FLAG -e -c $PORT_NUM $OBSERVER_FLAG -x"
    [[ -n "$CCSS_FILE" ]] && echo "[$(date '+%H:%M:%S.%3N')] spectrophotometer selected: skipping CCSS ($CCSS_FILE)" >> /tmp/meter_series_debug.log
   fi
  if [[ -n "$CCSS_FILE" && -f "$CCSS_FILE" && "$REQUIRE_DEVICE_READY" != "1" ]]; then
@@ -1750,7 +1757,7 @@ EOJSON
     fi
    fi
   fi
-  SR_CMD="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -X '$CCSS_FILE' -c $PORT_NUM -Q $OBSERVER -x"
+  SR_CMD="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -X '$CCSS_FILE' -c $PORT_NUM $OBSERVER_FLAG -x"
  fi
  # Override refresh rate if specified. Passing -Y R:rate makes spotread skip
  # its mandatory 80% white refresh-calibration read (unreliable on a

@@ -59,6 +59,13 @@ case "$OBSERVER" in
  *) OBSERVER="1931_2" ;;
 esac
 export OBSERVER
+# spotread's default observer is CIE 1931 2deg, but an explicit "-Q 1931_2"
+# is treated as a non-default observer and rejected by tristimulus-only
+# colorimeters without CCSS support (i1 Display 1/2/LT, Huey, DTP-94, ...):
+# "Non standard observer needs spectral information or CCSS capability".
+# Pass -Q only for an alternate observer.
+OBSERVER_FLAG=""
+[[ "$OBSERVER" != "1931_2" ]] && OBSERVER_FLAG="-Q $OBSERVER"
 PATTERN_PROVIDER="${13:-local}"
 [[ "$PATTERN_PROVIDER" == "companion" ]] || PATTERN_PROVIDER="local"
 
@@ -829,11 +836,11 @@ build_sr_cmd () {
     # series launches reuse that checked calibration with -N.
     local spectro_noinit=""
     [[ -f "$SPECTRO_STARTUP_MARKER" ]] && spectro_noinit="-N"
-    cmd="$SPOTREAD_BIN $spectro_noinit -e -c $PORT_NUM -Q $OBSERVER -x $new_ll_flags"
+    cmd="$SPOTREAD_BIN $spectro_noinit -e -c $PORT_NUM $OBSERVER_FLAG -x $new_ll_flags"
    elif [[ -n "$CCSS_FILE" && -f "$CCSS_FILE" ]]; then
-   cmd="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -X '$CCSS_FILE' -c $PORT_NUM -Q $OBSERVER -x $new_ll_flags"
+   cmd="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -X '$CCSS_FILE' -c $PORT_NUM $OBSERVER_FLAG -x $new_ll_flags"
   else
-   cmd="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -c $PORT_NUM -Q $OBSERVER -x $new_ll_flags"
+   cmd="$SPOTREAD_BIN $NOINITCAL_FLAG -e -y $DISPLAY_TYPE -c $PORT_NUM $OBSERVER_FLAG -x $new_ll_flags"
   fi
   # -Y R:rate overrides spotread's measured refresh rate. Passing it makes
   # spotread SKIP its mandatory "read an 80% white patch to calibrate refresh
