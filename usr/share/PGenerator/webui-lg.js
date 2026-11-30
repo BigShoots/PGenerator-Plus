@@ -776,6 +776,26 @@ function lgSelectedPairingMode(){
 // exposes far fewer keys than a 2022 C2 with an equally valid PIN-paired
 // key), so treating a short key list as "needs re-pairing" would put such a
 // set into a pairing loop and trip the TV's pairing-request throttle.
+// The status badge doubles as the way back into a pending PIN pairing.
+function lgSetBadgeAction(badge,pending){
+ if(!badge) return;
+ if(pending){
+  badge.setAttribute('role','button');
+  badge.setAttribute('tabindex','0');
+  badge.title='Open the PIN entry';
+  badge.style.cursor='pointer';
+  badge.onclick=()=>lgConnect();
+  badge.onkeydown=(e)=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); lgConnect(); } };
+ }else if(badge.onclick){
+  badge.removeAttribute('role');
+  badge.removeAttribute('tabindex');
+  badge.removeAttribute('title');
+  badge.style.cursor='';
+  badge.onclick=null;
+  badge.onkeydown=null;
+ }
+}
+
 function lgResponseNeedsPinPairing(r){
  if(!r) return false;
  return !!r.needs_pin_pairing;
@@ -1488,6 +1508,9 @@ function renderLgStatus(r){
 	 renderLgTopStatus(r);
 	 lgRenderCurrentInput();
 	 if(typeof pgSyncAutomationWorkspaceAvailability==='function') pgSyncAutomationWorkspaceAvailability();
+	 // While a pairing waits for its PIN the badge reopens the PIN entry, so
+	 // closing the LG Connect dialog cannot strand the operator.
+	 lgSetBadgeAction(badge,pinPending);
 	 if(pinPending){
     badge.textContent=promptStyle==='controller-pin'?'Enter PIN':'Pairing';
    badge.style.background='var(--orange)';
@@ -1510,7 +1533,7 @@ function renderLgStatus(r){
     badge.textContent='Needs IP';
   badge.style.background='var(--text2)';
  }
-		 if(connectBtn) connectBtn.textContent=(paired||clientKeyPresent)?'Connect':'Pair With PIN';
+		 if(connectBtn) connectBtn.textContent=pinPending?(promptStyle==='controller-pin'?'Enter PIN':'Finish Pairing'):((paired||clientKeyPresent)?'Connect':'Pair With PIN');
 		 if(disconnectBtn) disconnectBtn.disabled=pinPending||!clientKeyPresent||!connected;
  const parts=[];
  if(r.cec_osd_name) parts.push('CEC OSD: '+r.cec_osd_name);
@@ -1644,7 +1667,7 @@ async function lgConnect(){
    button.disabled=false;
    const state=window.lgStatusState||{};
    const pairedOrKey=!!(state.paired||state.clientKeyPresent||state.client_key_present);
-   button.textContent=pairedOrKey?'Connect':'Pair With PIN';
+   button.textContent=state.pinPending?'Enter PIN':(pairedOrKey?'Connect':'Pair With PIN');
   }
  };
  // Pop the LG Connect modal IMMEDIATELY (synchronously, before any
@@ -1662,10 +1685,15 @@ async function lgConnect(){
  const showModal=typeof lgConnectModalShow==='function';
  if(showModal){
   // Always start with the PIN field hidden -- it is revealed only if
-  // the post-pair-pin/start status reports pin_pending.
-  lgConnectModalShow(false, hasSavedKey
-   ? 'Contacting the LG TV with the saved key\u2026'
-   : 'Starting LG PIN pairing. Watch the TV for a PIN.');
+  // the post-pair-pin/start status reports pin_pending. A pairing that is
+  // already waiting for its PIN (the dialog was closed while the TV showed
+  // it) is resumed: pair-pin/start hands back the pending session instead
+  // of starting another one, and the PIN field is revealed right after.
+  lgConnectModalShow(false, state.pinPending
+   ? 'Enter the PIN shown on the TV.'
+   : (hasSavedKey
+    ? 'Contacting the LG TV with the saved key\u2026'
+    : 'Starting LG PIN pairing. Watch the TV for a PIN.'));
  }else{
   toast(hasSavedKey
    ? 'Connecting to the LG TV with the saved key.'
