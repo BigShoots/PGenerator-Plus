@@ -353,3 +353,8 @@ body.layout-tablet .ui-choice:disabled:hover .ui-choice-description,body.layout-
 }
 /* The configuration toggle sits where every other card keeps its chevron. */
 body.layout-tablet #meterCard .meter-config-toggle{margin:0 -11px 0 auto;font-size:.8rem}
+/* Diagnostic tiles use the info-item surface (no outline) like the rest of
+   the workspaces; the selected tile keeps the shared active styling. */
+[data-theme="light"] .diag-tile:not(.diag-add-tile){background-color:var(--surface-inset)!important}
+[data-theme="light"] .diag-tile.active{background-color:var(--selected-bg)!important}
+[data-theme="light"] .diag-add-tile{background-color:transparent!important}
