@@ -6486,7 +6486,10 @@ sub lg_generation_calibration_policy (@) {
 #  - zero-permission key: the saved key carries no calibration grant, and
 #    clearing the LG Connect Apps entry and pairing again mints a usable one;
 #  - webOS 26 policy: the key works for ordinary commands but LG firmware
-#    refuses calibration to third-party identities, so re-pairing cannot help.
+#    refuses calibration to the unsigned generic identity it was issued to.
+#    Fixed: webOS 11+ now registers with the signed test remote manifest,
+#    which is granted calibration, so clearing the entry and re-pairing mints
+#    a usable key unless the force-generic override is still set.
 # The policy case is only claimed with positive evidence: a webOS 26 / policy
 # marked TV that still answers an ordinary command on the same key. A 500
 # "Some keys are not allowed for the request" on a settings write is itself
@@ -6552,8 +6555,10 @@ sub lg_calibration_permission_error_for (@) {
   my $refusal=(($kind||"") eq "keys-denied")
    ? "it refused the calibration picture keys (Some keys are not allowed for the request)"
    : "$what returned 401";
+  my $forced=&lg_force_generic_manifest();
   return &json_error(
-   "LG TV is paired and accepts normal commands, but $refusal: this webOS 26 firmware does not grant calibration access to third-party apps. Re-pairing will not help; LG firmware blocks third-party calibration on this TV.",
+   "LG TV is paired and accepts normal commands, but $refusal: webOS 26 does not grant calibration access to the unsigned PGenerator identity this key was issued to. This is fixed: PGenerator now pairs webOS 11 and later with the signed LG test remote identity, which webOS 26 grants calibration access. "
+    .($forced ? "Remove the force-generic manifest override, then clear the LG Connect Apps entry and pair again." : "Clear the LG Connect Apps entry and pair again."),
    {
     %{$extra},
     error_code => "lg-calibration-permission",
@@ -6561,7 +6566,8 @@ sub lg_calibration_permission_error_for (@) {
     known_policy => $policy,
     ordinary_command_ok => &json_true(),
     needs_repair => &json_false(),
-    repair_hint => "Re-pairing will not help. This TV's webOS 26 firmware blocks third-party calibration (CAL_START and calibration picture keys such as OLED light). Normal control and readings still work; AutoCal stays unavailable until LG grants calibration access to third-party apps.",
+    repair_hint => ($forced ? "Remove the force-generic manifest override (PGEN_LG_MANIFEST=generic or $LG_FORCE_GENERIC_MANIFEST_MARKER) first. " : "")
+     ."Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again. Fixed: the new pairing uses the signed LG test remote identity, which webOS 26 grants CAL_START and calibration picture keys such as OLED light.",
    });
  }
  return &json_error(
@@ -6574,7 +6580,7 @@ sub lg_calibration_permission_error_for (@) {
    ordinary_command_ok => &json_bool($class->{"ordinary_ok"}),
    needs_repair => &json_false(),
    repair_hint => "The saved LG key has no calibration/DDC permission. Clear the existing LG Connect Apps entry for PGenerator/LG Remote App on the TV, then pair from Display again; a fresh pairing usually restores it."
-    .($policy ne "" ? " This TV runs webOS 26, which may still deny calibration to third-party apps after re-pairing." : ""),
+    .($policy ne "" ? " On webOS 26 the new pairing uses the signed LG test remote identity, which is granted calibration access." : ""),
   });
 }
 

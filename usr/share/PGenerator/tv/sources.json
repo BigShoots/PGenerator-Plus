@@ -95,6 +95,13 @@
       "license": "user-provided",
       "retrieved_at": "2026-11-29",
       "use": "W26G, firmware 43.00.92 and later, registered under the unsigned generic identity: normal control and 20 picture-key reads work, CAL_START answers 401 insufficient permissions, and oledLight, oledPixelBrightness, localDimming and blackFrameInsertion answer 500 Some keys are not allowed for the request. Owner triage attributes the denial to TV-side policy for unsigned third-party identities, not to the pairing."
+    },
+    "c2-webos11-signed-manifest-verification": {
+      "title": "LG OLED C2 on webOS 11.2: signed test remote manifest restores calibration access",
+      "url": "local:project measurement 2026-11-29",
+      "license": "project",
+      "retrieved_at": "2026-11-29",
+      "use": "OLED65C2PUA reporting deviceOSReleaseVersion 11.2.0: registering with the signed com.lge.test test remote manifest (serial 3c6f8f15) is granted CAL_START, setExternalPqData 3D LUT and 1D DPG uploads and calibration picture-key reads, and a full AutoCal completes. The unsigned generic identity did not reach these."
     }
   }
 }
