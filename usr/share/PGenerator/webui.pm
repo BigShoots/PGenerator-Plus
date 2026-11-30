@@ -1443,6 +1443,9 @@ sub webui_http_worker (@) {
  # The renderer lane owns the idle card timer: it runs between requests, so
  # the card is serialised with every other pattern write on this lane.
  my $idle_timer=($lane eq "renderer") ? 1 : 0;
+ # Thread-local: lets webui_pattern refresh this thread's timer view at once.
+ our $_webui_idle_timer_thread;
+ $_webui_idle_timer_thread=$idle_timer;
  srand(int(Time::HiRes::time()*1000) ^ $$ ^ threads->tid()) if($idle_timer);
  while(1) {
   my $entry=$idle_timer ? $queue->dequeue_timed(1) : $queue->dequeue();
@@ -13073,6 +13076,8 @@ our $_idle_card_status :shared = "";
 # Renderer-lane state only: the timer and /api/pattern run on that one worker.
 # Other lanes read the shared JSON snapshot, never this nested mutable hash.
 our %_idle_card=();
+# Set (per thread) on the renderer lane, which runs the idle timer.
+our $_webui_idle_timer_thread=0;
 our $IDLE_CARD_REFRESH_S=60;
 our $IDLE_CARD_BLOCKED_RECHECK_S=5;
 our $IDLE_CARD_FAILURE_BACKOFF_S=60;
@@ -13331,6 +13336,9 @@ sub webui_idle_card_pattern (@) {
 # One pass of the idle timer, run by the renderer lane whenever it has been
 # idle for a second. Cheap until the delay has elapsed: one stat() per pass.
 sub webui_idle_card_tick (@) {
+ # The timer's own pattern writes come back through webui_pattern.
+ return if($_idle_card{in_tick});
+ local $_idle_card{in_tick}=1;
  my $now=&webui_idle_card_now();
  return if($now < ($_idle_card{next_check}||0));
  $_idle_card{next_check}=$now+1;
@@ -14560,6 +14568,13 @@ elsif($pat eq "" && $name eq "uploaded_diag_video") {
   &webui_idle_card_cleanup($idle_card_file);
  }
  &create_return_file();
+ # On the timer's thread, take the new pattern into the timer's view now, so
+ # a status read straight after Show now / Hide / any pattern is current
+ # instead of up to a second old.
+ if($_webui_idle_timer_thread && !$_idle_card{in_tick}) {
+  $_idle_card{next_check}=0;
+  eval { &webui_idle_card_tick(); 1; } or &log("WebUI: idle card check failed: ".($@||"unknown error"));
+ }
  # Record what is now on screen for the simulated meter. Patch/stabilization
  # captured raw codes above; named solid fields map to their 8-bit authoring
  # values; everything else (ramps, bars, images) is marked complex.
