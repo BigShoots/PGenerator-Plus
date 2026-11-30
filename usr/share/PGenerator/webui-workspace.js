@@ -12583,6 +12583,7 @@ async function meterRunSeries(options){
  _selectedColorReadingName=null;
  _colorDetailPinned=false;
  meterSeriesRunning=true;
+ meterSeriesStartedHere=true;
  // Completion beep only for operator-started Read Series / Read Selection.
  // Full AutoCal report series and the Build 3D LUT flow share this start
  // path but must stay silent.

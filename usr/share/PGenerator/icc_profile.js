@@ -3388,6 +3388,7 @@ async function meterIccLaunchMeasurementSeries(steps,type,patternProvider){
  if(!response||response.status!=='started') throw new Error(response&&response.message?response.message:'Could not start the meter series');
  meterSharedSeriesId=String(response.series_id||'');
  meterSeriesRunning=true;
+ meterSeriesStartedHere=true;
  meterIccSetRunning(true);
  meterIccStarting=false;
  meterActionPending=false;

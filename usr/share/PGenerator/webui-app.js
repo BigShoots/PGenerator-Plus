@@ -5498,6 +5498,11 @@ function meterReadingsWouldRecoverAsBlackOnly(readings,type,steps){
 // real data was thrown away. A code disagreement now KEEPS the reading, tags
 // it, and is reported.
 let _meterCodeMismatchNotified='';
+// True only while the series running was started from this browser tab. A
+// tab that adopted a series started elsewhere (another browser, or this tab
+// before a reload) builds its expected codes from its own controls, which
+// need not match the settings the series was started with.
+let meterSeriesStartedHere=false;
 let meterActiveSeriesAutomationOwned=false; // series state stamped by the automation runner
 function meterNoteCodeMismatch(mismatched,type){
  // Historical reports temporarily use the chart workspace. Its current
@@ -5510,6 +5515,7 @@ function meterNoteCodeMismatch(mismatched,type){
  // ownership flag is recomputed from the live status on every poll.
  if(typeof meterSeriesRunning==='undefined'||!meterSeriesRunning)return;
  if(meterActiveSeriesAutomationOwned||document.body.classList.contains('pg-automation-calibration-observer'))return;
+ if(!meterSeriesStartedHere)return;
  if(!mismatched.length) return;
  const key=String(type||'')+'|'+(typeof meterActiveSeriesKey!=='undefined'?meterActiveSeriesKey:'')+'|'+mismatched.length;
  if(_meterCodeMismatchNotified===key) return;
@@ -14783,6 +14789,7 @@ function meterRecoverSeries(s){
   if(s.series_id&&(s.status==='running'||s.status==='setup'||s.status==='started')){
   // Series is still running — start polling and show stop button
   meterSeriesRunning=true;
+  meterSeriesStartedHere=false;
   meterSeriesAwaitingReady=!!s.awaiting_ready;
   meterSeriesSpectroSetupApplyFromStatus(s);
   document.getElementById('meterProgress').style.display='';
