@@ -14,7 +14,8 @@ package PGMadTPG;
 #   data    = <int32 processId> <8-byte module> <int32 commandNo>
 #             <int32 n> component[n] <8-byte instance>
 #             <int32 n> command[n] (ASCII) <int32 n> params[n]
-#   params  are UTF-16LE text ("0.5|0.5|0.5") or binary; replies to commands
+#   params  are ASCII text ("0.5|0.5|0.5") or binary (hello: UTF-16LE
+#           key=value	 pairs); replies to commands
 #           are a "reply" packet with the same commandNo, usually "+" or "-".
 #
 # Session: both ends send "hello" (component "", UTF-16LE key=value\t pairs);
@@ -145,6 +146,7 @@ sub _send {
  my ($self,$command,$params,$component)=@_;
  return 0 unless($self->{sock});
  my ($no,$packet)=$self->_assemble($command,$params,$component);
+ $self->_log(sprintf("-> %s #%d params=%s",$command,$no,unpack("H*",substr($params||"",0,48)))) if($ENV{PGEN_MADTPG_DEBUG});
  my $off=0;
  while($off<length($packet)) {
   my $w=syswrite($self->{sock},$packet,length($packet)-$off,$off);
@@ -165,6 +167,7 @@ sub command {
   my $left=$deadline-Time::HiRes::time();
   if($left<=0) { $self->{error}="madTPG did not answer $command"; return undef; }
   for my $p ($self->_read_packets($left)) {
+   $self->_log(sprintf("<- %s #%d comp=%s params=%s",$p->{command},$p->{commandNo},$p->{component},unpack("H*",substr($p->{params},0,32)))) if($ENV{PGEN_MADTPG_DEBUG});
    return $p->{params} if($p->{command} eq "reply" && $p->{commandNo}==$no);
    $self->_handle_unsolicited($p);
   }
@@ -227,11 +230,14 @@ sub disconnect {
 
 sub fmt { my $v=shift; my $s=sprintf("%.8f",$v); $s=~s/0+$//; $s=~s/\.$//; return $s eq "-0" ? "0" : $s; }
 
-sub show_rgb { my ($self,@rgb)=@_; return $self->ok("ShowRGB",utf16(join("|",map { fmt($_) } @rgb))); }
-sub set_pattern_config { my ($self,@v)=@_; return $self->ok("SetPatternConfig",utf16(join("|",map { int($_) } @v))); }
+# Command parameters are plain ASCII ("0.5|0.5|0.5"), as madVR's own
+# madHcNet sends them; only the hello key=value block is UTF-16LE. madTPG
+# rejects numeric parameters sent as UTF-16 (verified against madVR 0.92.17).
+sub show_rgb { my ($self,@rgb)=@_; return $self->ok("ShowRGB",join("|",map { fmt($_) } @rgb)); }
+sub set_pattern_config { my ($self,@v)=@_; return $self->ok("SetPatternConfig",join("|",map { int($_) } @v)); }
 sub set_3dlut { my ($self,$on)=@_; return $self->ok($on ? "Enable3dlut" : "Disable3dlut"); }
-sub set_hdr_button { my ($self,$on)=@_; return $self->ok("SetHdrButton",utf16($on ? "+" : "-")); }
-sub set_hdr_metadata { my ($self,@v)=@_; return $self->ok("SetHdrMetadata",utf16(join("|",map { fmt($_) } @v))); }
+sub set_hdr_button { my ($self,$on)=@_; return $self->ok("SetHdrButton",$on ? "+" : "-"); }
+sub set_hdr_metadata { my ($self,@v)=@_; return $self->ok("SetHdrMetadata",join("|",map { fmt($_) } @v)); }
 
 sub fullscreen { my ($self,$on)=@_; return $self->ok($on ? "EnterFullscreen" : "LeaveFullscreen",undef,10); }
 

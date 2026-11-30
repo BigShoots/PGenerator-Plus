@@ -23,6 +23,7 @@ use IO::Socket::INET;
 use IO::Select;
 use JSON::PP ();
 use PGMadTPG;
+use Time::HiRes ();
 
 my %opt=(ctl_port=>60599,status=>"/tmp/pgen-madtpg.json");
 while(@ARGV) {
@@ -57,6 +58,10 @@ sub ensure_connected {
  if($m->connect) {
   my @bw=$m->black_white_level;
   $info{levels}=\@bw;
+  # Start from madTPG's real HDR state: toggling HDR makes madTPG
+  # re-initialise its output, so only switch when it actually changes.
+  my $hdr=$m->command("IsHdrButtonPressed");
+  $state{hdr}=(defined($hdr) && $hdr eq "+") ? 1 : 0;
   write_status();
   return 1;
  }
@@ -64,8 +69,21 @@ sub ensure_connected {
  return 0;
 }
 
+# madTPG refuses pattern commands for a moment while it re-initialises its
+# output (HDR switch, LUT load); retry those for up to 3 s.
+sub settled {
+ my ($code)=@_;
+ my $deadline=Time::HiRes::time()+3;
+ while(1) {
+  return 1 if($code->());
+  return 0 if(!$m->connected || Time::HiRes::time()>=$deadline);
+  Time::HiRes::sleep(0.15);
+ }
+}
+
 sub show {
  my ($req)=@_;
+ my $settle=0;
  return {ok=>0,message=>$m->{error}||"madTPG is not connected"} unless(ensure_connected());
  my $rgb=$req->{rgb};
  return {ok=>0,message=>"Missing rgb"} unless(ref($rgb) eq "ARRAY" && @$rgb==3);
@@ -74,28 +92,29 @@ sub show {
   return {ok=>0,message=>"madTPG refused to ".($req->{lut3d} ? "enable" : "disable")." the madVR 3D LUT"} unless($m->set_3dlut($req->{lut3d}));
   $state{lut3d}=$req->{lut3d}?1:0;
  }
- # HDR: madTPG's HDR button switches its output to HDR10 with the metadata.
+ # HDR: madTPG's HDR button switches its output to HDR10; the mastering
+ # metadata is sent after the switch, as madVR's own madHcNet does.
  if(defined($req->{hdr})) {
   my $hdr=$req->{hdr}?1:0;
-  my $meta=ref($req->{hdr_meta}) eq "ARRAY" ? join("|",@{$req->{hdr_meta}}) : "";
-  if($hdr && $meta ne "" && ($state{meta}||"") ne $meta) {
-   # Older madTPG builds may not accept metadata over the network; the HDR
-   # switch still works, so this is not fatal.
-   logmsg("madTPG did not accept SetHdrMetadata") unless($m->set_hdr_metadata(@{$req->{hdr_meta}}));
-   $state{meta}=$meta;
-  }
   if(!defined($state{hdr}) || $state{hdr}!=$hdr) {
    return {ok=>0,message=>"madTPG refused to switch HDR ".($hdr ? "on" : "off")} unless($m->set_hdr_button($hdr));
    $state{hdr}=$hdr;
+   $state{meta}="";
+   $settle=1;
+  }
+  my $meta=ref($req->{hdr_meta}) eq "ARRAY" ? join("|",@{$req->{hdr_meta}}) : "";
+  if($hdr && $meta ne "" && ($state{meta}||"") ne $meta) {
+   if(settled(sub { $m->set_hdr_metadata(@{$req->{hdr_meta}}) })) { $state{meta}=$meta; }
+   else { logmsg("madTPG did not accept SetHdrMetadata"); }
   }
  }
  my ($area,$bg)=(int($req->{area}||100),int($req->{bg}||0));
  $area=1 if($area<1); $area=100 if($area>100); $bg=0 if($bg<0); $bg=100 if($bg>100);
  if(($state{area}//-1)!=$area || ($state{bg}//-1)!=$bg) {
-  logmsg("madTPG did not accept SetPatternConfig $area|$bg") unless($m->set_pattern_config($area,$bg,0,20));
+  logmsg("madTPG did not accept SetPatternConfig $area|$bg") unless(settled(sub { $m->set_pattern_config($area,$bg,0,20) }));
   ($state{area},$state{bg})=($area,$bg);
  }
- unless($m->show_rgb(@$rgb)) {
+ unless(settled(sub { $m->show_rgb(@$rgb) })) {
   write_status() unless($m->connected);
   return {ok=>0,message=>$m->connected ? "madTPG could not show the patch (is madVR installed and madTPG's window open?)" : ($m->{error}||"madTPG disconnected")};
  }

@@ -618,7 +618,8 @@ async function meterCorrectionLutChanged(){
  meterCorrectionLutSaved=meterCorrectionLutValue();
  try{ await saveMeterSettings(); }catch(e){}
  if(meterCalibrationUsesCompanion()&&meterIccCompanionConnected) await meterIccPushCompanionDisplaySettings(true);
- toast(meterCorrectionLutSaved?('Correction LUT: '+meterCorrectionLutSaved):'Correction LUT off');
+ const chosen=select&&select.selectedIndex>=0?select.options[select.selectedIndex].textContent:meterCorrectionLutSaved;
+ toast(meterCorrectionLutSaved?('Correction LUT: '+chosen):'Correction LUT off');
 }
 
 async function meterIccPushCompanionDisplaySettings(showError,correctionOverride,windowOverride){
