@@ -103,6 +103,23 @@ sub show {
  return {ok=>1};
 }
 
+# Load a madVR .3dlut file (already validated by the WebUI) into madVR.
+sub load_lut {
+ my ($req)=@_;
+ return {ok=>0,message=>$m->{error}||"madTPG is not connected"} unless(ensure_connected());
+ my $path=$req->{path}||"";
+ open(my $fh,"<:raw",$path) or return {ok=>0,message=>"Could not read the LUT"};
+ local $/; my $data=<$fh>; close($fh);
+ return {ok=>0,message=>"Not a madVR .3dlut"} unless(length($data)>96 && substr($data,0,4) eq "3DLT");
+ my $offset=unpack("V",substr($data,80,4));
+ return {ok=>0,message=>"The .3dlut has an invalid LUT offset"} unless($offset>=96 && $offset<length($data));
+ my $slot=int($req->{slot}||0); $slot=0 if($slot<0 || $slot>4);
+ logmsg("loading ".length($data)." byte 3D LUT into madVR slot $slot".($req->{hdr} ? " (HDR)" : "").($req->{save} ? ", saved" : ""));
+ my $ok=$m->load_3dlut(substr($data,$offset),$slot,$req->{save},$req->{hdr});
+ %state=();   # madVR selects/enables the loaded LUT; resend our state next time
+ return {ok=>$ok ? 1 : 0,message=>$ok ? "" : "madVR did not accept the 3D LUT"};
+}
+
 $SIG{TERM}=$SIG{INT}=sub { $m->disconnect; unlink($opt{status}); exit 0; };
 $SIG{PIPE}="IGNORE";
 ensure_connected();
@@ -122,6 +139,10 @@ while(1) {
   my $reply;
   if(ref($req) ne "HASH") { $reply={ok=>0,message=>"Bad request"}; }
   elsif(($req->{cmd}||"") eq "show") { $reply=show($req); }
+  elsif(($req->{cmd}||"") eq "fullscreen") {
+   $reply=ensure_connected() ? {ok=>$m->fullscreen($req->{on}) ? 1 : 0,message=>"madTPG did not change fullscreen"} : {ok=>0,message=>$m->{error}};
+  }
+  elsif(($req->{cmd}||"") eq "load3dlut") { $reply=load_lut($req); }
   elsif(($req->{cmd}||"") eq "status") { ensure_connected(); $reply={ok=>$m->connected?1:0,message=>$m->{error}||""}; }
   elsif(($req->{cmd}||"") eq "quit") {
    print $client $json->encode({ok=>1})."\n"; close($client);

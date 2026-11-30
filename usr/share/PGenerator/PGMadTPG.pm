@@ -233,6 +233,19 @@ sub set_3dlut { my ($self,$on)=@_; return $self->ok($on ? "Enable3dlut" : "Disab
 sub set_hdr_button { my ($self,$on)=@_; return $self->ok("SetHdrButton",utf16($on ? "+" : "-")); }
 sub set_hdr_metadata { my ($self,@v)=@_; return $self->ok("SetHdrMetadata",utf16(join("|",map { fmt($_) } @v))); }
 
+sub fullscreen { my ($self,$on)=@_; return $self->ok($on ? "EnterFullscreen" : "LeaveFullscreen",undef,10); }
+
+# Load a madVR 3D LUT into one of madVR's slots (0 BT.709, 1 SMPTE-C,
+# 2 EBU/PAL, 3 BT.2020, 4 DCI-P3). $lutdata is the LUT block of a .3dlut file
+# (everything from its lut offset: the lattice plus any cal1 trailer).
+# $save keeps it in madVR's settings; otherwise it lasts for the session.
+sub load_3dlut {
+ my ($self,$lutdata,$slot,$save,$hdr)=@_;
+ my $params=pack("V V",$save ? 1 : 0,$slot).$lutdata;
+ $params.=pack("V",0) if($hdr);   # HDR LUT for HDR output, not HDR-to-SDR
+ return $self->ok($hdr ? "LoadHdr3dlut" : "Load3dlut",$params,300);
+}
+
 sub black_white_level {
  my ($self)=@_;
  my $r=$self->command("GetBlackWhiteLevel");

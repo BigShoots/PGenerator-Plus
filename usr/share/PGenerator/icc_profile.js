@@ -1543,6 +1543,61 @@ async function meterMadTpgDisconnect(){
  try{ const r=await fetchJSON('/api/madtpg/disconnect',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',_timeoutMs:8000}); if(r&&r.status==='ok') meterMadTpgState=r; }catch(e){}
  meterMadTpgRender();
 }
+async function meterMadTpgFullscreen(on){
+ try{
+  const r=await fetchJSON('/api/madtpg/fullscreen',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!!on}),_timeoutMs:20000});
+  if(!r||r.status!=='ok') toast((r&&r.message)||'madTPG did not change fullscreen',true);
+ }catch(e){ toast('Could not reach PGenerator+',true); }
+}
+
+// madVR's 3D LUT slots, as madTPG numbers them.
+const METER_MADVR_SLOTS=[['0','BT.709'],['1','SMPTE-C'],['2','EBU/PAL'],['3','BT.2020'],['4','DCI-P3']];
+function meterMadvrSlotForName(name){
+ const g=(typeof meterMadvrParamsFromName==='function')?meterMadvrParamsFromName(name).gamut:'bt709';
+ return g==='bt2020'?'3':((g==='p3d65'||g==='p3dci')?'4':'0');
+}
+// Send a LUT from the library to madVR through madTPG. A .cube is converted
+// to a native madVR .3dlut in the browser first (as the .3dlut download
+// does) and added to the library, then loaded into the chosen slot.
+async function meterSendLutToMadvr(name){
+ if(!(await meterMadTpgRefreshStatus())){ toast('Connect to madTPG (Patch Generator: madTPG) first',true); return; }
+ let file=String(name||'');
+ const isCube=/\.cube$/i.test(file);
+ const params=(typeof meterMadvrParamsFromName==='function')?meterMadvrParamsFromName(file):{gamut:'bt709',hdr:false};
+ const ok=await meterShowChoiceModal({title:'Send to madVR',
+  body:'Load "'+file+'" into madVR on '+(meterMadTpgState.computer||meterMadTpgState.host)+'.'+(isCube?' It is converted to a native madVR .3dlut first (about 96 MB, a few seconds).':'')+(params.hdr?' This is an HDR (PQ) LUT and loads as madVR\'s HDR 3D LUT.':''),
+  acceptLabel:'Send to madVR',cancelLabel:'Cancel',
+  radios:[{id:'slot',label:'madVR 3D LUT slot',options:METER_MADVR_SLOTS.map(function(s){return {value:s[0],label:s[1],checked:s[0]===meterMadvrSlotForName(file)};})}],
+  checkboxes:[{id:'save',label:'Keep it in madVR\'s settings (otherwise only for this madTPG session)',checked:false}]});
+ if(!ok) return;
+ const slot=Number(ok&&ok.slot!=null?ok.slot:meterMadvrSlotForName(file));
+ try{
+  if(isCube){
+   if(params.hdr&&typeof meterMadvrIccMode==='function'&&!meterMadvrIccMode(file)){ toast('HDR solved LUTs solve in the DPG gamma-2.2 domain and are not PQ-correct; they cannot be sent to madVR',true); return; }
+   const resp=await fetch('/api/3d-lut/cube?file='+encodeURIComponent(file));
+   if(!resp.ok){ toast('LUT download failed',true); return; }
+   const parsed=meterCubeLutParse(await resp.text());
+   if(!parsed.ok){ toast('.cube could not be parsed for conversion',true); return; }
+   meterLutSolveProgressShow('Writing madVR .3dlut\u2026','256\u00b3 lattice (about 96 MB)','Send to madVR');
+   const bytes=await meterCubeToMadvrAsync(parsed,params,function(frac){ meterLutSolveProgressUpdate({message:'Writing madVR .3dlut\u2026',solve_progress_pct:Math.round(frac*50)}); });
+   if(!bytes){ meterLutSolveProgressHide(); toast('.3dlut conversion failed',true); return; }
+   const saved=await meterUploadMadvrBytes(new Blob([bytes]),file.replace(/\.cube$/i,'')+'.3dlut',function(frac){ meterLutSolveProgressUpdate({message:'Saving to the LUT library\u2026',solve_progress_pct:50+Math.round(frac*40)}); });
+   file=saved;
+  } else {
+   meterLutSolveProgressShow('Sending to madVR\u2026',file,'Send to madVR');
+  }
+  meterLutSolveProgressUpdate({message:'Loading into madVR\u2026',solve_progress_pct:95});
+  const r=await fetchJSON('/api/madtpg/load-lut',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:file,slot:slot,save:!!(ok&&ok.save)}),_timeoutMs:340000});
+  meterLutSolveProgressHide();
+  if(r&&r.status==='ok') toast('Loaded into madVR ('+(METER_MADVR_SLOTS[slot]||['','slot '+slot])[1]+(r.hdr?', HDR':'')+')');
+  else toast((r&&r.message)||'madVR did not accept the 3D LUT',true);
+  if(typeof meterLoadSolvedLutList==='function') meterLoadSolvedLutList();
+ }catch(e){
+  try{ meterLutSolveProgressHide(); }catch(e2){}
+  toast((e&&e.message)||'Sending the LUT to madVR failed',true);
+ }
+}
+
 function meterMadTpgSyncUi(){
  const uses=meterCalibrationUsesMadTpg();
  const wrap=document.getElementById('meterMadTpgGearWrap');
@@ -1553,6 +1608,8 @@ function meterMadTpgSyncUi(){
   if(gear){ gear.classList.remove('active'); gear.setAttribute('aria-expanded','false'); }
  }
  if(uses&&!meterMadTpgTimer){ meterMadTpgTimer=setInterval(meterMadTpgRefreshStatus,4000); meterMadTpgRefreshStatus(); }
+ // LUT Tools rows show "Send to madVR" only while madTPG is the generator.
+ if(uses!==meterMadTpgSyncUi.lastUses){ meterMadTpgSyncUi.lastUses=uses; try{ if(typeof meterLoadSolvedLutList==='function') meterLoadSolvedLutList(); }catch(e){} }
  if(!uses&&meterMadTpgTimer){ clearInterval(meterMadTpgTimer); meterMadTpgTimer=null; }
  meterMadTpgRender();
 }

@@ -967,7 +967,7 @@ sub webui_route_is_concurrent_safe (@) {
  # click from the WebUI -- but they stay safe under two concurrent workers
  # because the pairing store's read-modify-write cycle is lock()-guarded.
  return 1 if($path eq "/api/icc/companion/poll" || $path eq "/api/icc/companion/ack" || $path eq "/api/icc/companion/status" || $path eq "/api/icc/companion/settings" || $path eq "/api/icc/companion/build-result" || $path eq "/api/icc/companion/build-ti3" || $path eq "/api/icc/companion/build-input" || $path eq "/api/icc/companion/pair-request" || $path eq "/api/icc/companion/pair-status" || $path eq "/api/icc/companion/pair-decide" || $path eq "/api/icc/companion/lut-data"
-  || $path=~m{\A/api/madtpg/(?:status|connect|disconnect|pattern)\z});
+  || $path=~m{\A/api/madtpg/(?:status|connect|disconnect|pattern|fullscreen|load-lut)\z});
  return 0;
 }
 
@@ -2494,13 +2494,15 @@ sub webui_handle_request (@) {
     if($ok) { print $client "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.iccprofile\r\nContent-Length: ".length($data)."\r\n$cors\r\n"; print $client $data; }
     else { print $client "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: ".length($data)."\r\n$cors\r\n$data"; }
    }
-   elsif($path=~m{\A/api/madtpg/(status|connect|disconnect|pattern)\z}) {
+   elsif($path=~m{\A/api/madtpg/(status|connect|disconnect|pattern|fullscreen|load-lut)\z}) {
     my $action=$1;
     my $result;
     if($action eq "status") { $result=&webui_madtpg_status(); }
     elsif($method ne "POST") { $result='{"status":"error","message":"POST required"}'; }
     elsif($action eq "connect") { $result=&webui_madtpg_connect($body); }
     elsif($action eq "disconnect") { $result=&webui_madtpg_disconnect(); }
+    elsif($action eq "fullscreen") { $result=&webui_madtpg_fullscreen($body); }
+    elsif($action eq "load-lut") { $result=&webui_madtpg_load_lut($body); }
     else { $result=&webui_madtpg_pattern($body); }
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ".length($result)."\r\n$cors\r\n$result";
    }
@@ -8602,6 +8604,35 @@ sub webui_madtpg_disconnect {
  &_webui_madtpg_request({cmd=>"quit"},5) if(&_webui_madtpg_helper_status() ne "");
  unlink($_madtpg_status_file);
  return &webui_madtpg_status();
+}
+
+sub webui_madtpg_fullscreen {
+ my ($body)=@_;
+ return '{"status":"error","message":"Connect to madTPG first"}' if(&_webui_madtpg_helper_status() eq "");
+ my $on=(defined($body) && $body=~/"on"\s*:\s*(?:true|1)/) ? 1 : 0;
+ my $r=&_webui_madtpg_request({cmd=>"fullscreen",on=>$on},15);
+ return ($r && $r->{ok}) ? '{"status":"ok"}' : '{"status":"error","message":"'.&_webui_json_escape(($r && $r->{message}) || "madTPG did not answer").'"}';
+}
+
+# Send a madVR .3dlut from the LUT library to madVR, into the slot for its
+# gamut (0 BT.709, 1 SMPTE-C, 2 EBU/PAL, 3 BT.2020, 4 DCI-P3). A LUT that
+# declares PQ input is loaded as madVR's HDR LUT for that slot.
+sub webui_madtpg_load_lut {
+ my ($body)=@_;
+ $body="" unless(defined $body);
+ my ($file)=$body=~/"file"\s*:\s*"([A-Za-z0-9._-]{1,120}\.3dlut)"/;
+ return '{"status":"error","message":"Choose a madVR .3dlut from the LUT library"}' unless($file);
+ my $path=PGLut3d::lut_path($file);
+ return '{"status":"error","message":"The LUT is not in the LUT library"}' if($path eq "");
+ my ($meta,$error)=PGLut3d::load($file);
+ return '{"status":"error","message":"'.&_webui_json_escape($error).'"}' unless($meta);
+ my $slot=($body=~/"slot"\s*:\s*(\d)/) ? int($1) : 0;
+ $slot=0 if($slot>4);
+ my $save=($body=~/"save"\s*:\s*(?:true|1)/) ? 1 : 0;
+ return '{"status":"error","message":"Connect to madTPG first"}' if(&_webui_madtpg_helper_status() eq "");
+ my $r=&_webui_madtpg_request({cmd=>"load3dlut",path=>$path,slot=>$slot,save=>$save,hdr=>$meta->{pq} ? 1 : 0},330);
+ return '{"status":"ok","hdr":'.($meta->{pq} ? "true" : "false").',"slot":'.$slot.'}' if($r && $r->{ok});
+ return '{"status":"error","message":"'.&_webui_json_escape(($r && $r->{message}) || "madTPG did not answer").'"}';
 }
 
 # A measurement patch for madTPG. Same request body as /api/pattern: codes

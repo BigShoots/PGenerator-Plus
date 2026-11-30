@@ -706,6 +706,28 @@ function meterOpenMadvrImport(){
  input.click();
 }
 
+// Upload madVR .3dlut bytes to the LUT library in chunks; returns the
+// library file name.
+async function meterUploadMadvrBytes(blob,filename,onProgress){
+ const chunkSize=2*1024*1024;
+ const uploadId='madvr_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10);
+ let offset=0, saved='';
+ while(offset<blob.size){
+  const end=Math.min(blob.size,offset+chunkSize);
+  const content=await diagBlobToBase64(blob.slice(offset,end));
+  const response=await fetch('/api/3d-lut/import-3dlut',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({upload_id:uploadId,filename:filename,offset:offset,total_size:blob.size,is_final:end===blob.size,content:content})
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result||result.status!=='ok') throw new Error(result&&result.message?result.message:'madVR .3dlut upload failed');
+  offset=end;
+  if(end===blob.size) saved=String(result.file||'');
+  if(onProgress) onProgress(end/blob.size);
+ }
+ return saved;
+}
+
 async function meterImportMadvrFile(file){
  if(!file) return;
  if(!/\.3dlut$/i.test(String(file.name||''))){ toast('Select a madVR .3dlut file',true); return; }
@@ -777,6 +799,7 @@ async function meterLoadSolvedLutList(){
   if(!luts.length){ panel.textContent='No solved LUTs yet — Build 3D LUT or run 3D LUT AutoCal to create one.'; return []; }
   const esc=(s)=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   const escJs=(s)=>String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r?\n/g,' ');
+  const madvrSend=typeof meterCalibrationUsesMadTpg==='function'&&meterCalibrationUsesMadTpg();
   panel.innerHTML=luts.map(l=>{
    const name=String(l.name||'');
    const when=l.mtime?new Date(l.mtime*1000).toLocaleString():'';
@@ -787,6 +810,7 @@ async function meterLoadSolvedLutList(){
      +'<button type="button" class="meter-solved-lut-name" data-lut-name="'+esc(name)+'" disabled title="madVR .3dlut: the 3D viewer reads .cube files only">'
      +'<span class="meter-solved-lut-name-main">'+esc(name)+'</span><span class="meter-solved-lut-name-date">madVR .3dlut \u00b7 '+esc(when)+'</span></button>'
      +'<button class="btn btn-sm btn-secondary" title="Download the madVR .3dlut as imported" onclick="meterDownloadSolvedLut(\''+escJs(name)+'\')">.3dlut</button>'
+     +(madvrSend?'<button class="btn btn-sm btn-primary" title="Load this LUT into madVR through madTPG" onclick="meterSendLutToMadvr(\''+escJs(name)+'\')">&rarr; madVR</button>':'')
      +'<button class="btn btn-sm btn-danger" title="Delete this madVR .3dlut from the LUT library" onclick="meterDeleteSolvedLut(\''+escJs(name)+'\')">&#10005;</button>'
      +'</div>';
    }
@@ -802,6 +826,7 @@ async function meterLoadSolvedLutList(){
     +(madvrBlocked
       ?'<button class="btn btn-sm btn-secondary" disabled title="Not available: HDR auto-cal LUTs solve in the gamma-2.2 domain and are not PQ-correct" aria-disabled="true">.3dlut</button>'
       :'<button class="btn btn-sm btn-secondary" title="Convert and download as a madVR .3dlut (~96 MB, generated in your browser)" onclick="meterDownloadSolvedLutAs3dlut(\''+escJs(name)+'\')">.3dlut</button>')
+    +(madvrSend&&!madvrBlocked?'<button class="btn btn-sm btn-primary" title="Convert to a native madVR .3dlut and load it into madVR through madTPG" onclick="meterSendLutToMadvr(\''+escJs(name)+'\')">&rarr; madVR</button>':'')
     +'<button class="btn btn-sm btn-danger" title="Delete this LUT (and its .bin/.json companions) from the history" onclick="meterDeleteSolvedLut(\''+escJs(name)+'\')">&#10005;</button>'
    +'</div>';
   }).join('');
@@ -12378,15 +12403,20 @@ function meterSolveCubeSizeRadios(selected){
 function meterBuild3dLutSourceRadios(){
  const current=(typeof meterCalibrationPatternProvider==='function')?meterCalibrationPatternProvider():'local';
  const connected=typeof meterIccCompanionConnected!=='undefined'&&!!meterIccCompanionConnected;
+ const madtpg=typeof meterMadTpgState!=='undefined'&&!!meterMadTpgState.connected;
  return {
   id:'pattern_source',
   label:'Patches from',
   options:[
-   {value:'local',label:'PGenerator+ output (the Pi HDMI output)',checked:current!=='companion'||!connected},
+   {value:'local',label:'PGenerator+ output (the Pi HDMI output)',checked:!((current==='companion'&&connected)||(current==='madtpg'&&madtpg))},
    {value:'companion',label:connected
      ?'PGenerator+ Patch Companion on the connected computer, for a LUT applied there (e.g. madVR)'
      :'PGenerator+ Patch Companion (not connected: start it on the computer first)',
-    checked:current==='companion'&&connected,disabled:!connected}
+    checked:current==='companion'&&connected,disabled:!connected},
+   {value:'madtpg',label:madtpg
+     ?"madTPG on "+(meterMadTpgState.computer||meterMadTpgState.host)+", through madVR with its 3D LUT bypassed (for a native madVR LUT)"
+     :'madTPG (not connected: connect it in the Patch Generator settings first)',
+    checked:current==='madtpg'&&madtpg,disabled:!madtpg}
   ]
  };
 }
@@ -12399,7 +12429,7 @@ function meterBuild3dLutSourceRadios(){
 async function meterBuild3dLutApplySource(source){
  const select=document.getElementById('meterPatternProvider');
  if(!select) return true;
- const wanted=source==='companion'?'companion':'local';
+ const wanted=(source==='companion'||source==='madtpg')?source:'local';
  if(select.value!==wanted){
   select.value=wanted;
   select.dataset.previousValue=wanted;
@@ -12439,7 +12469,7 @@ async function meterBuild3dLutSeries(){
   checkboxes:[{id:'include_greyscale',label:'Include greyscale / white in 3D LUT',checked:true}]
  });
  if(!ok) return false;
- const patternSource=(ok&&typeof ok==='object'&&ok.pattern_source==='companion')?'companion':'local';
+ const patternSource=(ok&&typeof ok==='object'&&(ok.pattern_source==='companion'||ok.pattern_source==='madtpg'))?ok.pattern_source:'local';
  if(!(await meterBuild3dLutApplySource(patternSource))) return false;
  const includeGrey=!(ok&&typeof ok==='object'&&Object.prototype.hasOwnProperty.call(ok,'include_greyscale'))||!!ok.include_greyscale;
  const cubeSize=meterNormalizeSolveCubeSize(
