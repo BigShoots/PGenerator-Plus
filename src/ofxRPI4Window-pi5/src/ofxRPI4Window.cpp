@@ -82,6 +82,18 @@ static bool pi5_lldv_needs_rgb2ycbcr_shader(const avi_infoframe &avi_infoframe,
 		 (avi_infoframe.output_format == 0 && avi_infoframe.rgb_quant_range == 2));
 }
 
+/*
+ * HDMI link depth the configuration asked for (conf max_bpc), captured before
+ * setup()/update() adapt avi_info.max_bpc to the pattern being drawn. That
+ * per-pattern value only picks the drawing surface; the connector's "max bpc"
+ * must stay at the configured link depth. Otherwise an 8-bit pattern (the idle
+ * black, an 8-bit window) dropped a 10/12-bit link to 8 bpc on the wire. The
+ * Pi 4 masks this with drm_override.so, which re-applies the conf value; the
+ * Pi 5 runs without it. An 8-bit surface on a 10-bit link is then expanded by
+ * the HVS (code 128 -> 514), the scaling a fixed-depth link implies.
+ */
+static int pi5_configured_link_bpc = 0;
+
 static uint64_t pi5_connector_colorspace_from_avi(const char *property_name,
 	const avi_infoframe &avi_infoframe)
 {
@@ -1693,6 +1705,7 @@ void ofxRPI4Window::setup(const ofGLESWindowSettings & settings)
     glesVersion = settings.glesVersion;
     InitDRM(); 
  
+	pi5_configured_link_bpc = avi_info.max_bpc;
 	initial_bit_depth = bit_depth;
 	switch (bit_depth) {
 		case 0:
@@ -3784,6 +3797,14 @@ void ofxRPI4Window::FlipPage(bool flip, uint32_t fb_id)
 		DisablePlane(SDRplaneId, "SDR");
 		DisablePlane(HDRplaneId, "HDR");
 		ResetConnectorProperties();
+		/* Set the CRTC mode and plane FIRST. The connector properties below
+		   (output format, max bpc, colorimetry, range) are committed on their
+		   own and the kernel checks them against the CRTC's current mode. Sent
+		   before the mode change they were validated against the boot/previous
+		   mode (e.g. 3840x2160@60, where RGB/4:4:4 10-bit exceeds 600 MHz), got
+		   EINVAL and were silently dropped, so the 1080p output kept a stale
+		   bpc/format. The Pi 4 hid this through drm_override.so re-applying them. */
+		SetActivePlane(SetPlaneId(), currentWindowRect, fb_id);
 		if (isHDR && !isDoVi && !is_std_DoVi)
 		{  
 
@@ -3845,9 +3866,9 @@ void ofxRPI4Window::FlipPage(bool flip, uint32_t fb_id)
 		}
 		
 
+	} else {
+		SetActivePlane(SetPlaneId(), currentWindowRect, fb_id);
 	}
-	
-	SetActivePlane(SetPlaneId(), currentWindowRect, fb_id); 
 
 /*
 	if (drmModeSetPlane(device, SetPlaneId(), crtcId,
@@ -4160,7 +4181,8 @@ void ofxRPI4Window::updateAVI_Infoframe(uint32_t plane_id, struct avi_infoframe 
 	if (!ok || !max_bpc) {
 		ofLogError() << "DRM: Unable to find MAX_BPC";
 	} else {
-		max_bpc = avi_infoframe.max_bpc;
+		max_bpc = (pi5_configured_link_bpc >= 8 && pi5_configured_link_bpc <= 12)
+			? pi5_configured_link_bpc : avi_infoframe.max_bpc;
 		drm_mode_atomic_set_property(device, req, "max bpc" , connectorId,	prop_id, max_bpc, prop, 0);
 	}
 	
