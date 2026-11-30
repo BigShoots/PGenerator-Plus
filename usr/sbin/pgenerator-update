@@ -7,7 +7,7 @@
 #   pgenerator-update apply          — download and apply latest release
 #   pgenerator-update version        — print current version
 #
-# Update stream: https://github.com/oldgithubman/PGenerator-Plus/releases
+# Update stream: https://github.com/BigShoots/PGenerator-Plus/releases
 # (factory default; override via ota_repo in /etc/PGenerator/PGenerator.conf
 #  or the GITHUB_REPO environment variable). A non-default ota_repo only
 # passes `apply` when ota_repo_trusted=1 is also set — see the trust gate
@@ -35,12 +35,12 @@
 
 set -euo pipefail
 
-DEFAULT_GITHUB_REPO="oldgithubman/PGenerator-Plus"
+DEFAULT_GITHUB_REPO="BigShoots/PGenerator-Plus"
 # Repos trusted out of the box for `apply` even without ota_repo_trusted=1:
-# the factory default plus upstream BigShoots (the original project home).
-# Keep in sync with $ota_repo_trusted_allowlist in webui.pm. Any other
-# repo still needs the explicit operator trust key.
-TRUSTED_REPO_ALLOWLIST="$DEFAULT_GITHUB_REPO BigShoots/PGenerator-Plus"
+# only the official BigShoots repo. Keep in sync with
+# $ota_repo_trusted_allowlist in webui.pm. Any other repo, including other
+# forks, still needs the explicit operator trust key.
+TRUSTED_REPO_ALLOWLIST="$DEFAULT_GITHUB_REPO"
 PGENERATOR_CONF_FILE="${PGENERATOR_CONF_FILE:-/etc/PGenerator/PGenerator.conf}"
 VERSION_FILE="${VERSION_FILE:-/usr/share/PGenerator/version.pm}"
 UPDATE_MIGRATIONS_DIR="${UPDATE_MIGRATIONS_DIR:-/usr/share/PGenerator/update-migrations.d}"

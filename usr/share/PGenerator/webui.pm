@@ -10753,11 +10753,11 @@ sub webui_write_confirmed ($) {
 # the gate pgenerator-update apply checks before downloading anything.
 # Single source of truth for the factory default: keep in sync with
 # DEFAULT_GITHUB_REPO in usr/sbin/pgenerator-update.
-my $ota_repo_default="oldgithubman/PGenerator-Plus";
-# Repos apply accepts without the per-device ota_repo_trusted key: the
-# factory default plus upstream BigShoots (original project home).
-# Keep in sync with TRUSTED_REPO_ALLOWLIST in usr/sbin/pgenerator-update.
-my @ota_repo_trusted_allowlist=($ota_repo_default,"BigShoots/PGenerator-Plus");
+my $ota_repo_default="BigShoots/PGenerator-Plus";
+# Repos apply accepts without the per-device ota_repo_trusted key: only the
+# official BigShoots repo. Keep in sync with TRUSTED_REPO_ALLOWLIST in
+# usr/sbin/pgenerator-update.
+my @ota_repo_trusted_allowlist=($ota_repo_default);
 sub webui_ota_repo_is_allowlisted ($) {
  my ($repo)=@_;
  return scalar(grep { $_ eq $repo } @ota_repo_trusted_allowlist) ? 1 : 0;

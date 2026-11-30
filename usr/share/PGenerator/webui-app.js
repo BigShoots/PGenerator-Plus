@@ -4112,14 +4112,13 @@ function showUpdateCard(){
 // Persisted server-side as ota_repo in PGenerator.conf and read by
 // /usr/sbin/pgenerator-update on every check/apply. Clearing the field
 // restores the official default repo. Installing is root-trust: apply
-// allows only the factory allowlist (official default + upstream
-// BigShoots) or a repo whose operator confirmed the trust prompt on save
+// allows only the official BigShoots repo or a repo whose operator confirmed the trust prompt on save
 // (server then sets ota_repo_trusted=1). The X-PGenerator-Write header
 // marks same-origin UI writes: a cross-origin form post cannot attach it.
 function updateOtaRepoNote(repo,trusted){
  const note=document.getElementById('otaRepoNote');
  if(!note||!repo) return;
- const def=note.dataset.defaultRepo||'oldgithubman/PGenerator-Plus';
+ const def=note.dataset.defaultRepo||'BigShoots/PGenerator-Plus';
  if(repo===def) note.textContent='Official updates: '+repo;
  else note.textContent=trusted?('Update source: '+repo):('Update source (NOT trusted — updates blocked): '+repo);
 }
