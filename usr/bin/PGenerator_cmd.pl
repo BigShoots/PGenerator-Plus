@@ -1234,7 +1234,10 @@ sub set_pgenerator_conf (@) {
   my $content="";
   for(split(/^/,shift)) {
    next if(/^\Q$var_to_set\E=/);
-   next if($paired_var ne "" && /^\Q$paired_var\E=/);
+   # dv_metadata=0 (no Dolby Vision, written by every SDR/HDR apply) has no
+   # map mode. Keep the stored dv_map_mode then, so leaving DV does not reset
+   # the operator's Relative/Absolute choice; replace it only with a value.
+   next if($paired_var ne "" && $paired_value ne "" && /^\Q$paired_var\E=/);
    $content.=$_;
   }
   chomp($content);
