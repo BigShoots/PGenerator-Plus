@@ -19,6 +19,7 @@ BEGIN {
 }
 use PGMath ();
 use PGIdleCard ();
+use PGLut3d ();
 use PGEdidDolby ();
 use PGCalibrationMath qw(
  calibration_target_context hlg_display_rgb_relative hlg_inverse_oetf hlg_oetf
@@ -3964,6 +3965,13 @@ sub webui_meter_read (@) {
  my $observer="1931_2";
  $observer=$1 if($body=~/"observer"\s*:\s*"(1931_2|1964_10|2015_2|2015_10)"/);
  my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"companion"/i)?"companion":"local";
+ # Calibration-workspace correction LUT for patches on the PGenerator+
+ # output (the Patch Companion applies its own through lut3d mode).
+ my $correction_lut="";
+ if($pattern_provider eq "local" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
+  $correction_lut=$1;
+  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}' if(PGLut3d::lut_path($correction_lut) eq "");
+ }
  if(&webui_meter_is_spyderx($measurement_meter_usb_id,$measurement_meter_port)) {
   # SpyderX exposes four built-in display calibrations and device-specific
   # CCMX matrices, but not CCSS spectral corrections. Keep a selected CCMX;
@@ -4205,7 +4213,7 @@ sub webui_meter_read (@) {
 			 my $cmd_read_timeout=($read_timeout > 0) ? $read_timeout : "-";
 			 my $cmd_low_light_mode=$avg_mode;
 			 my $cmd_continuous=$is_continuous ? "1" : "0";
-			 $read_command.=" $cmd_signal_range $cmd_transport_signal_range $cmd_request_id $patch_input_max $cmd_read_timeout $cmd_low_light_mode $cmd_continuous $average_sample_count" if(!$calibrate_only);
+			 $read_command.=" $cmd_signal_range $cmd_transport_signal_range $cmd_request_id $patch_input_max $cmd_read_timeout $cmd_low_light_mode $cmd_continuous $average_sample_count ".($correction_lut ne "" ? $correction_lut : "-") if(!$calibrate_only);
 		 $read_command.="\n";
  if(!&webui_meter_session_send_command($read_command)) {
   &log("WebUI: meter session command send failed, restarting daemon");
@@ -4798,6 +4806,13 @@ $patch_insert_time_level=100 if($patch_insert_time_level > 100);
  # state so tristimulus meters never receive an unsupported spectral mode.
  $observer="1931_2" if($points==990001);
  my $pattern_provider=($body=~/"pattern_provider"\s*:\s*"companion"/i)?"companion":"local";
+ # Calibration-workspace correction LUT for patches on the PGenerator+
+ # output (the Patch Companion applies its own through lut3d mode).
+ my $correction_lut="";
+ if($pattern_provider eq "local" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
+  $correction_lut=$1;
+  return '{"status":"error","message":"The selected correction LUT is not in the LUT library"}' if(PGLut3d::lut_path($correction_lut) eq "");
+ }
  if(&webui_meter_is_spyderx($measurement_meter_usb_id,$measurement_meter_port)) {
   $display_type=&webui_spyderx_native_display_type($display_type_key);
   $ccss_file="" if($ccss_file!~/\.ccmx$/i);
@@ -6509,7 +6524,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  # never reach sudo as an option), argv[2..3] are the literal sudoers
  # prefix, and no shell ever re-splits the arguments, so request-derived
  # values cannot reassemble into command syntax.
- my @series_argv=("sudo","--","/bin/bash","/usr/bin/meter_series.sh",$series_id,$display_type,$delay_ms,$patch_size,$steps_file,$_meter_series_file,$ccss_file,$patch_insert,$refresh_rate,$disable_aio,$signal_mode,$max_luma,$dv_map_mode,$measurement_meter_port,$ready_file,$require_device_ready,$pattern_signal_range,$transport_signal_range,$pattern_delay_ms,$patch_insert_patch_enabled,$patch_insert_patch_every,$patch_insert_patch_duration_ms,$patch_insert_patch_level,$patch_insert_time_enabled,$patch_insert_time_frequency_ms,$patch_insert_time_duration_ms,$patch_insert_time_level,$low_light_mode,"${insert_patch_code}:${insert_patch_input_max}","${insert_time_code}:${insert_time_input_max}",$series_color_format,$measurement_meter_usb_id,$observer,$pattern_provider,$min_luma,$max_cll,$max_fall,$low_light_trigger,$low_light_requested_sample_count);
+ my @series_argv=("sudo","--","/bin/bash","/usr/bin/meter_series.sh",$series_id,$display_type,$delay_ms,$patch_size,$steps_file,$_meter_series_file,$ccss_file,$patch_insert,$refresh_rate,$disable_aio,$signal_mode,$max_luma,$dv_map_mode,$measurement_meter_port,$ready_file,$require_device_ready,$pattern_signal_range,$transport_signal_range,$pattern_delay_ms,$patch_insert_patch_enabled,$patch_insert_patch_every,$patch_insert_patch_duration_ms,$patch_insert_patch_level,$patch_insert_time_enabled,$patch_insert_time_frequency_ms,$patch_insert_time_duration_ms,$patch_insert_time_level,$low_light_mode,"${insert_patch_code}:${insert_patch_input_max}","${insert_time_code}:${insert_time_input_max}",$series_color_format,$measurement_meter_usb_id,$observer,$pattern_provider,$min_luma,$max_cll,$max_fall,$low_light_trigger,$low_light_requested_sample_count,$correction_lut);
 	 open(my $debug_log,">>/tmp/webui_series_debug.log");
 	 print $debug_log "[".scalar(localtime())."] Launching series: type=$type series_id=$series_id\n";
 	 if($type eq "greyscale" && $points==26 && $lg_autocal_26) {
@@ -8331,7 +8346,7 @@ sub webui_meter_settings_save (@) {
  my ($body)=@_;
  # Validate: only allow known keys. New color-science keys are additive.
  my %allowed=map {$_=>1} qw(
-	 display_type ccss_override pattern_provider target_gamut delay delay_user_set delay_explicit pattern_delay patch_size patch_insert disable_aio
+	 display_type ccss_override pattern_provider correction_lut target_gamut delay delay_user_set delay_explicit pattern_delay patch_size patch_insert disable_aio
 	  patch_insert_patch_enabled patch_insert_patch_every patch_insert_patch_duration patch_insert_patch_level
 	  patch_insert_time_enabled patch_insert_time_frequency patch_insert_time_duration patch_insert_time_level
     stabilization_pattern_enabled stabilization_pattern_stimulus stabilization_pattern_size stabilization_pattern_measurement_only
@@ -14561,10 +14576,29 @@ elsif($pat eq "" && $name eq "uploaded_diag_video") {
   $input_max=$target_max if(!$imax && ($pr > 255 || $pg > 255 || $pb > 255));
   $input_max=$target_max if($input_max <= 255 && ($pr > 255 || $pg > 255 || $pb > 255));
   $sim_imax=$input_max if(!$sim_imax);
+  # Correction LUT chosen in the Calibration workspace: applied to the
+  # measurement patch's code values the way a video renderer would, written
+  # straight at the output depth so a 10/12-bit link keeps its precision.
+  my $correction_note="";
+  if($name eq "patch" && $body=~/"correction_lut"\s*:\s*"([A-Za-z0-9._-]{1,120})"/) {
+   my $lut=$1;
+   my $limited=($signal_mode eq "dv" || int($pattern_signal_range || 0) == 1) ? 1 : 0;
+   my %bits_scale=(255=>1,1023=>4,4095=>16);
+   my $in_k=$bits_scale{$input_max} || $input_max/255;
+   my $out_k=$bits_scale{$target_max} || $target_max/255;
+   my ($codes,$error)=PGLut3d::apply_patch(lut=>$lut,rgb=>[$pr,$pg,$pb],signal_mode=>$signal_mode,
+    in_lo=>$limited ? 16*$in_k : 0, in_hi=>$limited ? 235*$in_k : $input_max,
+    out_lo=>$limited ? 16*$out_k : 0, out_hi=>$limited ? 235*$out_k : $target_max,
+    target_max=>$target_max);
+   return '{"status":"error","message":"'.&_webui_json_escape($error).'"}' unless($codes);
+   ($pr,$pg,$pb)=@$codes;
+   $input_max=$target_max;
+   $correction_note=" correction_lut=$lut";
+  }
   $pr=&webui_pattern_scale_value($pr,$input_max,$target_bits);
   $pg=&webui_pattern_scale_value($pg,$input_max,$target_bits);
   $pb=&webui_pattern_scale_value($pb,$input_max,$target_bits);
-  $pattern_debug_extra=" raw_rgb=$raw_pr,$raw_pg,$raw_pb scaled_rgb=$pr,$pg,$pb input_max=$input_max";
+  $pattern_debug_extra=" raw_rgb=$raw_pr,$raw_pg,$raw_pb scaled_rgb=$pr,$pg,$pb input_max=$input_max$correction_note";
   my $win_pct=int($sz);
   my $bg_rgb=$black_rgb;
   if($sz >= 101 && $sz <= 998) {

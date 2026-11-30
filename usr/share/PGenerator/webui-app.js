@@ -16545,7 +16545,8 @@ function meterBuildManualReadPayload(step,ctx){
   ccss_override:(opts&&typeof opts.ccss_override==='string')?opts.ccss_override:(typeof getCcssOverride==='function')?getCcssOverride():undefined,
   target_gamut:(document.getElementById('meterTargetGamut')||{}).value||'auto',
   target_gamma:meterAutoCalTargetGammaValue(),
-  pattern_provider:meterCalibrationReadPatternProvider()
+  pattern_provider:meterCalibrationReadPatternProvider(),
+  correction_lut:meterCorrectionLutForRun()||undefined
  });
  if(step){
   meterApplyReadStepPayload(readPayload,step);
@@ -17788,7 +17789,7 @@ async function meterContinuousLoop(){
   const delay=meterDelayMs();
 	  const requestedStep=meterClonePatchStep(meterCurrentPatchStep);
   const patternSignalRange=meterMeasurementPatchSignalRange();
-	  const readPayload=meterMeasurementSignalContext({display_type:dtype,refresh_rate:rr||undefined,delay_ms:delay,ccss_override:(typeof getCcssOverride==='function')?getCcssOverride():undefined,target_gamut:(document.getElementById('meterTargetGamut')||{}).value||'auto',target_gamma:meterAutoCalTargetGammaValue(),pattern_provider:meterCalibrationReadPatternProvider()});
+	  const readPayload=meterMeasurementSignalContext({display_type:dtype,refresh_rate:rr||undefined,delay_ms:delay,ccss_override:(typeof getCcssOverride==='function')?getCcssOverride():undefined,target_gamut:(document.getElementById('meterTargetGamut')||{}).value||'auto',target_gamma:meterAutoCalTargetGammaValue(),pattern_provider:meterCalibrationReadPatternProvider(),correction_lut:meterCorrectionLutForRun()||undefined});
 	  if(requestedStep){
 	   meterApplyReadStepPayload(readPayload,requestedStep);
 	   readPayload.patch_size=getMeterPatchSize();

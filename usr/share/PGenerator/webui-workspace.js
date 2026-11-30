@@ -773,6 +773,7 @@ async function meterLoadSolvedLutList(){
   // The server lists by filename (oldest timestamp first, converted icc_*
   // names sorted apart); the history reads newest-first like profile history.
   luts.sort((a,b)=>(Number(b&&b.mtime||0)-Number(a&&a.mtime||0))||String(a&&a.name||'').localeCompare(String(b&&b.name||'')));
+  if(typeof meterCorrectionLutLoadList==='function') meterCorrectionLutLoadList();
   if(!luts.length){ panel.textContent='No solved LUTs yet — Build 3D LUT or run 3D LUT AutoCal to create one.'; return []; }
   const esc=(s)=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
   const escJs=(s)=>String(s==null?'':s).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r?\n/g,' ');
@@ -3669,7 +3670,7 @@ async function meterDisplayPatch(step,options){
 	 meterCurrentPatchStep=freshStep;
 	 const psize=getMeterPatchSize();
  const signalRange=meterMeasurementPatchSignalRange();
-	 const payload=meterMeasurementSignalContext({name:'patch',r:freshStep.r,g:freshStep.g,b:freshStep.b,size:psize,input_max:meterStepInputMax(freshStep),signal_range:signalRange||undefined,pattern_session:String(displayToken)});
+	 const payload=meterMeasurementSignalContext({name:'patch',r:freshStep.r,g:freshStep.g,b:freshStep.b,size:psize,input_max:meterStepInputMax(freshStep),signal_range:signalRange||undefined,pattern_session:String(displayToken),correction_lut:meterCorrectionLutForRun()||undefined});
 	 if(options&&options.allowAfterStop) payload.allow_after_stop=true;
 	 if(displayToken!==meterPatternDisplayToken) return;
 	 const endpoint=meterCalibrationReadPatternProvider()==='companion'?'/api/icc/companion/pattern':'/api/pattern';
@@ -12407,7 +12408,7 @@ async function meterBuild3dLutApplySource(source){
  }
  if(wanted!=='companion') return true;
  const correction=document.getElementById('meterCalibrationCompanionCorrectionMode');
- if(correction&&['clut','matrix','lut3d'].includes(correction.value)){
+ if(correction&&['clut','matrix'].includes(correction.value)){
   correction.value='system';
   if(typeof meterIccCompanionCorrectionChanged==='function') meterIccCompanionCorrectionChanged('calibration');
   toast('Patch Companion correction set to operating-system handling for the 3D LUT build');
@@ -12680,7 +12681,7 @@ async function meterRunSeries(options){
   return false;
  };
  try{
-	  const _seriesBody=meterMeasurementSignalContext({type:meterActiveSeriesType,points:meterActiveSeriesPoints,display_type:dtype,target_gamut:(document.getElementById('meterTargetGamut')||{}).value||'auto',target_gamma:meterAutoCalTargetGammaValue(),picture_mode:meterLgPictureModeValue(),delay_ms:delay,patch_size:psize,signal_range:getVal('rgb_quant_range'),pattern_signal_range:patternSignalRange||undefined,pattern_provider:meterCalibrationReadPatternProvider(),ccss_override:(typeof getCcssOverride==='function')?getCcssOverride():undefined,...meterPatternInsertionPayload(),refresh_rate:getMeterRefreshRate()||undefined,series_has_saved_white_reference:selectionHasSavedWhite,series_has_saved_black_reference:selectionHasSavedBlack,series_reference_white_code:meterCodeFromSignalPercent(100),series_reference_black_code:meterCodeFromSignalPercent(0),series_reference_input_max:meterPatchInputMax(),series_target_white_y:((()=>{try{const tw=(typeof meterTargetWhiteLevel==='function')?meterTargetWhiteLevel():null;if(tw&&!tw.useMeasured&&tw.value!=null&&Number(tw.value)>0)return Number(tw.value);}catch(e){}const lg=meterColorSeriesTargetWhiteForRun(meterActiveSeriesType,meterActiveSeriesPoints);return (lg!=null&&Number(lg)>0)?Number(lg):undefined;})()),grey_custom_enabled:meterGreyCustomEnabled(),lg_greyscale_21:meterUseLgGreyscale21(meterActiveSeriesPoints),lg_autocal_26:meterUseLgAutoCal26(meterActiveSeriesPoints),lg_extended_sdr_16_255:meterLgGreyscaleUsesExtendedSdr(meterActiveSeriesPoints),grey_steps_11:meterGreyStimulusCsv(11),grey_steps_21:meterGreyStimulusCsv(21),grey_steps_30:meterGreyStimulusCsv(30),grey_steps_100:meterGreyStimulusCsv(100),grey_steps_11_r:meterGreyChannelCsv(11,'r'),grey_steps_11_g:meterGreyChannelCsv(11,'g'),grey_steps_11_b:meterGreyChannelCsv(11,'b'),grey_steps_21_r:meterGreyChannelCsv(21,'r'),grey_steps_21_g:meterGreyChannelCsv(21,'g'),grey_steps_21_b:meterGreyChannelCsv(21,'b'),grey_steps_30_r:meterGreyChannelCsv(30,'r'),grey_steps_30_g:meterGreyChannelCsv(30,'g'),grey_steps_30_b:meterGreyChannelCsv(30,'b'),grey_steps_100_r:meterGreyChannelCsv(100,'r'),grey_steps_100_g:meterGreyChannelCsv(100,'g'),grey_steps_100_b:meterGreyChannelCsv(100,'b'),grey_two_point_low:meterTwoPointValues().low,grey_two_point_high:meterTwoPointValues().high,require_device_ready:requireDeviceReady});
+	  const _seriesBody=meterMeasurementSignalContext({type:meterActiveSeriesType,points:meterActiveSeriesPoints,display_type:dtype,target_gamut:(document.getElementById('meterTargetGamut')||{}).value||'auto',target_gamma:meterAutoCalTargetGammaValue(),picture_mode:meterLgPictureModeValue(),delay_ms:delay,patch_size:psize,signal_range:getVal('rgb_quant_range'),pattern_signal_range:patternSignalRange||undefined,pattern_provider:meterCalibrationReadPatternProvider(),correction_lut:meterCorrectionLutForRun()||undefined,ccss_override:(typeof getCcssOverride==='function')?getCcssOverride():undefined,...meterPatternInsertionPayload(),refresh_rate:getMeterRefreshRate()||undefined,series_has_saved_white_reference:selectionHasSavedWhite,series_has_saved_black_reference:selectionHasSavedBlack,series_reference_white_code:meterCodeFromSignalPercent(100),series_reference_black_code:meterCodeFromSignalPercent(0),series_reference_input_max:meterPatchInputMax(),series_target_white_y:((()=>{try{const tw=(typeof meterTargetWhiteLevel==='function')?meterTargetWhiteLevel():null;if(tw&&!tw.useMeasured&&tw.value!=null&&Number(tw.value)>0)return Number(tw.value);}catch(e){}const lg=meterColorSeriesTargetWhiteForRun(meterActiveSeriesType,meterActiveSeriesPoints);return (lg!=null&&Number(lg)>0)?Number(lg):undefined;})()),grey_custom_enabled:meterGreyCustomEnabled(),lg_greyscale_21:meterUseLgGreyscale21(meterActiveSeriesPoints),lg_autocal_26:meterUseLgAutoCal26(meterActiveSeriesPoints),lg_extended_sdr_16_255:meterLgGreyscaleUsesExtendedSdr(meterActiveSeriesPoints),grey_steps_11:meterGreyStimulusCsv(11),grey_steps_21:meterGreyStimulusCsv(21),grey_steps_30:meterGreyStimulusCsv(30),grey_steps_100:meterGreyStimulusCsv(100),grey_steps_11_r:meterGreyChannelCsv(11,'r'),grey_steps_11_g:meterGreyChannelCsv(11,'g'),grey_steps_11_b:meterGreyChannelCsv(11,'b'),grey_steps_21_r:meterGreyChannelCsv(21,'r'),grey_steps_21_g:meterGreyChannelCsv(21,'g'),grey_steps_21_b:meterGreyChannelCsv(21,'b'),grey_steps_30_r:meterGreyChannelCsv(30,'r'),grey_steps_30_g:meterGreyChannelCsv(30,'g'),grey_steps_30_b:meterGreyChannelCsv(30,'b'),grey_steps_100_r:meterGreyChannelCsv(100,'r'),grey_steps_100_g:meterGreyChannelCsv(100,'g'),grey_steps_100_b:meterGreyChannelCsv(100,'b'),grey_two_point_low:meterTwoPointValues().low,grey_two_point_high:meterTwoPointValues().high,require_device_ready:requireDeviceReady});
 	  if(requestedDvMapModeOverride&&_seriesBody.signal_mode==='dv'){
 	   _seriesBody.dv_map_mode=requestedDvMapModeOverride;
 	   _seriesBody.target_gamma=requestedDvMapModeOverride==='1'?'st2084':'2.2';
@@ -22472,6 +22473,7 @@ function saveMeterSettings(){
   // $_dtype_info default for the chosen display_type).
   ccss_override:(()=>{ const v=val('meterCcssProfile'); return (v==='custom_editor')?'':v; })(),
   pattern_provider:meterCalibrationPatternProvider(),
+  correction_lut:(typeof meterCorrectionLutSaved!=='undefined')?meterCorrectionLutSaved:'',
   ccss_create_display_type:meterCcssCreateDisplayTypeValue(),
   low_light_enabled:(()=>{ try{ const e=document.getElementById('meterLowLightEnabled'); return !!(e&&e.checked); }catch(e){ return false; } })(),
   low_light_mode:(()=>{ try{ const e=document.getElementById('meterLowLightMode'); return String((e&&e.value)||'off'); }catch(e){ return 'off'; } })(),
@@ -22701,6 +22703,7 @@ async function loadMeterSettings(attempt){
 	 meterSecondsLoadValue('meterPatternDelay',s.pattern_delay,0);
 	 if(s.patch_size) document.getElementById('meterPatchSize').value=s.patch_size;
  setVal('meterPatternProvider',s.pattern_provider==='companion'?'companion':'local');
+ if(typeof meterCorrectionLutSetSaved==='function'){ meterCorrectionLutSetSaved(s.correction_lut); meterCorrectionLutLoadList(); }
  const patternProviderEl=document.getElementById('meterPatternProvider');
  if(patternProviderEl) patternProviderEl.dataset.previousValue=patternProviderEl.value;
  meterCalibrationSyncPatternProviderUi();

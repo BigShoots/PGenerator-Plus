@@ -504,46 +504,78 @@ function meterIccCompanionPatchSizeValue(){
 function meterIccCompanionCorrectionValue(){
  const calibration=document.getElementById('meterCalibrationCompanionCorrectionMode');
  const requested=String((calibration||{}).value||'system');
- return ['system','none','clut','matrix','lut3d'].includes(requested)?requested:'system';
+ return ['system','none','clut','matrix'].includes(requested)?requested:'system';
 }
 
-// 3D LUT correction: the Companion applies a LUT from the LUT library (.cube
-// or madVR .3dlut) to each patch, so a series shows what a renderer LUT does
-// to the display. The LUT the server last reported is kept so the picker can
-// show it before the library list has loaded.
-let meterIccCompanionLutRequested='';
-let meterIccCompanionLutListLoaded=false;
-function meterIccCompanionLutValue(){
- const select=document.getElementById('meterCalibrationCompanionLut');
- const value=String((select&&select.value)||meterIccCompanionLutRequested||'');
+// ---- Calibration workspace correction LUT ----
+// A .cube or madVR .3dlut from the LUT library applied to every measurement
+// patch, the way a video renderer such as madVR applies it, so a series
+// measured with and without it gives a before/after check. On the PGenerator+
+// output the WebUI applies it to the patch codes; on the Patch Companion the
+// Companion applies it itself (its "lut3d" correction, 1.4.29+), on top of
+// the operating system's normal profile handling. AutoCal, ICC profiling and
+// Build 3D LUT always measure without it.
+let meterCorrectionLutSaved='';
+let meterCorrectionLutLibrary=null;
+function meterCorrectionLutValue(){
+ const select=document.getElementById('meterCorrectionLut');
+ const value=String((select&&!select.disabled&&select.value)||'');
  return /^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(value)?value:'';
 }
-function meterIccCompanionLutSelect(name){
- const select=document.getElementById('meterCalibrationCompanionLut');
- if(!select||!name) return;
- if(!Array.prototype.some.call(select.options,function(option){return option.value===name;})){
+function meterCorrectionLutForRun(){
+ if(typeof meterCalibrationAutoCalUsesLocalOutput==='function'&&meterCalibrationAutoCalUsesLocalOutput()) return '';
+ if(typeof meterBuild3dLutPending!=='undefined'&&meterBuild3dLutPending) return '';
+ return meterCorrectionLutValue();
+}
+function meterIccCompanionLutValue(){ return meterCorrectionLutValue(); }
+// The Companion correction actually requested: the LUT when one is chosen,
+// otherwise the profile handling picked in the Companion settings.
+function meterIccCompanionEffectiveCorrection(){
+ return meterCorrectionLutValue()?'lut3d':meterIccCompanionCorrectionValue();
+}
+function meterCorrectionLutSetSaved(name){
+ meterCorrectionLutSaved=/^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:cube|3dlut)$/.test(String(name||''))?String(name):'';
+ const select=document.getElementById('meterCorrectionLut');
+ if(!select) return;
+ if(meterCorrectionLutSaved&&!Array.prototype.some.call(select.options,function(o){return o.value===meterCorrectionLutSaved;})){
   const option=document.createElement('option');
-  option.value=name;
-  option.textContent=name;
+  option.value=meterCorrectionLutSaved; option.textContent=meterCorrectionLutSaved;
   select.appendChild(option);
  }
- select.value=name;
+ select.value=meterCorrectionLutSaved;
 }
-async function meterIccLoadCompanionLutList(){
- const select=document.getElementById('meterCalibrationCompanionLut');
+// Library contents and Companion capability decide what the selector allows.
+// With nothing it can apply it is greyed out and its tooltip says why, rather
+// than accepting a choice that can only fail.
+function meterCorrectionLutSyncUi(){
+ const select=document.getElementById('meterCorrectionLut');
  if(!select) return;
- let luts=[];
+ const col=document.getElementById('meterCorrectionLutCol');
+ const usesCompanion=typeof meterCalibrationUsesCompanion==='function'&&meterCalibrationUsesCompanion();
+ const oldCompanion=usesCompanion&&!!meterIccCompanionVersion&&meterIccVersionBelow(meterIccCompanionVersion,'1.4.29');
+ let reason='';
+ if(meterCorrectionLutLibrary&&!meterCorrectionLutLibrary.length) reason='No 3D LUTs in the LUT library. Import a .cube or madVR .3dlut in 3D LUT Tools, or build one with Build 3D LUT.';
+ else if(oldCompanion) reason='Update the PGenerator+ Patch Companion to 1.4.29 or newer to apply a correction LUT.';
+ select.disabled=!!reason;
+ select.title=reason||'Apply a 3D LUT from the LUT library to every measurement patch, as a video renderer such as madVR would. None measures the display without it.';
+ if(col){ col.classList.toggle('is-unavailable',!!reason); col.title=reason; }
+}
+async function meterCorrectionLutLoadList(){
+ const select=document.getElementById('meterCorrectionLut');
+ if(!select) return;
+ let luts=null;
  try{
   const response=await fetchJSON('/api/3d-lut/luts?include=3dlut&_='+Date.now(),{_quiet:true,_timeoutMs:5000,cache:'no-store'});
-  luts=(response&&Array.isArray(response.luts))?response.luts:[];
- }catch(error){ return; }
+  luts=(response&&Array.isArray(response.luts))?response.luts:null;
+ }catch(error){}
+ if(!luts) return;
  luts.sort(function(a,b){return (Number(b&&b.mtime||0)-Number(a&&a.mtime||0))||String(a&&a.name||'').localeCompare(String(b&&b.name||''));});
- const keep=String(select.value||meterIccCompanionLutRequested||'');
+ meterCorrectionLutLibrary=luts;
+ const keep=String(meterCorrectionLutSaved||'');
  select.innerHTML='';
- const placeholder=document.createElement('option');
- placeholder.value='';
- placeholder.textContent=luts.length?'Choose a 3D LUT...':'No LUTs in the library';
- select.appendChild(placeholder);
+ const none=document.createElement('option');
+ none.value=''; none.textContent=luts.length?'None':'No LUTs in the library';
+ select.appendChild(none);
  luts.forEach(function(lut){
   const name=String(lut&&lut.name||'');
   if(!name) return;
@@ -552,13 +584,30 @@ async function meterIccLoadCompanionLutList(){
   option.textContent=(lut.format==='3dlut'?'madVR: ':'')+name;
   select.appendChild(option);
  });
- if(keep) meterIccCompanionLutSelect(keep);
- meterIccCompanionLutListLoaded=true;
+ // A LUT deleted from the library can no longer be applied.
+ const present=luts.some(function(l){return l&&l.name===keep;});
+ select.value=present?keep:'';
+ if(keep&&!present){ meterCorrectionLutSaved=''; try{ saveMeterSettings(); }catch(e){} }
+ meterCorrectionLutSyncUi();
+}
+// Kept for callers that refresh the picker after a LUT library change.
+function meterIccLoadCompanionLutList(){ return meterCorrectionLutLoadList(); }
+async function meterCorrectionLutChanged(){
+ const select=document.getElementById('meterCorrectionLut');
+ if(meterActionPending||meterSeriesRunning||meterContinuousActive){
+  toast('Stop the active measurement before changing the correction LUT',true);
+  if(select) select.value=meterCorrectionLutSaved;
+  return;
+ }
+ meterCorrectionLutSaved=meterCorrectionLutValue();
+ try{ await saveMeterSettings(); }catch(e){}
+ if(meterCalibrationUsesCompanion()&&meterIccCompanionConnected) await meterIccPushCompanionDisplaySettings(true);
+ toast(meterCorrectionLutSaved?('Correction LUT: '+meterCorrectionLutSaved):'Correction LUT off');
 }
 
 async function meterIccPushCompanionDisplaySettings(showError,correctionOverride,windowOverride){
  const mode=windowOverride||String((document.getElementById('meterIccCompanionWindowMode')||{}).value||'window');
- const correctionMode=correctionOverride||meterIccCompanionCorrectionValue();
+ const correctionMode=correctionOverride||meterIccCompanionEffectiveCorrection();
  const activeSignal=String((typeof meterChartSignalMode==='function'?meterChartSignalMode():'sdr')||'sdr').toLowerCase()==='hdr10'?'hdr10':'sdr';
  meterIccCompanionSettingsPending++;
  try{
@@ -598,9 +647,6 @@ function meterIccCompanionCorrectionChanged(source){
  // run, so there was nothing to choose and every choice but one was a trap.
  meterIccCompanionCorrectionInitialized=true;
  meterIccSyncUi();
- // 3D LUT needs a LUT before there is anything to send: show the picker and
- // wait for the choice instead of posting a request the server must refuse.
- if(meterIccCompanionCorrectionValue()==='lut3d'&&!meterIccCompanionLutValue()) return;
  meterIccPushCompanionDisplaySettings(true);
 }
 
@@ -1209,7 +1255,7 @@ function meterIccSyncUi(){
   ?'The Companion uses a borderless fullscreen window and renders the selected centered window or APL patch size. Press F11 on the Companion computer to exit fullscreen.'
   :'Each patch fills the movable Companion window. Resize and position that window on the display being measured.';
  if(calibrationCorrectionMode){
-  const calibrationMode=['system','none','clut','matrix','lut3d'].includes(companionCorrectionMode)?companionCorrectionMode:'system';
+  const calibrationMode=['system','none','clut','matrix'].includes(companionCorrectionMode)?companionCorrectionMode:'system';
   if(calibrationCorrectionMode.value!==calibrationMode) calibrationCorrectionMode.value=calibrationMode;
  }
  const correctionNote=companionCorrectionMode==='none'
@@ -1229,14 +1275,7 @@ function meterIccSyncUi(){
  // always forces no correction, so it must not track the calibration card's
  // selector. Only the calibration note is dynamic.
  void companionCorrectionNote;
- const calibrationLutField=document.getElementById('meterCalibrationCompanionLutField');
- if(calibrationLutField) calibrationLutField.style.display=companionCorrectionMode==='lut3d'?'':'none';
- if(companionCorrectionMode==='lut3d'&&!meterIccCompanionLutListLoaded){
-  meterIccCompanionLutListLoaded=true;
-  meterIccLoadCompanionLutList();
- }
- if(calibrationCorrectionNote&&companionCorrectionMode==='lut3d') calibrationCorrectionNote.textContent='The Companion applies the selected 3D LUT to each patch, as a video renderer such as madVR would, and leaves profile handling to the operating system. Measure once with no correction and once with the LUT to compare before and after.';
- else if(calibrationCorrectionNote) calibrationCorrectionNote.textContent=companionCorrectionMode==='clut'
+ if(calibrationCorrectionNote) calibrationCorrectionNote.textContent=companionCorrectionMode==='clut'
   ?'The Companion explicitly applies the active profile B2A cLUT, then submits the corrected patch through its native HDR swapchain.'
   :(companionCorrectionMode==='matrix'
    ?'The Companion explicitly applies the active profile matrix and tone curves, then submits the corrected patch through its native HDR swapchain.'
@@ -1348,16 +1387,12 @@ function meterIccApplyCompanionCorrectionAvailability(){
  const isLinux=meterIccCompanionPlatform==='linux';
  const cannotReadProfile=isLinux&&
   (!meterIccCompanionVersion||meterIccVersionBelow(meterIccCompanionVersion,'1.4.2'));
- // 3D LUT correction arrived with Companion 1.4.29. Only a connected, older
- // Companion hides it: with none connected the saved choice must survive.
- const cannotApplyLut=!!meterIccCompanionVersion&&meterIccVersionBelow(meterIccCompanionVersion,'1.4.29');
  ['meterCalibrationCompanionCorrectionMode','meterIccCompanionCorrectionMode'].forEach(function(id){
   const select=document.getElementById(id);
   if(!select) return;
   let reselect=false;
   Array.prototype.forEach.call(select.options,function(option){
-   const unavailable=(cannotReadProfile&&(option.value==='clut'||option.value==='matrix'))||
-    (cannotApplyLut&&option.value==='lut3d');
+   const unavailable=cannotReadProfile&&(option.value==='clut'||option.value==='matrix');
    option.hidden=unavailable;
    option.disabled=unavailable;
    if(unavailable&&select.value===option.value) reselect=true;
@@ -1478,6 +1513,7 @@ function meterCalibrationShowCompanionStatus(connected,text,busy){
 function meterCalibrationSyncPatternProviderUi(){
  const col=document.getElementById('meterPatternProviderCol');
  const gearWrap=document.getElementById('meterCompanionGearWrap');
+ meterCorrectionLutSyncUi();
  if(col) col.classList.toggle('companion-selected',meterCalibrationUsesCompanion());
  if(gearWrap) gearWrap.classList.toggle('is-hidden',!meterCalibrationUsesCompanion());
  if(!meterCalibrationUsesCompanion()){
@@ -1515,7 +1551,7 @@ async function meterCalibrationPatternProviderChanged(){
 async function meterCalibrationPushCompanionCorrection(){
  const calibrationCorrection=document.getElementById('meterCalibrationCompanionCorrectionMode');
  const requested=String((calibrationCorrection||{}).value||'system');
- const mode=['system','none','clut','matrix','lut3d'].includes(requested)?requested:'system';
+ const mode=['system','none','clut','matrix'].includes(requested)?requested:'system';
  if(calibrationCorrection) calibrationCorrection.value=mode;
  meterIccSyncUi();
  return meterIccPushCompanionDisplaySettings(true);
@@ -1738,11 +1774,9 @@ async function meterIccRefreshCompanionStatus(){
    const transformMode=String(state.transform_mode||correctionMode);
    const transformReady=state.transform_ready!==false;
    const selectedDisplay=String(state.selected_display||'');
-   if(!meterIccCompanionCorrectionInitialized&&!meterIccCompanionSettingsPending&&['system','none','clut','matrix','lut3d'].includes(correctionMode)){
+   if(!meterIccCompanionCorrectionInitialized&&!meterIccCompanionSettingsPending&&['system','none','clut','matrix'].includes(correctionMode)){
     const calibrationMode=document.getElementById('meterCalibrationCompanionCorrectionMode');
     if(calibrationMode) calibrationMode.value=correctionMode;
-    meterIccCompanionLutRequested=String(state.correction_lut||'');
-    if(meterIccCompanionLutRequested) meterIccCompanionLutSelect(meterIccCompanionLutRequested);
     meterIccCompanionCorrectionInitialized=true;
    }
    const activeProfile=String(state.active_profile||'');
@@ -1752,6 +1786,7 @@ async function meterIccRefreshCompanionStatus(){
    meterIccCompanionPlatform=platform;
    meterIccCompanionVersion=String(state.version||'');
    meterIccApplyCompanionCorrectionAvailability();
+   meterCorrectionLutSyncUi();
    const transformNote=String(state.transform_note||'');
    // The Companion only reads the display's active OS profile on Windows, so an
    // empty name there means none was found, while elsewhere it means the build

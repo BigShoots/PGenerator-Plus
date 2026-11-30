@@ -2,7 +2,7 @@
 # meter_series.sh - Background measurement series helper
 # Called by PGenerator webui.pm to run a series of pattern+measurement steps
 # Uses a SINGLE persistent spotread session across all patches for speed
-# Usage: meter_series.sh <series_id> <display_type> <delay_ms> <patch_size> <steps_file> <state_file> [ccss_file] [patch_insert] [refresh_rate] [disable_aio] [signal_mode] [max_luma] [dv_map_mode] [meter_port] [ready_file] [require_device_ready] [pattern_signal_range] [transport_signal_range] [pattern_delay_ms] [patch_insert_patch_enabled] [patch_insert_patch_every] [patch_insert_patch_duration_ms] [patch_insert_patch_level] [patch_insert_time_enabled] [patch_insert_time_frequency_ms] [patch_insert_time_duration_ms] [patch_insert_time_level] [low_light_mode] [insert_patch_code] [insert_time_code] [color_format] [meter_usb_id] [observer] [pattern_provider] [min_luma] [max_cll] [max_fall] [low_light_trigger] [requested_sample_count]
+# Usage: meter_series.sh <series_id> <display_type> <delay_ms> <patch_size> <steps_file> <state_file> [ccss_file] [patch_insert] [refresh_rate] [disable_aio] [signal_mode] [max_luma] [dv_map_mode] [meter_port] [ready_file] [require_device_ready] [pattern_signal_range] [transport_signal_range] [pattern_delay_ms] [patch_insert_patch_enabled] [patch_insert_patch_every] [patch_insert_patch_duration_ms] [patch_insert_patch_level] [patch_insert_time_enabled] [patch_insert_time_frequency_ms] [patch_insert_time_duration_ms] [patch_insert_time_level] [low_light_mode] [insert_patch_code] [insert_time_code] [color_format] [meter_usb_id] [observer] [pattern_provider] [min_luma] [max_cll] [max_fall] [low_light_trigger] [requested_sample_count] [correction_lut]
 
 set -o pipefail
 
@@ -100,6 +100,10 @@ if ! [[ "$LOW_LIGHT_TRIGGER" =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]]; then
  LOW_LIGHT_TRIGGER=""
 fi
 REQUESTED_SAMPLE_COUNT="${39:-1}"
+# LUT-library file the WebUI applies to every patch on the PGenerator+ output
+# (arg 40; empty = none). The Patch Companion applies its own.
+CORRECTION_LUT="${40:-}"
+[[ "$CORRECTION_LUT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,118}$ ]] || CORRECTION_LUT=""
 case "$REQUESTED_SAMPLE_COUNT" in
  1|2|3|5) ;;
  *) echo "Invalid requested_sample_count" >&2; exit 1 ;;
@@ -376,6 +380,10 @@ patch_request_body() {
  fi
  if [[ -n "$transport_signal_range" ]]; then
   payload="$payload,\"transport_signal_range\":\"$transport_signal_range\""
+ fi
+ # Calibration-workspace correction LUT: the WebUI applies it to the patch.
+ if [[ -n "${CORRECTION_LUT:-}" ]]; then
+  payload="$payload,\"correction_lut\":\"$CORRECTION_LUT\""
  fi
  payload="$payload}"
  printf '%s' "$payload"

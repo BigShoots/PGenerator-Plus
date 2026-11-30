@@ -406,6 +406,10 @@ patch_request_body() {
  if [[ -n "$transport_signal_range" ]]; then
   payload="$payload,\"transport_signal_range\":\"$transport_signal_range\""
  fi
+ # Calibration-workspace correction LUT: the WebUI applies it to the patch.
+ if [[ -n "${CORRECTION_LUT:-}" ]]; then
+  payload="$payload,\"correction_lut\":\"$CORRECTION_LUT\""
+ fi
  payload="$payload}"
  printf '%s' "$payload"
 }
@@ -1151,10 +1155,10 @@ while read -t "$IDLE_TIMEOUT" -u 4 line; do
    ;;
   READ\ *)
 	    STARTUP_CALIBRATION_COMPLETED=0
-	    # Parse: READ R G B PSIZE IRE NAME [SETTLE_MS] [SIGNAL_MODE] [MAX_LUMA] [PATTERN_SIGNAL_RANGE] [TRANSPORT_SIGNAL_RANGE] [REQUEST_ID] [INPUT_MAX] [READ_TIMEOUT] [LOW_LIGHT_MODE] [CONTINUOUS] [REQUESTED_SAMPLE_COUNT]
+	    # Parse: READ R G B PSIZE IRE NAME [SETTLE_MS] [SIGNAL_MODE] [MAX_LUMA] [PATTERN_SIGNAL_RANGE] [TRANSPORT_SIGNAL_RANGE] [REQUEST_ID] [INPUT_MAX] [READ_TIMEOUT] [LOW_LIGHT_MODE] [CONTINUOUS] [REQUESTED_SAMPLE_COUNT] [CORRECTION_LUT]
 	    # The final integer is the execution contract. LOW_LIGHT_MODE is retained
 	    # only for result telemetry and never changes or respawns spotread.
-	    read -r _ R G B PSIZE IRE NAME SETTLE_MS SIGNAL_MODE MAX_LUMA SIGNAL_RANGE TRANSPORT_SIGNAL_RANGE REQUEST_ID INPUT_MAX CMD_READ_TIMEOUT CMD_LOW_LIGHT_MODE CMD_CONTINUOUS CMD_REQUESTED_SAMPLE_COUNT <<< "$line"
+	    read -r _ R G B PSIZE IRE NAME SETTLE_MS SIGNAL_MODE MAX_LUMA SIGNAL_RANGE TRANSPORT_SIGNAL_RANGE REQUEST_ID INPUT_MAX CMD_READ_TIMEOUT CMD_LOW_LIGHT_MODE CMD_CONTINUOUS CMD_REQUESTED_SAMPLE_COUNT CMD_CORRECTION_LUT <<< "$line"
    [[ -z "$PSIZE" ]] && PSIZE=10
    [[ -z "$IRE" ]] && IRE=0
    [[ -z "$NAME" ]] && NAME="manual"
@@ -1169,6 +1173,9 @@ while read -t "$IDLE_TIMEOUT" -u 4 line; do
 		     [[ -z "$CMD_LOW_LIGHT_MODE" ]] && CMD_LOW_LIGHT_MODE="off"
 		     [[ -z "$CMD_CONTINUOUS" ]] && CMD_CONTINUOUS="0"
 		     [[ -z "$CMD_REQUESTED_SAMPLE_COUNT" ]] && CMD_REQUESTED_SAMPLE_COUNT="1"
+		     # Correction LUT for this read's patch ("-" = none).
+		     CORRECTION_LUT=""
+		     [[ "$CMD_CORRECTION_LUT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,118}$ ]] && CORRECTION_LUT="$CMD_CORRECTION_LUT"
 		     [[ "$SIGNAL_RANGE" == "-" ]] && SIGNAL_RANGE=""
 		     [[ "$TRANSPORT_SIGNAL_RANGE" == "-" ]] && TRANSPORT_SIGNAL_RANGE=""
 		     [[ "$INPUT_MAX" == "-" ]] && INPUT_MAX=255
