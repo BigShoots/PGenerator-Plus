@@ -6033,7 +6033,18 @@ async function meterAutoCalResetDdc(){
   throw new Error('LG picture mode reset did not confirm a 1D LUT baseline reset.');
  }
  if(response.ddc_reset_verified!==true){
-  throw new Error('LG picture mode reset did not verify against the TV 1D LUT readback.');
+  // Since 5a6b82a6d the helper sets ddc_reset_verified only for a hardware
+  // readback. 2016-2021 sets (C1, CX, C9...) have no 1D LUT readback
+  // (ddc_readback_unavailable, contract "write-accepted-readback-unavailable"):
+  // there an accepted write is the strongest proof available, and treating
+  // it as a failure stopped every SDR Full Auto Cal on those TVs.
+  const unverifiable=response.ddc_readback_unavailable===true
+   || /unavailable/.test(String(response.ddc_reset_verify_contract||''));
+  if(!unverifiable){
+   throw new Error('LG picture mode reset did not verify against the TV 1D LUT readback.');
+  }
+  meterAutoCalResetNotice=(meterAutoCalResetNotice?meterAutoCalResetNotice+' ':'')
+   +'This TV cannot read its 1D LUT back, so the DDC reset was accepted by the TV but could not be read back.';
  }
  // The baseline reset zeroed every WB offset: scatter from the previous
  // session's curve describes a setting that no longer exists.

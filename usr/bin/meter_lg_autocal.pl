@@ -22428,7 +22428,11 @@ sub reset_ddc_baseline_for_autocal {
   },190);
   autocal_ddc_reset_diag_log($attempt,$response);
   if(ref($response) eq "HASH" && ($response->{"status"}||"") eq "ok") {
-   return undef if($response->{"ddc_baseline_reset"} && $response->{"ddc_1d_lut"} && $response->{"ddc_reset_verified"});
+   # A set without 1D LUT readback (2016-2021) can only acknowledge the
+   # write; the helper reports that as readback unavailable, not a mismatch.
+   my $unverifiable=$response->{"ddc_readback_unavailable"}
+    || (($response->{"ddc_reset_verify_contract"}||"")=~/unavailable/);
+   return undef if($response->{"ddc_baseline_reset"} && $response->{"ddc_1d_lut"} && ($response->{"ddc_reset_verified"} || $unverifiable));
    $last_message="LG DDC reset did not verify the 1D LUT baseline";
   } else {
    $last_message=(ref($response) eq "HASH") ? ($response->{"message"}||$last_message) : $last_message;
