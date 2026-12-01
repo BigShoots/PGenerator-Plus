@@ -650,7 +650,7 @@ async function syncRemoteConfig(){
  }
 }
 
-function setVal(id,v){const el=document.getElementById(id);if(el)el.value=v;}
+function setVal(id,v){const el=document.getElementById(id);if(el)el.value=v;if(id==='max_bpc')uiUpdateQuantRangeLabels();}
 function getVal(id){const el=document.getElementById(id);return el?el.value:'';}
 // Human-readable label of the currently-selected <option> for a <select> id.
 // Falls back to the raw value if the element/option is missing so this never
@@ -1443,6 +1443,7 @@ function updateDropdowns(){
    setModeSelectValue(firstEnabledModeIdx());
   }
   updateModeSelectLabel();
+  uiUpdateQuantRangeLabels();
   checkSettingsChanged();
   return;
  }
@@ -1483,6 +1484,7 @@ function updateDropdowns(){
  if(validBpc.indexOf(curBpc)<0&&validBpc.length>0){
   bpcSel.value=String(validBpc[0]);
  }
+ uiUpdateQuantRangeLabels();
  checkSettingsChanged();
 }
 
@@ -6328,6 +6330,25 @@ function meterIsLimitedRange(){
  return !meterOutputIsRgb();
 }
 
+// Range option labels follow the Bit Depth: the same Limited/Full choice is
+// 16-235 / 0-255 at 8-bit, 64-940 / 0-1023 at 10-bit and 256-3760 / 0-4095
+// at 12-bit (the 8-bit codes scaled by 4 and 16). Labels only: the stored
+// values stay 0/1/2. Issue #77.
+function uiUpdateQuantRangeLabels(){
+ const sel=document.getElementById('rgb_quant_range');
+ if(!sel) return;
+ const bits=parseInt(getVal('max_bpc')||'8',10);
+ const ranges={8:['16-235','0-255'],10:['64-940','0-1023'],12:['256-3760','0-4095']}[bits]||['16-235','0-255'];
+ const lim=sel.querySelector('option[value="1"]');
+ const full=sel.querySelector('option[value="2"]');
+ if(lim) lim.textContent='Limited ('+ranges[0]+')';
+ if(full) full.textContent='Full ('+ranges[1]+')';
+}
+if(typeof document!=='undefined'){
+ const bindBpcLabels=()=>{const b=document.getElementById('max_bpc');if(b&&!b._pgRangeLabels){b._pgRangeLabels=true;b.addEventListener('change',uiUpdateQuantRangeLabels);uiUpdateQuantRangeLabels();}};
+ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',bindBpcLabels); else bindBpcLabels();
+}
+
 // Quant-range rules for the selected colour format: YCbCr is always
 // Limited on the wire, so the Full option is REMOVED from the dropdown for
 // YCbCr (not merely greyed out) and a Full selection is coerced back to
@@ -6346,6 +6367,7 @@ function uiEnforceQuantRangeForColorFormat(){
  }
  const defOpt=sel.querySelector('option[value="0"]');
  if(defOpt) defOpt.textContent=isYcc?'Default (Limited)':'Default';
+ uiUpdateQuantRangeLabels();
  if(isYcc&&sel.value==='2'){
   sel.value='1';
   try{ sel.dispatchEvent(new Event('change',{bubbles:true})); }catch(e){}
