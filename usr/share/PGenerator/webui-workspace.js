@@ -6398,9 +6398,12 @@ async function meterAutoCalRunPreflightReset(){
   meterAutoCalPreflightLgGeneration=null;
   meterActionPending=false;
   if(meterAutoCalStopRequested){
-   meterAutoCalSetOverlay(false,null);
+   // Cancel in a wizard dialog: run the same full stop as the Stop button,
+   // so the backend workers and any meter series end and the Full Auto Cal
+   // state clears. Hiding the overlay alone left the series running and the
+   // Calibration workspace's Stop as the only way out.
    meterAutoCalRunning=false;
-   toast('LG Auto Cal stopped');
+   await meterStopAutoCal();
   }else{
    resetErrorMessage=(e&&e.message)?e.message:'Unable to reset LG picture mode';
    meterAutoCalRunning=true;
@@ -10602,9 +10605,12 @@ async function meterAutoCalAcceptDisclaimer(){
   meterAutoCalLuminanceSetupActive=false;
   meterActionPending=false;
   if(meterAutoCalStopRequested){
-   meterAutoCalSetOverlay(false,null);
+   // Cancel in a wizard dialog: run the same full stop as the Stop button,
+   // so the backend workers and any meter series end and the Full Auto Cal
+   // state clears. Hiding the overlay alone left the series running and the
+   // Calibration workspace's Stop as the only way out.
    meterAutoCalRunning=false;
-   toast('LG Auto Cal stopped');
+   await meterStopAutoCal();
   }else{
    const message=(e&&e.message)?e.message:'Unable to start meter session';
    meterAutoCalPhase='disclaimer';
