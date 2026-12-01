@@ -235,6 +235,8 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
    offsets the FIRST line and every wrapped line falls back to the container
    edge, which is the ragged hanging indent the hints used to show. */
 .fac-option-hint{display:block;margin:5px 0 0 24px;font-size:.72rem;color:var(--text2);line-height:1.5}
+.fac-option-main .fac-option-text{flex:1 1 0;min-width:0}
+#meterFullAutoCalContinueBtn:disabled{opacity:.45;cursor:not-allowed}
 .fac-option-controls{margin:7px 0 0 24px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .fac-option-controls select{min-width:230px}
 .fac-option-controls select{background:#080a11;border:1px solid var(--border);border-radius:4px;color:var(--text);padding:6px 8px}

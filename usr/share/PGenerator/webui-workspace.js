@@ -8128,18 +8128,133 @@ function meterFullAutoCalTransitionBusy(response){
  return /already running|operation already in progress|finishing (?:tv and pattern )?cleanup/i.test(String(message||''));
 }
 
+// Full Auto Cal writes every result (1D LUT, white balance, 3D LUT) into ONE
+// picture mode, named in each calibration command. A set that cannot report
+// its own mode (webOS <= 6: 2016-2021, e.g. CX and C1) gives PGenerator+ no
+// way to see that the TV is showing a different mode, so the run "succeeds"
+// into a mode nobody is watching and nothing changes on screen (issue #57).
+// Returns true/false when known, null when the TV has not been classified.
+function meterFullAutoCalPictureModeReportable(){
+ const readable=(typeof lgDisplayControlSnapshot!=='undefined'&&lgDisplayControlSnapshot&&lgDisplayControlSnapshot.generation_profile)
+  ? lgDisplayControlSnapshot.generation_profile.picturemode_readable : undefined;
+ if(typeof readable==='boolean') return readable;
+ const state=window.lgStatusState||{};
+ const model=String(state.modelName||state.model_name||state.displayName||'').toUpperCase();
+ // Same retail-suffix years the helper uses (pgenerator-lg): 6..9, X, 1.
+ if(/OLED\d*[A-Z](?:6|7|8|9|X|1)(?!\d)/.test(model)) return false;
+ if(/OLED\d*[A-Z](?:2|3|4|5)(?!\d)/.test(model)) return true;
+ return null;
+}
+
+function meterFullAutoCalPictureModeRender(){
+ const select=document.getElementById('meterFullAutoCalPictureMode');
+ if(!select) return;
+ const signal=(typeof lgSignalModeKey==='function')?lgSignalModeKey():'sdr';
+ const current=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
+ const options=(typeof lgPictureModeOptions==='function')?lgPictureModeOptions(signal,current)
+  :((typeof lgPictureModesForSignal==='function')?lgPictureModesForSignal(signal):[]);
+ select.textContent='';
+ const blank=document.createElement('option');
+ blank.value='';
+ blank.textContent='Select mode';
+ select.appendChild(blank);
+ options.forEach(item=>{
+  const opt=document.createElement('option');
+  opt.value=item[0];
+  opt.textContent=item[1];
+  select.appendChild(opt);
+ });
+ select.value=(current&&options.some(item=>item[0]===current))?current:'';
+ select.disabled=(typeof lgPictureModePending!=='undefined'&&lgPictureModePending);
+ const reportable=meterFullAutoCalPictureModeReportable();
+ const label=select.value?((typeof lgPictureModeLabel==='function')?lgPictureModeLabel(select.value):select.value):'';
+ const hint=document.getElementById('meterFullAutoCalPictureModeHint');
+ if(hint){
+  hint.textContent=reportable===true
+   ? 'The calibration is saved into this picture mode. PGenerator+ reads the TV\'s mode before the reset and stops if it is different.'
+   : 'The calibration is saved into this picture mode. This TV cannot report which mode it is in, so set the same mode on the TV with the remote.';
+ }
+ const confirmRow=document.getElementById('meterFullAutoCalPictureModeConfirmRow');
+ const confirm=document.getElementById('meterFullAutoCalPictureModeConfirm');
+ const confirmText=document.getElementById('meterFullAutoCalPictureModeConfirmText');
+ const confirmHint=document.getElementById('meterFullAutoCalPictureModeConfirmHint');
+ const needConfirm=reportable!==true;
+ if(confirmRow) confirmRow.style.display=needConfirm?'':'none';
+ if(confirm) confirm.checked=false;
+ if(confirmText) confirmText.textContent=label
+  ? 'I checked the TV: it is in '+label+' (Settings → Picture → Picture Mode)'
+  : 'Select the picture mode first';
+ if(confirmHint) confirmHint.textContent=label
+  ? 'If the TV is in any other picture mode, the calibration is written to '+label+' and will not change what you see.'
+  : '';
+ meterFullAutoCalPictureModeSyncUi();
+}
+
+function meterFullAutoCalPictureModeConfirmed(){
+ const opts=meterFullAutoCalConfirmOptions||{};
+ if(!opts.showPictureModeChoice) return true;
+ const select=document.getElementById('meterFullAutoCalPictureMode');
+ if(!select||!select.value||select.disabled) return false;
+ if(meterFullAutoCalPictureModeReportable()===true) return true;
+ const confirm=document.getElementById('meterFullAutoCalPictureModeConfirm');
+ return !!(confirm&&confirm.checked);
+}
+
+function meterFullAutoCalPictureModeSyncUi(){
+ const opts=meterFullAutoCalConfirmOptions||{};
+ const continueBtn=document.getElementById('meterFullAutoCalContinueBtn');
+ const confirm=document.getElementById('meterFullAutoCalPictureModeConfirm');
+ const select=document.getElementById('meterFullAutoCalPictureMode');
+ if(confirm) confirm.disabled=!(select&&select.value);
+ if(!continueBtn||!opts.showPictureModeChoice) return;
+ const ok=meterFullAutoCalPictureModeConfirmed();
+ continueBtn.disabled=!ok;
+ continueBtn.title=ok?'':(!(select&&select.value)?'Select the picture mode to calibrate':'Confirm the TV is in the selected picture mode');
+}
+
+// The wizard's selector drives the LG card's picture-mode control, so the
+// Full Auto Cal target and the card can never disagree. lgSetPictureMode()
+// switches a 2022+ set (verified by readback) and, on an older set, records
+// the target and tells the operator to change the TV with the remote.
+async function meterFullAutoCalPictureModeChanged(){
+ const select=document.getElementById('meterFullAutoCalPictureMode');
+ const card=document.getElementById('lgPictureMode');
+ if(!select||!select.value||!card||typeof lgSetPictureMode!=='function'){meterFullAutoCalPictureModeSyncUi();return;}
+ const value=select.value;
+ if(card.value!==value){
+  if(!Array.from(card.options||[]).some(o=>o.value===value)&&typeof lgPopulatePictureModeSelect==='function') lgPopulatePictureModeSelect(value);
+  card.value=value;
+ }
+ select.disabled=true;
+ meterFullAutoCalPictureModeSyncUi();
+ try{ await lgSetPictureMode(); }
+ finally{
+  select.disabled=false;
+  meterFullAutoCalPictureModeRender();
+ }
+}
+
 function meterFullAutoCalResolveConfirm(accepted){
  const resolver=meterFullAutoCalConfirmResolver;
  const opts=meterFullAutoCalConfirmOptions||{};
+ if(accepted&&opts.showPictureModeChoice&&!meterFullAutoCalPictureModeConfirmed()){
+  meterFullAutoCalPictureModeSyncUi();
+  toast('Select the picture mode and confirm the TV is in it before continuing',true);
+  return;
+ }
  let result=accepted;
  // Always build a structured result when the dialog carried choices. Profiling
  // used to be nested under showPostCalTouchupChoice only — easy to drop — and
  // a bare `true` then fell through start3d to method=matrix via
  // meterFullAutoCalMethodValue().
  if(accepted){
-  const needObj=!!(opts.showPostCalTouchupChoice||opts.showProfilingChoice||opts.showShadowFixChoice||opts.showDarkDetailChoice);
+  const needObj=!!(opts.showPostCalTouchupChoice||opts.showProfilingChoice||opts.showShadowFixChoice||opts.showDarkDetailChoice||opts.showPictureModeChoice);
   if(needObj){
    result={accepted:true};
+   if(opts.showPictureModeChoice){
+    result.pictureMode=(document.getElementById('meterFullAutoCalPictureMode')||{}).value||'';
+    result.pictureModeReportable=meterFullAutoCalPictureModeReportable();
+   }
    if(opts.showPostCalTouchupChoice){
     result.postCommitPolishEnabled=meterFullAutoCalPostCommitPolishChoiceValue();
    }
@@ -8163,10 +8278,14 @@ function meterFullAutoCalResolveConfirm(accepted){
  const overlay=document.getElementById('meterAutoCalOverlay');
  if(overlay) overlay.setAttribute('aria-hidden','true');
  document.body.classList.remove('meter-autocal-active');
- ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
+ ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
   const el=document.getElementById(id);
   if(el) el.style.display='none';
  });
+ {
+  const continueBtn=document.getElementById('meterFullAutoCalContinueBtn');
+  if(continueBtn){continueBtn.disabled=false;continueBtn.title='';}
+ }
  const text=document.getElementById('meterAutoCalStatusText');
  if(text) text.textContent='Preparing...';
  if(resolver) resolver(result);
@@ -8293,6 +8412,15 @@ function meterFullAutoCalConfirmDialog(options){
  if(continueBtn){
   continueBtn.style.display='';
   continueBtn.textContent=opts.continueText;
+  continueBtn.disabled=false;
+  continueBtn.title='';
+ }
+ {
+  const pictureBlock=document.getElementById('meterFullAutoCalPictureModeBlock');
+  if(pictureBlock){
+   pictureBlock.style.display=opts.showPictureModeChoice?'':'none';
+   if(opts.showPictureModeChoice) meterFullAutoCalPictureModeRender();
+  }
  }
  document.body.classList.add('meter-autocal-active');
  if(overlay) overlay.setAttribute('aria-hidden','false');
@@ -8790,7 +8918,7 @@ async function meterStartFullAutoCal(){
  const dvSignal=(String(getVal('signal_mode')||'').toLowerCase()==='dv');
  // HDR: Calman only supports matrix 3D LUT — restore old wizard (no type picker).
  const hdrMatrixOnly=(signalMode==='hdr10');
-	 const accepted=await meterFullAutoCalConfirmDialog({showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
+	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 		 const postCommitPolishEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'postCommitPolishEnabled'))
 		  ? accepted.postCommitPolishEnabled===true

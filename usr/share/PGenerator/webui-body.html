@@ -2138,6 +2138,23 @@ __PG_AUTOMATION_CARD__
 		     <li>Optional cleanup, after the 3D LUT so the first greyscale pass stays fast.</li>
 		    </ol>
 		   </div>
+		   <div class="fac-options" id="meterFullAutoCalPictureModeBlock" style="display:none">
+		    <div class="fac-options-title">Picture mode</div>
+		    <div class="fac-option">
+		     <span class="fac-option-main">Calibrate into</span>
+		     <span class="fac-option-controls">
+		      <select id="meterFullAutoCalPictureMode" onchange="meterFullAutoCalPictureModeChanged()"></select>
+		     </span>
+		     <span class="fac-option-hint" id="meterFullAutoCalPictureModeHint"></span>
+		    </div>
+		    <label id="meterFullAutoCalPictureModeConfirmRow" class="fac-option" style="display:none">
+		     <span class="fac-option-main">
+		      <input type="checkbox" id="meterFullAutoCalPictureModeConfirm" onchange="meterFullAutoCalPictureModeSyncUi()">
+		      <span id="meterFullAutoCalPictureModeConfirmText" class="fac-option-text">The TV is set to this picture mode</span>
+		     </span>
+		     <span class="fac-option-hint" id="meterFullAutoCalPictureModeConfirmHint"></span>
+		    </label>
+		   </div>
 		   <div class="fac-options" id="meterFullAutoCalOptionsBlock">
 		    <div class="fac-options-title">Options</div>
 		    <label id="meterFullAutoCalDarkDetailRow" class="fac-option" style="display:none">
