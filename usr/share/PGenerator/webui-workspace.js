@@ -4753,6 +4753,7 @@ async function meterAutoCalApplyPanelLightValue(value,skipMeterStop){
   await meterAutoCalLoadPanelLightValue(false,true);
   const candidates=meterAutoCalPanelLight.candidates&&meterAutoCalPanelLight.candidates.length?meterAutoCalPanelLight.candidates:meterAutoCalPanelLightCandidates();
   const startIndex=Math.max(0,candidates.findIndex(item=>item.key===meterAutoCalPanelLight.key));
+  let writeError='';
   for(let offset=0;offset<candidates.length;offset++){
    const item=candidates[(startIndex+offset)%candidates.length];
    let current=(item.key===meterAutoCalPanelLight.key)?Number(meterAutoCalPanelLight.value):NaN;
@@ -4774,9 +4775,20 @@ async function meterAutoCalApplyPanelLightValue(value,skipMeterStop){
     meterAutoCalPanelLight.value=readback;
     return;
 	   }catch(e){
-    if(offset===candidates.length-1) meterAutoCalPanelLightOverlayMessage((e&&e.message)||'Unable to adjust display panel light',true);
+    writeError=(e&&e.message)||'Unable to adjust display panel light';
 	   }
 	  }
+ // A control that was found and read but refused the write (or kept its old
+ // value) must say so: falling through to "did not expose" hid the reason.
+ if(writeError){
+  // A TV that cannot report its picture mode (2016-2021) writes into the mode
+  // PGenerator+ names; if the TV shows another mode, the value on screen
+  // never changes and the read-back disagrees.
+  const unreportable=(typeof meterFullAutoCalPictureModeReportable==='function')&&meterFullAutoCalPictureModeReportable()!==true;
+  const mode=(typeof lgPictureModeLabel==='function'&&typeof meterLgPictureModeValue==='function')?lgPictureModeLabel(meterLgPictureModeValue()):'';
+  meterAutoCalPanelLightOverlayMessage(writeError+(unreportable&&mode?(' This TV cannot report its picture mode: check that it is in '+mode+' on this HDMI input.'):''),true);
+  return;
+ }
  meterAutoCalPanelLightOverlayMessage(meterAutoCalIsOledPanel()
   ? 'This LG TV did not expose an OLED pixel brightness control.'
   : 'This LG TV did not expose a Backlight control.',true);
