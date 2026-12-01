@@ -10724,6 +10724,9 @@ function meterBalanceTargetRow(reading,ire){
    &&!(typeof meterGreyscaleCustomTargetActive==='function'&&meterGreyscaleCustomTargetActive())
    &&reading&&reading.target_Yn!=null){
    row.target_Yn=Number(reading.target_Yn);
+   // Marks a target the AutoCal worker computed for this reading's emitted
+   // code (annotate_reading_target): the chart must use it as is.
+   if(reading.target_luminance!=null&&Number(reading.autocal_white_y)>0) row.autocal_target=true;
   }
  }catch(e){}
  return row;
@@ -11706,6 +11709,18 @@ function meterGreyTargetNormalizedEotfValue(ire,Lw,Lb,code){
 
 function meterGreyTargetLuminanceForChartPoint(signal,Lw,Lb,point){
 		const row=point||{};
+		// A reading the LG AutoCal worker annotated carries the exact target it
+		// calibrated the step to, computed from the code actually emitted and
+		// relative to the peak code (meter_lg_autocal.pl annotate_reading_target).
+		// The SDR26 branch below rebuilds a target from the nominal stimulus,
+		// which for 8-bit ladder codes in a YCbCr Limited container (55% = code
+		// 544 = 54.8%) is up to 2% brighter above 50%: every upper step then
+		// plotted as dim and RGB balance dropped all three channels together.
+		if(row&&(row.autocal_target||(row.target_luminance!=null&&Number(row.autocal_white_y)>0))&&row.target_Yn!=null
+		   &&typeof meterGreyscaleTargetYFromYn==='function'){
+		 const workerY=meterGreyscaleTargetYFromYn(row.target_Yn,Lw,Lb||0);
+		 if(Number.isFinite(workerY)&&workerY>=0) return workerY;
+		}
 		// SDR26 1D-DPG autocal series rows (both the discrete step rows AND the
 		// dense-curve interpolated mid points): derive the chart target from
 		// the step's stimulus through targetEotf using the active Target Gamma
