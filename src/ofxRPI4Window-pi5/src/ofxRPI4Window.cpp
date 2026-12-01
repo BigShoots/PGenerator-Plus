@@ -1132,6 +1132,22 @@ ofxRPI4Window::find_device(void)
 		fd = open(device->nodes[DRM_NODE_PRIMARY], O_RDWR | O_CLOEXEC);
 		if (fd < 0)
 			continue;
+		/* The v3d GPU also has a primary node but no KMS resources. Its
+		 * enumeration order against vc4 varies between boots (seen on a
+		 * Pi 400 under Bookworm), and opening it first left the renderer
+		 * with no connectors. Only accept a device that can drive a display. */
+		{
+			drmModeResPtr kms = drmModeGetResources(fd);
+			bool has_display = kms && kms->count_connectors > 0 && kms->count_crtcs > 0;
+			if (kms)
+				drmModeFreeResources(kms);
+			if (!has_display) {
+				ofLog() << "DRM: skipping " << device->nodes[DRM_NODE_PRIMARY] << " (no display resources)";
+				::close(fd);
+				fd = -1;
+				continue;
+			}
+		}
 		ofLog() << "DRM: opened device: " << device->nodes[DRM_NODE_PRIMARY];	
 		print_device_info(devices[0], 0, false);
 	
