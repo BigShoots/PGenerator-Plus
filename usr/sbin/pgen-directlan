@@ -1,0 +1,100 @@
+#!/bin/bash
+#
+# DirectLan on Bookworm: a PC plugged straight into the Pi's Ethernet port.
+#
+# BiasiLinux did this from a dhcpcd hook (usr/lib/dhcpcd-hooks/
+# 99-PGeneratorDirectLan.conf). Bookworm has no dhcpcd: NetworkManager owns
+# eth0, gets no lease on a direct cable and leaves eth0 without an address,
+# so the hook never ran and a directly connected PC could not reach the Pi.
+#
+# This watcher keeps the same contract:
+#  - eth0 has carrier but no routable IPv4 for $GRACE seconds -> create the
+#    DirectLan ipvlan on eth0 with 10.10.13.1/24, where dnsmasq hands out
+#    10.10.13.10-140 (/etc/dnsmasq.d/pgenerator-directlan.conf). DirectLan
+#    also carries 169.254.13.1/16, because Windows retries DHCP only every
+#    5 minutes after it fell back to a link-local address: the PC can reach
+#    the Pi there at once.
+#  - eth0 gets a real address (it is on a LAN) or loses carrier -> remove
+#    DirectLan, so its DHCP server never answers clients on a real network.
+#
+IFACE="${PGEN_DIRECTLAN_IF:-eth0}"
+DEV="DirectLan"
+DIRECT_NET="10.10.13"
+LINKLOCAL="169.254.13.1/16"
+GRACE="${PGEN_DIRECTLAN_GRACE:-12}"
+POLL=2
+DNSMASQ_CONF="/etc/dnsmasq.d/pgenerator-directlan.conf"
+[ -f /etc/default/rcPGenerator ] && . /etc/default/rcPGenerator
+
+log() { logger -t pgen-directlan -- "$*" 2>/dev/null; }
+
+carrier_up() { [ "$(cat /sys/class/net/$IFACE/carrier 2>/dev/null)" = "1" ]; }
+
+# A routable IPv4 address on eth0 means a real network is attached.
+eth_has_real_addr() {
+ ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | grep -qv '^169\.254\.'
+}
+
+directlan_up() { ip link show "$DEV" >/dev/null 2>&1; }
+
+write_dnsmasq_conf() {
+ local mac want
+ mac=$(cat /sys/class/net/$IFACE/address 2>/dev/null)
+ # Empty router and DNS options: the PC keeps its own internet route and
+ # resolver. The Pi's own NetworkManager DHCP requests leave eth0 with the
+ # same MAC as DirectLan, so that MAC is never given a lease.
+ want=$(printf '%s\n' \
+  "interface=$DEV" \
+  "bind-dynamic" \
+  "dhcp-range=set:directlan,$DIRECT_NET.10,$DIRECT_NET.140,255.255.255.0,12h" \
+  "dhcp-option=tag:directlan,option:router" \
+  "dhcp-option=tag:directlan,option:dns-server" \
+  "dhcp-host=$mac,ignore")
+ [ "$(cat "$DNSMASQ_CONF" 2>/dev/null)" = "$want" ] && return 0
+ mkdir -p /etc/dnsmasq.d
+ printf '%s\n' "$want" > "$DNSMASQ_CONF"
+}
+
+restart_dnsmasq() {
+ systemctl restart dnsmasq >/dev/null 2>&1 || /etc/init.d/dnsmasq restart >/dev/null 2>&1
+}
+
+bring_up() {
+ ip link add "$DEV" link "$IFACE" type ipvlan mode l2 2>/dev/null || return 1
+ ip addr add "$DIRECT_NET.1/24" dev "$DEV"
+ ip addr add "$LINKLOCAL" dev "$DEV"
+ ip link set "$DEV" up
+ # A link-local default route on eth0 would capture the Pi's own traffic.
+ ip route show default dev "$IFACE" 2>/dev/null | grep -q ' via 169\.254\.' && ip route del default dev "$IFACE" 2>/dev/null
+ write_dnsmasq_conf
+ # bind-dynamic picks up the new interface, but dnsmasq only learns a new
+ # dhcp-range on (re)start.
+ restart_dnsmasq
+ log "direct connection on $IFACE: $DEV up at $DIRECT_NET.1 and ${LINKLOCAL%/*}"
+}
+
+tear_down() {
+ directlan_up || return 0
+ ip link del "$DEV" 2>/dev/null
+ log "$DEV removed ($1)"
+}
+
+trap 'tear_down "service stopped"; exit 0' TERM INT
+
+tear_down "startup"
+since=0
+while :; do
+ if ! carrier_up; then
+  since=0
+  tear_down "no carrier on $IFACE"
+ elif eth_has_real_addr; then
+  since=0
+  tear_down "$IFACE has a LAN address"
+ elif ! directlan_up; then
+  [ "$since" = 0 ] && since=$(date +%s)
+  if [ $(( $(date +%s) - since )) -ge "$GRACE" ]; then
+   bring_up || log "could not create $DEV on $IFACE"
+  fi
+ fi
+ sleep "$POLL"
+done
