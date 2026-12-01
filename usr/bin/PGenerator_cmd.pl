@@ -1647,7 +1647,8 @@ sub bt_set_powered (@) {
 
 sub bt_set_name (@) {
  my $name=$ARGV[1];
- $name=~s/[^a-zA-Z0-9_ -]//g;
+ # "+" is allowed: the default Bluetooth name is PGenerator+.
+ $name=~s/[^a-zA-Z0-9_ +-]//g;
  if($name ne "") {
   &pgen_system_quiet($hciconfig,$hci_interface,"name",$name) if(defined $hciconfig && &pgen_cmd_exists($hciconfig));
   &pgen_system_quiet($bluetoothctl,"system-alias",$name) if(defined $bluetoothctl && &pgen_cmd_exists($bluetoothctl));

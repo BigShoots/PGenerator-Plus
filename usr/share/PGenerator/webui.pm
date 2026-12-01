@@ -12610,7 +12610,7 @@ sub webui_bluetooth_bool_control (@) {
 sub webui_bluetooth_set_name (@) {
  my $body=shift;
  my ($name)=$body=~/"name"\s*:\s*"([^"]*)"/;
- $name=~s/[^a-zA-Z0-9_ -]//g if(defined $name);
+ $name=~s/[^a-zA-Z0-9_ +-]//g if(defined $name);
  return '{"status":"error","message":"Name required"}' if(!defined $name || $name eq "");
  my $raw=&sudo("BT_SET_NAME",$name);
  chomp($raw);

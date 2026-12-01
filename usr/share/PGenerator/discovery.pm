@@ -25,7 +25,8 @@ sub discovery_name (@) {
  chomp($hostname);
  $hostname=~s/^\s+|\s+$//g;
  my $name=$hostname;
- $name=$version_plus if($name eq "" || lc($name) eq "pgenerator");
+ # PGenerator-Plus is the Bookworm hostname ("+" is not valid in one).
+ $name=$version_plus if($name eq "" || lc($name) eq "pgenerator" || lc($name) eq "pgenerator-plus");
  return substr($name,0,24);
 }
 
