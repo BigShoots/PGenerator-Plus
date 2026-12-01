@@ -233,8 +233,37 @@ ensure_valid_clock() {
 # failed, while ping to github.com still worked.
 FETCH_ERROR_FILE="${TMPDIR:-/tmp}/pgenerator-update-fetch.err"
 get_latest_release() {
+ local out
  ensure_valid_clock >/dev/null 2>&1 || true
- curl $CURL_OPTS -S -H "$GITHUB_ACCEPT" -H "$GITHUB_UA" "$GITHUB_API" 2>"$FETCH_ERROR_FILE" || true
+ out=$(curl $CURL_OPTS -S -H "$GITHUB_ACCEPT" -H "$GITHUB_UA" "$GITHUB_API" 2>"$FETCH_ERROR_FILE" || true)
+ # A clock that is wrong but not obviously so (e.g. months behind after the
+ # Pi was off, with NTP blocked or not yet synced) makes GitHub's
+ # certificate "not yet valid"/"expired". Set the clock and retry once;
+ # the retry still verifies the certificate.
+ if [ -z "$out" ] && grep -qiE 'certificate is not yet valid|certificate has expired' "$FETCH_ERROR_FILE" 2>/dev/null; then
+  log_msg "GitHub TLS failed with the clock at $(date -u '+%Y-%m-%d %H:%M UTC'); setting the clock" >/dev/null
+  if sync_clock || http_date_sync; then
+   log_msg "System clock set: $(date -u '+%Y-%m-%d %H:%M:%S UTC')" >/dev/null
+   out=$(curl $CURL_OPTS -S -H "$GITHUB_ACCEPT" -H "$GITHUB_UA" "$GITHUB_API" 2>"$FETCH_ERROR_FILE" || true)
+  fi
+ fi
+ printf '%s' "$out"
+}
+
+# Time from the Date header of GitHub's API, read without certificate
+# checks (a wrong clock is exactly what fails them). Needs no NTP (UDP 123
+# is blocked on some networks, and the Bookworm image has no ntpdate/sntp).
+# Only the clock comes from this reply; the release request that follows
+# and every download still verify the certificate. (GitHub's plain-HTTP
+# redirect carries no Date header.)
+http_date_sync() {
+ local d
+ d=$(curl -skI --connect-timeout 5 --max-time 10 https://api.github.com 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: *//p' | head -n 1)
+ [ -n "$d" ] || return 1
+ [ "$(date -u -d "$d" +%Y 2>/dev/null || echo 0)" -ge 2024 ] || return 1
+ date -u -s "$d" >/dev/null 2>&1 || return 1
+ command -v fake-hwclock >/dev/null 2>&1 && fake-hwclock save >/dev/null 2>&1
+ return 0
 }
 
 # "Cannot reach GitHub", plus curl's reason and the clock when they help.
