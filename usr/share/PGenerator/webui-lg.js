@@ -998,12 +998,10 @@ function lgDismissDetectedPrompt(){
 	  if(result&&result.status!=='running') break;
 	  await new Promise(resolve=>setTimeout(resolve,600));
 	 }
-	 if(result&&Array.isArray(result.devices)&&result.devices.length){
-	  lgRenderScanResults(result);
-	  // The scan updates auto-detection metadata. Refreshing normal LG status
-	  // invokes the existing new-TV pairing prompt when appropriate.
-	  await loadLgStatus(true);
-	 }
+	 if(result&&Array.isArray(result.devices)&&result.devices.length) lgRenderScanResults(result);
+	 // The startup thread also reads the CEC bus, so refresh LG status even
+	 // when the network scan found nothing: an LG TV on HDMI still prompts.
+	 await loadLgStatus(true);
 	}
 
 	async function lgScanTvs(force){
@@ -1079,14 +1077,39 @@ function lgMaybeShowDetectedPrompt(r){
  if(!modal||!text) return;
  const name=r.model_name||r.stored_name||r.cec_tv_name||(r.auto_ip?'LG WebOS TV':r.cec_osd_name)||'LG TV';
  const loc=r.phys_addr?(' on HDMI '+r.phys_addr):'';
- const ip=r.auto_ip||r.stored_ip||r.manual_ip||'';
+ const ip=r.auto_ip||r.cec_match_ip||r.stored_ip||r.manual_ip||'';
  text.textContent=name+' detected'+loc+(ip?(' at '+ip):'')+'. Choose a TV from the scan or enter its IP.';
  if(button) button.textContent=(r.client_key_present||r.paired)?'Connect':'Pair With PIN';
  window.lgStatusState.promptKey=key;
  modal.style.display='flex';
  lgDetectedPromptShown=true;
  lgMarkDetectedPromptHandled(key);
- lgLoadSavedTvs();
+ // Keep the startup scan's list when it is already in the prompt; the
+ // saved-pairings list would replace it with saved TVs only.
+ const select=document.getElementById('lgPromptDeviceList');
+ const hasList=!!(select&&Array.from(select.options||[]).some(o=>o.value));
+ const preselect=()=>lgPromptPreselectIp(r.cec_match_ip||r.auto_ip||'',name,!!r.cec_match_ip);
+ if(hasList) preselect();
+ else lgLoadSavedTvs().then(preselect,preselect);
+}
+
+// Select the TV that CEC/mDNS identified in the prompt list, adding it
+// when the list does not have it yet.
+function lgPromptPreselectIp(ip,name,fromCec){
+ if(!ip||!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return;
+ const select=document.getElementById('lgPromptDeviceList');
+ if(!select) return;
+ let option=Array.from(select.options||[]).find(o=>o.value===ip);
+ if(!option){
+  Array.from(select.options||[]).forEach(o=>{if(!o.value) o.remove();});
+  option=document.createElement('option');
+  option.value=ip;
+  option.textContent=(name||'LG WebOS TV')+' ('+ip+')';
+  select.insertBefore(option,select.firstChild);
+ }
+ select.value=ip;
+ const status=document.getElementById('lgConnectScanStatus');
+ if(status&&fromCec) status.textContent='The TV on HDMI is selected. Click Pair With PIN, or pick another TV.';
 }
 
 function lgSchedulePictureModeRefresh(force){

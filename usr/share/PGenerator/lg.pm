@@ -697,6 +697,11 @@ sub lg_tv_off_gate (@) {
 
 sub lg_detect_from_cec (@) {
  my $cec=shift;
+ # The reliable signal is the TV's CEC vendor ID, read by a bus scan. The
+ # osd_name in $cec is OUR adapter's name ("PGenerator"), so the name test
+ # below only matters for odd setups that rename it.
+ my $lg=&lg_cec_lg_device();
+ return 1 if(ref($lg) eq "HASH" && %{$lg});
  return 0 if(ref($cec) ne "HASH");
  my $osd_name=lc($cec->{"osd_name"}||"");
  return 1 if($osd_name =~ /\blg\b/);
@@ -728,8 +733,134 @@ sub lg_clean_cec_name (@) {
  return $name;
 }
 
+# CEC bus scan cache. pgcec scan-json (pgenerator-cec-scan underneath) polls
+# every logical address and returns each device's OSD name, physical address,
+# vendor ID and power state, e.g. an LG C2 reports addr 0, vendor 0x00e091,
+# osd "OLED65C2PU". A scan takes about a second, so status requests only read
+# the cache; the startup scan thread fills it, and status requests refresh it
+# in the background when it is missing or old.
+$LG_CEC_LG_CACHE_FILE="/tmp/pgenerator-cec-lg.json";
+$LG_CEC_LG_CACHE_MAX_AGE=600;
+$LG_CEC_LG_REFRESH_INTERVAL=120;
+
+sub lg_cec_scan_command (@) {
+ return "/usr/bin/pgcec scan-json" if(-x "/usr/bin/pgcec");
+ return "/usr/sbin/pgenerator-cec-scan" if(-x "/usr/sbin/pgenerator-cec-scan");
+ return "";
+}
+
+sub lg_cec_scan_possible (@) {
+ return 0 if(!-e "/dev/cec0" && !-e "/dev/cec1");
+ return 0 if(&lg_cec_scan_command() eq "");
+ # Keep the CEC bus quiet while a calibration or meter run is in flight.
+ return 0 if(&lg_calibration_run_active());
+ return 0 if(defined(&webui_hdmi_connected) && !&webui_hdmi_connected());
+ return 1;
+}
+
+# Synchronous scan; only for background threads (it blocks ~1-2s).
+sub lg_cec_scan_refresh (@) {
+ return 0 if(!&lg_cec_scan_possible());
+ my $file=$LG_CEC_LG_CACHE_FILE;
+ if(open(my $fh,">",$file.".attempt")) { close($fh); }
+ my $cmd=&lg_cec_scan_command();
+ my $json=`timeout 12 $cmd 2>/dev/null`;
+ return 0 if(!defined($json) || $json !~ /^\s*\{/);
+ my $decoded=eval { JSON::PP::decode_json($json) };
+ return 0 if(ref($decoded) ne "HASH" || ref($decoded->{"devices"}) ne "ARRAY");
+ my $tmp=$file.".".$$.".".(eval { threads->tid() } || 0);
+ if(open(my $fh,">",$tmp)) {
+  print $fh $json;
+  close($fh);
+  rename($tmp,$file);
+ }
+ return 1;
+}
+
+# Non-blocking refresh for request handlers: at most one attempt per
+# $LG_CEC_LG_REFRESH_INTERVAL, run as a detached shell job.
+sub lg_cec_scan_refresh_async (@) {
+ my $file=$LG_CEC_LG_CACHE_FILE;
+ my $stamp=$file.".attempt";
+ if(-f $stamp) {
+  my $age=time()-((stat($stamp))[9]||0);
+  return 0 if($age >= 0 && $age < $LG_CEC_LG_REFRESH_INTERVAL);
+ }
+ if(-f $file) {
+  my $age=time()-((stat($file))[9]||0);
+  return 0 if($age >= 0 && $age < $LG_CEC_LG_REFRESH_INTERVAL);
+ }
+ return 0 if(!&lg_cec_scan_possible());
+ if(open(my $fh,">",$stamp)) { close($fh); }
+ my $cmd=&lg_cec_scan_command();
+ my $tmp="$file.async";
+ system("(timeout 12 $cmd > $tmp 2>/dev/null; if head -c 1 $tmp 2>/dev/null | grep -q '{'; then mv -f $tmp $file; else rm -f $tmp; fi) >/dev/null 2>&1 </dev/null &");
+ return 1;
+}
+
+# The TV (logical address 0) from the newest CEC scan, when its vendor ID is
+# LG. Also reads the WebUI CEC card's scan cache. Returns {} otherwise.
 sub lg_cec_lg_device (@) {
- return {};
+ return {} if(defined(&webui_hdmi_connected) && !&webui_hdmi_connected());
+ my @found=();
+ foreach my $file ($LG_CEC_LG_CACHE_FILE,"/tmp/pgenerator-cec-scan.json") {
+  next if(!-f $file);
+  my $age=time()-((stat($file))[9]||0);
+  next if($age < 0 || $age > $LG_CEC_LG_CACHE_MAX_AGE);
+  my $raw="";
+  if(open(my $fh,"<",$file)) { local $/; $raw=<$fh>; close($fh); }
+  my $scan=eval { JSON::PP::decode_json($raw) };
+  next if(ref($scan) ne "HASH" || ref($scan->{"devices"}) ne "ARRAY");
+  foreach my $device (@{$scan->{"devices"}}) {
+   next if(ref($device) ne "HASH");
+   my $addr=$device->{"addr"};
+   next if(!defined($addr) || $addr !~ /^\d+$/ || $addr != 0);
+   my $vendor_id=$device->{"vendor_id"}||"";
+   my $vendor=lc($device->{"vendor"}||"");
+   next if(!&lg_cec_vendor_is_lg($vendor_id) && $vendor ne "lg");
+   push(@found,{
+    osd       => &lg_clean_cec_name($device->{"osd"}||""),
+    phys      => $device->{"phys"}||"",
+    vendor    => "LG",
+    vendor_id => "0x00e091",
+    power     => defined($device->{"power"}) ? $device->{"power"} : "",
+    age       => $age,
+   });
+  }
+ }
+ return {} if(!@found);
+ @found=sort { $a->{"age"} <=> $b->{"age"} } @found;
+ return $found[0];
+}
+
+# Pick the scanned network TV that matches the TV on HDMI. CEC names are
+# capped at 14 characters, so "OLED65C2PU" over CEC is "OLED65C2PUA" on the
+# network: match on a shared prefix. With exactly one TV found and nothing
+# to compare, use that one.
+sub lg_cec_match_scan_ip (@) {
+ my $lg=shift;
+ return "" if(ref($lg) ne "HASH" || !%{$lg});
+ my (undef,$result_file)=&lg_startup_scan_paths();
+ return "" if(!-f $result_file);
+ my $raw="";
+ if(open(my $fh,"<",$result_file)) { local $/; $raw=<$fh>; close($fh); }
+ my $scan=eval { JSON::PP::decode_json($raw) };
+ return "" if(ref($scan) ne "HASH" || ref($scan->{"devices"}) ne "ARRAY");
+ my @devices=grep { ref($_) eq "HASH" && &lg_valid_ipv4($_->{"ip"}||"") } @{$scan->{"devices"}};
+ my $osd=uc($lg->{"osd"}||"");
+ $osd=~s/[^A-Z0-9]//g;
+ if(length($osd) >= 6) {
+  foreach my $device (@devices) {
+   foreach my $name ($device->{"model_name"}||"",$device->{"name"}||"") {
+    my $model=uc($name);
+    $model=~s/[^A-Z0-9]//g;
+    next if(length($model) < 6);
+    return $device->{"ip"} if(index($model,$osd) == 0 || index($osd,$model) == 0);
+   }
+  }
+ }
+ return $devices[0]->{"ip"} if(@devices == 1);
+ return "";
 }
 
 sub lg_input_from_cec (@) {
@@ -1255,6 +1386,9 @@ sub lg_startup_scan_worker (@) {
  # Let renderer and USB meter initialization get their first turn before the
  # network sweep begins. This thread never owns the WebUI listening socket.
  sleep(2);
+ # Read the CEC bus first so the status the browser loads next can say an LG
+ # TV is on HDMI even before (or without) finding it on the network.
+ eval { &lg_cec_scan_refresh() };
  my $result=eval { &lg_scan_devices() };
  if(ref($result) ne "HASH") {
   $result={status=>"error",devices=>[],message=>"Automatic LG TV scan failed"};
@@ -1703,8 +1837,17 @@ sub lg_status_data (@) {
  my $cec=&lg_cec_status();
  my $osd_name=$cec->{"osd_name"}||"";
  my $cec_tv_name=($model_name ne "" || $stored_name ne "" || $auto_ip ne "" || $manual_ip ne "" || $stored_ip ne "") ? "LG TV" : "";
- my $cec_tv_vendor="";
- my $detected=&lg_detect_from_cec($cec);
+ my $cec_lg=&lg_cec_lg_device();
+ my $cec_is_lg=(ref($cec_lg) eq "HASH" && %{$cec_lg}) ? 1 : 0;
+ # No pairing yet and no fresh CEC answer: rescan the bus in the
+ # background so a TV plugged in after boot is still picked up.
+ &lg_cec_scan_refresh_async() if(!$cec_is_lg && !$has_saved_tv);
+ my $cec_tv_vendor=$cec_is_lg ? "LG" : "";
+ if($cec_is_lg) {
+  $cec_tv_name=($cec_lg->{"osd"}||"") ne "" ? $cec_lg->{"osd"} : "LG TV";
+ }
+ my $cec_match_ip=($cec_is_lg && !$has_saved_tv) ? &lg_cec_match_scan_ip($cec_lg) : "";
+ my $detected=$cec_is_lg ? 1 : &lg_detect_from_cec($cec);
  my $pin_pending=(ref($pin_state) eq "HASH" && ($pin_state->{"status"}||"") eq "pending") ? 1 : 0;
  my $paired=($client_key ne "" && !$pin_pending) ? 1 : 0;
  my $disconnected=($clients->{"disconnected"} && $paired) ? 1 : 0;
@@ -1738,13 +1881,13 @@ sub lg_status_data (@) {
      $message="LG TV IP is saved. Click Pair With PIN if no saved key is available.";
     } elsif($auto_ip ne "") {
      $message="LG TV was auto-detected from $auto_host at $auto_ip.";
+    } elsif($detected && $cec_match_ip ne "") {
+     $message="$cec_tv_name is connected over HDMI and was found on the network at $cec_match_ip. Click Pair With PIN to connect.";
     } elsif($detected) {
-     $message="CEC currently looks like an LG TV. Enter the TV IP to start WebOS pairing.";
+     my $tv=($cec_is_lg && $cec_tv_name ne "") ? "$cec_tv_name (LG)" : "An LG TV";
+     $message="$tv is connected over HDMI. Choose it from the scan or enter the TV IP to start WebOS pairing.";
   } else {
      $message="Enter the LG TV IP, or let PGenerator try lgwebostv.local on your network.";
-  }
-  if(!$detected && $auto_ip eq "") {
-     $message.=" CEC auto-detection is still limited to the local OSD name until vendor/model data is exposed.";
   }
  }
 
@@ -1752,8 +1895,9 @@ sub lg_status_data (@) {
   status => "ok",
     supported => &lg_json_bool($supported),
   detected => &lg_json_bool($detected || $auto_ip ne ""),
-  detection_limited => ($auto_ip ne "") ? &lg_json_false() : &lg_json_true(),
+  detection_limited => ($auto_ip ne "" || $cec_is_lg) ? &lg_json_false() : &lg_json_true(),
   detection_source => $detection_source,
+  cec_match_ip => $cec_match_ip,
   paired => &lg_json_bool($paired),
   reachable => &lg_json_bool($reachable),
   connect_failed => &lg_json_bool($connect_failed),

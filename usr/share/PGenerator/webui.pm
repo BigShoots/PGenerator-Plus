@@ -12729,7 +12729,11 @@ sub webui_cec_direct_status (@) {
  # pays more than one such query every few seconds.
  my $power_arg=$want_power ? "" : " --no-power";
  my $output=`timeout $timeout $cec_bin status$power_arg 2>/dev/null`;
- if((!defined($output) || $output eq "" || $output !~ /^tv_power:/m) && -x "/usr/sbin/pgenerator-cec") {
+ # A pgcec that cannot read the adapter still prints every field, just
+ # empty (an old Bookworm build did this). An empty driver line means it
+ # learned nothing, so ask pgenerator-cec instead.
+ my $pgcec_blank=(defined($output) && $output =~ /^driver:\s*$/m) ? 1 : 0;
+ if((!defined($output) || $output eq "" || $output !~ /^tv_power:/m || $pgcec_blank) && -x "/usr/sbin/pgenerator-cec") {
   $output=`timeout $timeout /usr/sbin/pgenerator-cec status$power_arg 2>/dev/null`;
  }
  return undef if(!defined($output) || $output eq "");
