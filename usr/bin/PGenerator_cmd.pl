@@ -1565,6 +1565,9 @@ sub bt_set_discoverable (@) {
    system("/usr/bin/bluez-test-adapter discoverable $val");
    print $ok_response;
   } elsif(defined $bluetoothctl && &pgen_cmd_exists($bluetoothctl)) {
+   # BlueZ 5 ends discoverability after DiscoverableTimeout (180 s by
+   # default), after which phones and PCs no longer list the Pi's PAN.
+   &pgen_system_quiet($bluetoothctl,"discoverable-timeout","0") if($val eq "on");
    &pgen_system_quiet($bluetoothctl,"discoverable",$val);
    &pgen_system_quiet($bluetoothctl,"pairable",$val);
    print $ok_response;
@@ -1583,8 +1586,30 @@ sub bt_stop_pan (@) {
   &pgen_system_quiet("/etc/init.d/pand","stop");
  }
  # Kill modern BlueZ NAP helper left running after the radio is powered down.
- system("pkill -f '[b]t-network.*-s nap' >/dev/null 2>&1");
- system("pkill -f '[b]t-network.*nap' >/dev/null 2>&1");
+ &bt_kill_nap_helper();
+}
+
+# bt-network (bluez-tools) ignores SIGTERM, so a TERM alone left the old
+# helper running: the replacement then failed with "AlreadyExists" and
+# exited, and the Pi stopped offering PAN. Escalate to KILL, then release
+# the NAP registration a killed helper or another client may still hold.
+sub bt_kill_nap_helper (@) {
+ system("pkill -TERM -x bt-network >/dev/null 2>&1");
+ for(my $wait=0;$wait<5;$wait++) {
+  last if(`pgrep -x bt-network 2>/dev/null` eq "");
+  select(undef,undef,undef,0.3);
+ }
+ system("pkill -KILL -x bt-network >/dev/null 2>&1") if(`pgrep -x bt-network 2>/dev/null` ne "");
+ &bt_unregister_nap();
+}
+
+sub bt_unregister_nap (@) {
+ return if(!&pgen_cmd_exists("/usr/bin/busctl"));
+ foreach my $adapter (glob("/sys/class/bluetooth/hci*")) {
+  my $name=(split(/\//,$adapter))[-1];
+  next if($name!~/^hci\d+$/);
+  &pgen_system_quiet("/usr/bin/busctl","--system","call","org.bluez","/org/bluez/$name","org.bluez.NetworkServer1","Unregister","s","nap");
+ }
 }
 
 sub bt_set_powered (@) {
@@ -1685,14 +1710,24 @@ sub bt_restart_pan (@) {
    &pgen_service_action("","dnsmasq","restart");
   }
   mkpath("/var/log/PGenerator") if(!-d "/var/log/PGenerator");
-  system("pkill -f '[b]t-network.*-s nap' >/dev/null 2>&1");
-  system("setsid $bt_network -d -s nap pan0 >/var/log/PGenerator/bt-network.log 2>&1 </dev/null &");
-  sleep(1);
-  if(`pgrep -f 'bt-network.*-s nap' 2>/dev/null` ne "") {
-   $say->($ok_response);
-   return 1;
+  # Success means BlueZ accepted the NAP server, not merely that the helper
+  # process exists: an old helper can outlive a failed replacement.
+  for(my $attempt=0;$attempt<2;$attempt++) {
+   &bt_kill_nap_helper();
+   system("setsid $bt_network -d -s nap pan0 >/var/log/PGenerator/bt-network.log 2>&1 </dev/null &");
+   for(my $wait=0;$wait<10;$wait++) {
+    select(undef,undef,undef,0.3);
+    my $log=(-f "/var/log/PGenerator/bt-network.log") ? &read_from_file("/var/log/PGenerator/bt-network.log") : "";
+    if($log=~/NAP server registered/ && `pgrep -x bt-network 2>/dev/null` ne "") {
+     $say->($ok_response);
+     return 1;
+    }
+    last if($log=~/Error/);
+   }
   }
-  $say->("$error_response:bt-network failed to start");
+  my $log=(-f "/var/log/PGenerator/bt-network.log") ? &read_from_file("/var/log/PGenerator/bt-network.log") : "";
+  $log=~s/\s+/ /g; $log=~s/^ | $//g;
+  $say->("$error_response:bt-network failed to register the NAP server".($log ne "" ? " ($log)" : ""));
   return 0;
  }
  $say->("$error_response:Bluetooth PAN service not available");
