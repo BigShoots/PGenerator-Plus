@@ -1,0 +1,117 @@
+#!/usr/bin/perl
+# Draw the PGenerator+ boot splash on the console framebuffer.
+#
+# usr/share/PGenerator/splash.fb is a raw 1920x1080 RGB565 frame. The Pi 4
+# BiasiLinux image boots its framebuffer at exactly that size and copies the
+# file straight in. On Bookworm (KMS fbdev emulation) the framebuffer follows
+# the sink's preferred mode instead (3840x2160 on a 4K TV), so a raw copy
+# would be garbled. Here the frame is:
+#   - copied as is when the geometry matches;
+#   - shown from a cached copy scaled to this geometry when one exists;
+#   - otherwise centred on the splash's own background colour (instant), and
+#     an integer-scaled copy is built in the background for the next boot.
+use strict;
+use warnings;
+
+my $src_file="/usr/share/PGenerator/splash.fb";
+my ($src_w,$src_h)=(1920,1080);
+my $cache_dir="/var/lib/PGenerator/splash-cache";
+my $fb="/dev/fb0";
+my $sys="/sys/class/graphics/fb0";
+
+sub slurp_sys { my $f=shift; open(my $h,"<",$f) or return ""; my $v=<$h>; close($h); $v="" if(!defined $v); chomp $v; return $v; }
+
+exit 0 if(!-r $src_file || !-c $fb);
+my ($w,$h)=split(/,/,slurp_sys("$sys/virtual_size"));
+my $bpp=slurp_sys("$sys/bits_per_pixel");
+my $stride=slurp_sys("$sys/stride");
+exit 0 if(!$w || !$h || $bpp ne "16");
+$stride=$w*2 if(!$stride || $stride < $w*2);
+
+my $src;
+{
+ open(my $in,"<:raw",$src_file) or exit 0;
+ local $/;
+ $src=<$in>;
+ close($in);
+}
+exit 0 if(length($src) != $src_w*$src_h*2);
+
+sub write_fb {
+ my ($frame)=@_;
+ open(my $out,">:raw",$fb) or return;
+ print $out $frame;
+ close($out);
+}
+
+# Stride padding per row, so a frame always matches the framebuffer layout.
+sub with_stride {
+ my ($frame,$row_bytes)=@_;
+ return $frame if($stride == $row_bytes);
+ my $pad="\0" x ($stride-$row_bytes);
+ my $out="";
+ for(my $y=0;$y<$h;$y++) { $out.=substr($frame,$y*$row_bytes,$row_bytes).$pad; }
+ return $out;
+}
+
+if($w == $src_w && $h == $src_h) {
+ write_fb(with_stride($src,$src_w*2));
+ exit 0;
+}
+
+my $cache="$cache_dir/splash-${w}x${h}.fb";
+# A cache older than splash.fb is from a previous logo (an update replaced it).
+if(-r $cache && -s $cache == $w*$h*2 && (stat($cache))[9] >= (stat($src_file))[9]) {
+ open(my $in,"<:raw",$cache) or exit 0;
+ local $/;
+ my $frame=<$in>;
+ close($in);
+ write_fb(with_stride($frame,$w*2));
+ exit 0;
+}
+
+# Integer scale that fits, then centre on the top-left pixel's colour.
+my $scale=int($w/$src_w) < int($h/$src_h) ? int($w/$src_w) : int($h/$src_h);
+$scale=1 if($scale < 1);
+my $bg=substr($src,0,2);
+
+sub centred_frame {
+ my ($k)=@_;
+ my ($cw,$ch)=($src_w*$k,$src_h*$k);
+ if($cw > $w || $ch > $h) { ($cw,$ch,$k)=($src_w,$src_h,1); }
+ my $left=int(($w-$cw)/2);
+ my $top=int(($h-$ch)/2);
+ my $blank_row=$bg x $w;
+ my $lpad=$bg x $left;
+ my $rpad=$bg x ($w-$cw-$left);
+ my $frame=$blank_row x $top;
+ for(my $y=0;$y<$src_h;$y++) {
+  my $row=substr($src,$y*$src_w*2,$src_w*2);
+  if($k > 1) {
+   my @px=unpack("(a2)*",$row);
+   $row=join("",map { $_ x $k } @px);
+  }
+  $frame.=($lpad.$row.$rpad) x $k;
+ }
+ $frame.=$blank_row x ($h-$top-$ch);
+ return $frame;
+}
+
+write_fb(with_stride(centred_frame(1),$w*2));
+exit 0 if($scale <= 1);
+
+# Build the full-size copy after boot work has moved on; next boot uses it.
+my $pid=fork();
+exit 0 if(!defined $pid || $pid);
+setpgrp(0,0);
+open(STDIN,"<","/dev/null"); open(STDOUT,">","/dev/null"); open(STDERR,">","/dev/null");
+my $frame=centred_frame($scale);
+exit 0 if(length($frame) != $w*$h*2);
+mkdir($cache_dir) if(!-d $cache_dir);
+my $tmp="$cache.$$";
+if(open(my $out,">:raw",$tmp)) {
+ print $out $frame;
+ close($out);
+ rename($tmp,$cache) or unlink($tmp);
+}
+exit 0;
