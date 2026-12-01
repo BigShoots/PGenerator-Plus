@@ -13296,6 +13296,8 @@ sub webui_boot_memory_model (@) {
  $model="" if(!defined $model);
  $model=~s/\0//g;
  return "cma" if($model=~/Raspberry Pi 5|Raspberry Pi Compute Module 5|BCM2712/);
+ # Bookworm full-KMS boots (Pi 4 included) size graphics memory by CMA too.
+ return "cma" if(-d "/run/systemd/system");
  return "gpu_mem";
 }
 # (CmaTotal, CmaFree) in MB from /proc/meminfo, undef when unavailable.
