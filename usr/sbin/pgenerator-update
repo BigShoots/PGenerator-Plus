@@ -738,7 +738,9 @@ case "$cmd" in
    exit 1
   fi
 
-  if ! wait_for_local_api 30; then
+  # A headless Pi (no HDMI sink) can take about a minute to bring the API
+  # up; the WebUI itself keeps polling for 5 minutes.
+  if ! wait_for_local_api 120; then
    log_msg "ERROR: PGenerator API did not recover after updating to $latest"
    echo "ERROR: PGenerator did not come back after update"
    exit 1
