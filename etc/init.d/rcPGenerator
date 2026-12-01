@@ -22,7 +22,7 @@ SUBNET=$(grep AP_NET /etc/default/rcPGenerator |awk -F . '{print $2}')
 #
 rc_PGenerator_start () { 
  PROJECT="RPI3"
- MODEL=$(cat /proc/device-tree/model)
+ MODEL=$(tr -d '\0' < /proc/device-tree/model)
  if [[ $MODEL =~ "Pi 2" ]];then
   PROJECT="RPI2"
  fi
