@@ -14458,18 +14458,22 @@ async function meterCheckStatus(){
  // connected meter without waiting for a busy flag to clear. Once the
  // meter is known, a stale busy flag from a previous tab or in-flight
  // read won't blank the status card.
- if(meterDetected && (
+ // While busy the daemon answers from its cached detection (no USB probe), so
+ // asking is cheap and still reports an unplug: it re-checks lsusb and sets
+ // usb_absent when the meter has left the bus. Without asking, a busy flag
+ // left set after an error kept a pulled meter shown as connected.
+ const meterBusyFlags=meterDetected && (
   meterContinuousActive||meterContinuousSuspendedForLgWrite||meterLgGreyBusy
   ||meterAutoCalRunning||meterLg3dAutoCalRunning||meterFullAutoCalRunning
   ||meterDvAutoCalProfileRunning||meterDvProfileStandaloneRunning
   ||meterActionPending||window._meterToneMapBusy
- )){
+ );
+ const meterWasDetected=meterDetected;
+ const r=await fetchJSON('/api/meter/status',{_quiet:true,_timeoutMs:5000});
+ if(meterBusyFlags&&!(r&&r.usb_absent)){
   setConnectionBusyStatus('Busy');
   return;
  }
-
- const meterWasDetected=meterDetected;
- const r=await fetchJSON('/api/meter/status',{_quiet:true,_timeoutMs:5000});
  // A timed-out request is not a USB disconnect. Keep a previously detected
  // meter and its charts visible until the daemon explicitly reports
  // detected:false; slow auxiliary status work must not blank calibration UI.
@@ -14507,7 +14511,7 @@ async function meterCheckStatus(){
   meterStatusMisses++;
   // During mode switches and meter startup, a single status probe can
   // transiently fail even though the meter is still there and in use.
-  if(meterDetected && (busy || meterStatusMisses < 2)){
+  if(meterDetected && !r.usb_absent && (busy || meterStatusMisses < 2)){
    document.getElementById('meterCard').style.display='';
    document.getElementById('meterStatusWrap').style.display='';
    document.getElementById('meterDot').style.background=busy?'var(--orange)':'var(--green)';

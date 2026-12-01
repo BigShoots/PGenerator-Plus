@@ -2248,6 +2248,7 @@ sub webui_handle_request (@) {
    }
    elsif($path eq "/api/meter/status") {
     my $result=&webui_meter_status();
+    $result=&webui_meter_status_mark_unplugged($result);
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
@@ -2741,6 +2742,10 @@ my $_meter_boot_recovery_attempted :shared = 0;
 my $_meter_last_reset_time :shared = 0;
 my $_meter_last_seen_time :shared = 0;
 my $_meter_last_good_status :shared = '{"detected":false,"name":null,"usb_id":null,"port":null,"port_num":null,"meters":[],"spotread_available":false}';
+# USB id of a meter that left the bus while it was the detected meter. Every
+# detected:false answer carries usb_absent until that device is back, so each
+# tab (not just the first poll after the unplug) drops it even while busy.
+my $_meter_unplugged_usb_id :shared = "";
 # :shared - the read/result poll runs on the concurrent lane while
 # POST /api/meter/read runs serialized. $_meter_read_command_started is a
 # self-expiring claim: while a serialized read command is (recently) active,
@@ -3035,7 +3040,10 @@ sub webui_meter_status_prune_disconnected (@) {
  my @kept=grep { $_->{usb_id} eq "" || $lsusb=~/\b\Q$_->{usb_id}\E\b/i } @entries;
  return $json if(scalar(@kept)==scalar(@entries));
  if(!@kept) {
-  return '{"detected":false,"name":null,"usb_id":null,"port":null,"port_num":null,"meters":[],"spotread_available":false}';
+  # usb_absent: lsusb no longer lists the meter, so this is an unplug, not a
+  # probe miss. The browser drops the meter at once even while it is busy.
+  $_meter_unplugged_usb_id=$entries[0]->{usb_id} if($entries[0]->{usb_id} ne "");
+  return '{"detected":false,"usb_absent":true,"name":null,"usb_id":null,"port":null,"port_num":null,"meters":[],"spotread_available":false}';
  }
  my $meters=join(",",map { $_->{raw} } @kept);
  my $first=$kept[0]->{raw};
@@ -3047,6 +3055,22 @@ sub webui_meter_status_prune_disconnected (@) {
  my $spot=($json=~/"spotread_available"\s*:\s*true/)?"true":"false";
  my $usb_field=defined($usb_id)?'"'.$usb_id.'"':"null";
  return '{"detected":true,"name":"'.($name||"").'","usb_id":'.$usb_field.',"port":"'.($port||"").'","port_num":"'.($port_num||"").'","meter_type":"'.($mtype||"").'","meters":['.$meters.'],"spotread_available":'.$spot.'}';
+}
+
+sub webui_meter_status_mark_unplugged (@) {
+ my ($json)=@_;
+ return $json if(!defined($json));
+ if($json=~/"detected"\s*:\s*true/) {
+  $_meter_unplugged_usb_id="";
+  return $json;
+ }
+ return $json if($_meter_unplugged_usb_id eq "" || $json=~/"usb_absent"/);
+ if(&webui_meter_usb_present($_meter_unplugged_usb_id)) {
+  $_meter_unplugged_usb_id="";
+  return $json;
+ }
+ $json=~s/^\{"detected"\s*:\s*false/{"detected":false,"usb_absent":true/;
+ return $json;
 }
 
 sub webui_meter_status (@) {
@@ -3130,6 +3154,8 @@ sub webui_meter_status (@) {
    $_meter_boot_recovery_attempted=0;
    $_meter_last_seen_time=0;
     $_meter_last_good_status='{"detected":false,"name":null,"usb_id":null,"port":null,"port_num":null,"meters":[],"spotread_available":false}';
+   $_meter_unplugged_usb_id=$last_usb_id;
+   $json=~s/^\{"detected"\s*:\s*false/{"detected":false,"usb_absent":true/;
    return $json;
   }
   if($busy || ($usb_still_present && $age < 15)) {
