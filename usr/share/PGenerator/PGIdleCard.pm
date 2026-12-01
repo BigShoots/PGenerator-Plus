@@ -322,6 +322,13 @@ sub sent_signal {
  ($colorimetry)=$enum->("Colorspace") if(!defined($colorimetry));
  $out{colorimetry}=$COLORIMETRY{$colorimetry}||"Other" if(defined($colorimetry));
  my ($range)=$enum->("rgb quant range");
+ # Bookworm kernels (Pi 5, and Pi 4 on the Bookworm image) name it "Broadcast
+ # RGB" with other numbers: 1 Full, 2 Limited, 0 Automatic (command.pm
+ # map_broadcast_rgb). Fold it onto the conf numbering used below.
+ if(!defined($range)) {
+  my ($broadcast)=$enum->("Broadcast RGB");
+  $range=$broadcast==1 ? 2 : $broadcast==2 ? 1 : undef if(defined($broadcast));
+ }
  # YCbCr is always sent at limited (video) range whatever the RGB property says.
  # 3 (HDMI_QUANTIZATION_RANGE_RESERVED) is the RQ3V1 unity-CSC kernel's Limited
  # signalling (issue 74) — same label, like get_hdmi_info().
@@ -428,6 +435,12 @@ sub card_model {
      || (defined($req{interlaced}) && defined($got{interlaced}) && $req{interlaced} != $got{interlaced}));
    } elsif($key eq "mode_label" && $want=~/^Dolby Vision/ && $have eq "Dolby Vision") {
     # The connector state shows Dolby Vision metadata but not its transport.
+    $differs=0;
+   } elsif($key eq "colorimetry" && $want eq "BT.709" && $have eq "Default" && ($req{format}||"") eq "RGB") {
+    # BT.709 RGB is sent as the Default colorspace on purpose
+    # (command.pm map_kms_colorspace): CTA-861 Default on an HD RGB
+    # signal is BT.709, so this is the requested colorimetry.
+    $have="Default (BT.709)";
     $differs=0;
    } else {
     $differs=($want ne $have) ? 1 : 0;
