@@ -447,6 +447,11 @@ sub card_model {
  }
  my @kit;
  push @kit,["Generator",$kit->{generator}] if(($kit->{generator}||"") ne "");
+ # One row per address ([label, ip] pairs), so whoever is looking at the TV
+ # can see every way to reach the WebUI: LAN, Wi-Fi, the Pi's own AP, BT PAN.
+ foreach my $net (ref($kit->{network}) eq "ARRAY" ? @{$kit->{network}} : ()) {
+  push @kit,[$net->[0],$net->[1]] if(ref($net) eq "ARRAY" && ($net->[1]||"") ne "");
+ }
  push @kit,["TV",$kit->{tv}] if(($kit->{tv}||"") ne "");
  push @kit,["Meter",$kit->{meter}] if(($kit->{meter}||"") ne "");
  return {headline=>$headline,headline_source=>$headline_source,detail=>$detail,

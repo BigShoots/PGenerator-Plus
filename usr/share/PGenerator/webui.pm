@@ -13518,17 +13518,30 @@ sub webui_idle_card_readback (@) {
 }
 
 sub webui_idle_card_kit (@) {
- # Wired address first: it is the one a calibration PC is most likely to use.
+ # Every IPv4 address, wired first: it is the one a calibration PC is most
+ # likely to use. Then Wi-Fi, the Pi's own access point and Bluetooth PAN, so
+ # the TV shows each way to reach the WebUI.
  my %kit;
- my $ip="";
  my %by_iface;
  foreach my $line (split(/\n/,`ip -o -4 addr show scope global 2>/dev/null`)) {
-  $by_iface{$1}=$2 if($line=~/^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\//);
+  next if($line!~/^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\//);
+  my ($iface,$addr)=($1,$2);
+  $iface=~s/\@.*$//;
+  push @{$by_iface{$iface}},$addr;
  }
- foreach my $iface ("eth0","wlan0",sort keys %by_iface) {
-  if($by_iface{$iface}) { $ip=$by_iface{$iface}; last; }
+ my %label=(eth0=>"Wired",wlan0=>"Wi-Fi",ap0=>"Wi-Fi AP",pan0=>"Bluetooth",usb0=>"USB");
+ my %order=(eth0=>0,wlan0=>1,ap0=>2,pan0=>3,usb0=>4);
+ my @network;
+ foreach my $iface (sort { ($order{$a}//9) <=> ($order{$b}//9) || $a cmp $b } keys %by_iface) {
+  my $name=$label{$iface} || ($iface=~/^eth/ ? "Wired" : $iface=~/^wlan/ ? "Wi-Fi" : $iface);
+  push @network,[$name,join(", ",@{$by_iface{$iface}})];
  }
- $kit{generator}="PGenerator+ $version".($ip ne "" ? " at $ip" : "");
+ # The Pi 4 AP runs on wlan0 itself when no ap0 exists: label it by address.
+ foreach my $net (@network) {
+  $net->[0]="Wi-Fi AP" if($net->[0] eq "Wi-Fi" && $net->[1]=~/^10\.10\.10\./);
+ }
+ $kit{network}=\@network;
+ $kit{generator}="PGenerator+ $version";
  my $clients=eval { &lg_load_clients() } || {};
  if(ref($clients) eq "HASH" && ($clients->{model_name} || $clients->{name})) {
   my $tv="LG ".($clients->{model_name} || $clients->{name});
