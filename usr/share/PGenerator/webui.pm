@@ -12615,6 +12615,8 @@ sub webui_bluetooth_set_name (@) {
  my $raw=&sudo("BT_SET_NAME",$name);
  chomp($raw);
  if($raw=~/^OK/) {
+  # Saved so the boot sequence applies it again (rcPGenerator bt_name).
+  &sudo("SET_PGENERATOR_CONF","bt_name",$name);
   return '{"status":"ok","message":"Bluetooth name updated"}';
  }
  $raw=~s/^ERR:?//;
