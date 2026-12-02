@@ -18189,23 +18189,43 @@ function cie2dUnbindHandlers(canvas){
  if(!canvas) return;
 }
 
-// CIE ΔY% luminance-error gauge. Only drawn when Include luminance error is on.
+// The luminance share of a reading's ΔE, split exactly as the ΔE chart's
+// "Separate Luminance Error" bar does: total (luminance-inclusive) ΔE minus the
+// chroma-only ΔE. Raw ΔY% is not a visibility measure -- ΔE2000 weights
+// lightness errors in dark saturated colours lightly, so a -6% Blue 100% can
+// be well under 1 ΔE while the same % on white is plainly visible.
+function meterCieLumErrorDeltaE(rd){
+ try{
+  if(!rd||typeof meterSeriesDeltaEForDisplay!=='function') return null;
+  const total=meterSeriesDeltaEForDisplay(rd,'eotf');
+  const chroma=meterSeriesDeltaEForDisplay(rd,'absolute');
+  if(!Number.isFinite(total)||!Number.isFinite(chroma)) return null;
+  return Math.max(0,total-Math.min(chroma,total));
+ }catch(e){ return null; }
+}
+
+// CIE luminance-error gauge. Only drawn when Include luminance error is on.
 // Distinct from the always-drawn measured filled dot (chroma position).
-// A fixed-size faint track with an arc from 12 o'clock whose sweep is the
-// error magnitude (full circle at METER_CIE_LUM_GAUGE_FULL_PCT), coloured by
-// the same severity bands as the tooltip's ΔY row (<2 green, <5 orange, else
-// red). ▲ above the ring = brighter than target, ▼ = dimmer. Errors >= 5% also
-// get a numeric label. Returns false when |ΔY%| is negligible.
+// A fixed-size faint track with an arc from 12 o'clock. When the luminance
+// ΔE (lumDE) is known, sweep and colour follow it with the ΔE chart's bands
+// (<1 green, <3 orange, else red; full circle at METER_CIE_LUM_GAUGE_FULL_DE),
+// so ring and bar always agree. Without it, raw ΔY% is used (<2/<5%, full at
+// METER_CIE_LUM_GAUGE_FULL_PCT). ▲ above the ring = brighter than target,
+// ▼ = dimmer. Orange/red errors get a ΔY% label. Returns false when the
+// error is negligible.
 const METER_CIE_LUM_GAUGE_FULL_PCT=20;
-function meterCieDrawLumErrorHalo(ctx,px,py,deltaPct,scale){
+const METER_CIE_LUM_GAUGE_FULL_DE=5;
+function meterCieDrawLumErrorHalo(ctx,px,py,deltaPct,scale,lumDE){
  if(px==null||py==null||deltaPct==null||!isFinite(deltaPct)) return false;
  const abs=Math.abs(deltaPct);
- if(abs<0.75) return false; // ignore sub-1% Y noise — looks like "always on" otherwise
+ const graded=(lumDE!=null&&Number.isFinite(lumDE));
+ if(graded?lumDE<0.5:abs<0.75) return false; // below visibility -- looks like "always on" otherwise
  const s=(scale!=null&&scale>0)?scale:1;
- const rgb=abs<2?'76,175,80':(abs<5?'255,152,0':'244,67,54');
+ const band=graded?(lumDE<1?0:(lumDE<3?1:2)):(abs<2?0:(abs<5?1:2));
+ const rgb=['76,175,80','255,152,0','244,67,54'][band];
  const col='rgb('+rgb+')';
  const r=11*s;
- const frac=Math.min(1,abs/METER_CIE_LUM_GAUGE_FULL_PCT);
+ const frac=Math.min(1,graded?lumDE/METER_CIE_LUM_GAUGE_FULL_DE:abs/METER_CIE_LUM_GAUGE_FULL_PCT);
  const start=-Math.PI/2;
  const sweep=frac*Math.PI*2*(deltaPct>=0?1:-1);
  ctx.save();
@@ -18223,7 +18243,7 @@ function meterCieDrawLumErrorHalo(ctx,px,py,deltaPct,scale){
  if(deltaPct>=0){ctx.moveTo(px-w,ty+h/2);ctx.lineTo(px+w,ty+h/2);ctx.lineTo(px,ty-h/2);}
  else{ctx.moveTo(px-w,ty-h/2);ctx.lineTo(px+w,ty-h/2);ctx.lineTo(px,ty+h/2);}
  ctx.closePath();ctx.fill();
- if(abs>=5){
+ if(band>=1&&(graded||abs>=5)){
   const text=(deltaPct>=0?'+':'−')+(abs<10?abs.toFixed(1):String(Math.round(abs)))+'%';
   const light=(typeof meterCieLightMode==='function')&&meterCieLightMode();
   ctx.font='600 '+Math.max(9,Math.round(10*s))+'px system-ui,sans-serif';
@@ -19027,7 +19047,7 @@ function drawCIEChart3DLegacy(readings,opts){
     }
     // Screen-space ΔY% ring (same language as 2D CIE)
     prims.push({z:pM.z+0.05, draw:()=>{
-     meterCieDrawLumErrorHalo(ctx,pM.sx,pM.sy,deltaPct!=null?deltaPct:((mY-tY)/Math.max(Math.abs(tY),1e-9)*100),pM.persp*markerScale);
+     meterCieDrawLumErrorHalo(ctx,pM.sx,pM.sy,deltaPct!=null?deltaPct:((mY-tY)/Math.max(Math.abs(tY),1e-9)*100),pM.persp*markerScale,meterCieLumErrorDeltaE(rd));
     }});
    }
    prims.push({z:pM.z+0.03, draw:()=>{
@@ -19208,7 +19228,7 @@ function drawCIEChart3D(readings,opts){
     ctx.beginPath();ctx.moveTo(pT.sx,pT.sy);ctx.lineTo(pM.sx,pM.sy);ctx.stroke();ctx.restore();
    }});
    if(meterCieViewOpts.lumRings&&colorInclLum&&rec.lum.deltaPct!=null){
-    prims.push({z:pM.z+.05,draw:()=>meterCieDrawLumErrorHalo(ctx,pM.sx,pM.sy,rec.lum.deltaPct,markerDensityScale*markerPerspectiveScale(pM))});
+    prims.push({z:pM.z+.05,draw:()=>meterCieDrawLumErrorHalo(ctx,pM.sx,pM.sy,rec.lum.deltaPct,markerDensityScale*markerPerspectiveScale(pM),meterCieLumErrorDeltaE(rec.rd))});
    }
    prims.push({z:pM.z+.03,draw:()=>{
     const r=2.8*markerDensityScale*markerPerspectiveScale(pM);
@@ -19570,7 +19590,7 @@ function drawCIEChart(readings){
   }
   // Luminance-error ring ONLY when Include luminance error is checked.
   if(meterCieViewOpts.lumRings&&hasMeasuredCoord&&colorInclLum){
-   meterCieDrawLumErrorHalo(ctx,px,py,lumInfo.deltaPct,1);
+   meterCieDrawLumErrorHalo(ctx,px,py,lumInfo.deltaPct,1,meterCieLumErrorDeltaE(rd));
   }
   // Measured: solid circle at xy (chroma). Always drawn — not a luminance ring.
   if(hasMeasuredCoord){
@@ -19770,7 +19790,7 @@ function drawCIETargetInset(ctx,readings,geom){
    ctx.restore();
   }
   if(meterCieViewOpts.lumRings&&isFocus&&colorInclLum&&mInside){
-   meterCieDrawLumErrorHalo(ctx,ZtoX(rd.x),ZtoY(rd.y),lumInfo.deltaPct,0.85);
+   meterCieDrawLumErrorHalo(ctx,ZtoX(rd.x),ZtoY(rd.y),lumInfo.deltaPct,0.85,meterCieLumErrorDeltaE(rd));
   }
   if(mInside||isFocus){
    // Focused reading beyond the zoom window pins to the inset edge so the
