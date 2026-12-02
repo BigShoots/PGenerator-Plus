@@ -3774,12 +3774,27 @@ function pgUtilitySetRows(id,rows){
   host.appendChild(value);
  });
 }
-function pgUtilityInfoframeText(decodedId,rawId){
- const decoded=document.getElementById(decodedId);
- const raw=document.getElementById(rawId);
- const decodedText=decoded?String(decoded.innerText||decoded.textContent||'').trim():'';
- const rawText=raw?String(raw.textContent||'').trim():'';
- return [decodedText,rawText&&rawText!=='-'?rawText:''].filter(Boolean).join('\n')||'No data';
+// Plain text of a card element for the side panel. innerText of a card that
+// is not on screen loses every line break (it equals textContent), so table
+// cells and lines ran together. Table rows become one line with cells joined
+// by " · " (header rows are dropped: the panel needs no column labels); <br>
+// and block elements start a new line.
+function pgUtilityElementText(el){
+ if(!el) return '';
+ const BLOCK=/^(DIV|P|LI|UL|OL|TABLE|TBODY|THEAD|SECTION|H[1-6])$/;
+ const walk=n=>{
+  if(n.nodeType===3) return n.nodeValue.replace(/\s+/g,' ');
+  if(n.nodeType!==1) return '';
+  const tag=n.tagName;
+  if(tag==='BR') return '\n';
+  if(tag==='TR'){
+   if(n.querySelector('th')) return '';
+   return Array.from(n.children).map(c=>walk(c).trim()).filter(Boolean).join(' · ')+'\n';
+  }
+  const inner=Array.from(n.childNodes).map(walk).join('');
+  return BLOCK.test(tag)?'\n'+inner+'\n':inner;
+ };
+ return walk(el).split('\n').map(l=>l.trim()).filter(Boolean).join('\n');
 }
 function pgUtilitySetText(el,value){
  if(!el) return;
@@ -3806,16 +3821,18 @@ function pgSyncDesktopUtilityDrawer(){
   metadata=[['EOTF',pgUtilityControlText('eotf')],['Primaries',pgUtilityControlText('primaries')]];
  }
  pgUtilitySetRows('desktopUtilityMetadata',metadata);
- const avi=document.getElementById('desktopUtilityAvi');
- const drm=document.getElementById('desktopUtilityDrm');
- pgUtilitySetText(avi,pgUtilityInfoframeText('aviDecoded','aviIF'));
- pgUtilitySetText(drm,pgUtilityInfoframeText('drmDecoded','drmIF'));
+ // Only the raw frames here: the decoded values are already in Display
+ // Output and Metadata above.
+ [['avi','desktopUtilityAvi'],['drm','desktopUtilityDrm']].forEach(([key,hexId])=>{
+  const frame=(typeof pgInfoframeState!=='undefined')?pgInfoframeState[key]:null;
+  pgUtilitySetText(document.getElementById(hexId),frame?frame.hex:'No data');
+ });
  const cec=document.getElementById('cecStatus');
  const cecOut=document.getElementById('desktopUtilityCecStatus');
- pgUtilitySetText(cecOut,cec?String(cec.innerText||cec.textContent||'Checking...').trim():'Checking...');
+ pgUtilitySetText(cecOut,pgUtilityElementText(cec)||'Checking...');
  const cecDevices=document.getElementById('cecDeviceList');
  const cecDevicesOut=document.getElementById('desktopUtilityCecDevices');
- pgUtilitySetText(cecDevicesOut,cecDevices?String(cecDevices.innerText||cecDevices.textContent||'Not scanned yet').trim():'Not scanned yet');
+ pgUtilitySetText(cecDevicesOut,pgUtilityElementText(cecDevices)||'Not scanned yet');
  const deviceRows=[['CPU Usage',String((document.getElementById('cpuUsageValue')||{}).textContent||'--%').trim()],['Memory Usage',String((document.getElementById('memUsageValue')||{}).textContent||'--%').trim()]];
  const info=document.getElementById('infoGrid');
  if(info){
@@ -3851,54 +3868,63 @@ function pgDesktopUtilityInit(){
  setInterval(()=>{if(!document.hidden&&document.body.classList.contains('desktop-utility-open')) pgSyncDesktopUtilityDrawer();},3000);
 }
 
+// Bytes of an infoframe in wire order (type, version, length, checksum, then
+// the payload), colon-separated as one string.
+function pgInfoframeHexText(bytes){
+ if(!bytes||!bytes.length) return '';
+ return bytes.map(v=>('0'+v.toString(16)).slice(-2)).join(':');
+}
+function pgInfoframeDecodeAvi(b){
+ if(!b||b.length<8) return [];
+ const y=(b[4]>>5)&3, c=(b[5]>>6)&3, q=(b[6]>>2)&3, vic=b[7]&0x7f;
+ let colorimetry=['None','SMPTE 170M','BT.709','Extended'][c]||'?';
+ if(c===3){
+  colorimetry={0:'xvYCC 601',0x10:'xvYCC 709',0x20:'sYCC',0x30:'opYCC',0x40:'opRGB',
+   0x50:'BT.2020 cYCC',0x60:'BT.2020 YCC/RGB',0x70:'Reserved'}[b[6]&0x70]||'?';
+ }
+ const rows=[['Pixel format',['RGB','YCbCr 4:2:2','YCbCr 4:4:4','YCbCr 4:2:0'][y]||'?'],['Colorimetry',colorimetry]];
+ // RGB quantization lives in PB3 Q; YCbCr signals its own range in PB5 YQ.
+ if(y===0) rows.push(['RGB range',['Default','Limited','Full','Reserved'][q]||'?']);
+ else if(b.length>8) rows.push(['YCC range',['Limited','Full','Reserved','Reserved'][(b[8]>>6)&3]||'?']);
+ rows.push(['VIC',vic?String(vic):'0 (none)']);
+ return rows;
+}
+function pgInfoframeDecodeDrm(b){
+ if(!b||b.length<5) return [];
+ const rows=[['EOTF',['SDR gamma','HDR gamma','PQ (ST 2084)','HLG'][b[4]]||('Unknown ('+b[4]+')')]];
+ if(b.length<30) return rows;
+ const u16=i=>b[i]|(b[i+1]<<8);
+ if(!b.slice(6,30).some(v=>v)){ rows.push(['Static metadata','None']); return rows; }
+ const xy=i=>[u16(i)*0.00002,u16(i+2)*0.00002];
+ const prim=[xy(6),xy(10),xy(14)], white=xy(18);
+ const sets={'BT.709':[[.64,.33],[.30,.60],[.15,.06]],'DCI-P3':[[.68,.32],[.265,.69],[.15,.06]],'BT.2020':[[.708,.292],[.17,.797],[.131,.046]]};
+ let name='Custom';
+ Object.keys(sets).some(k=>{ if(sets[k].every(r=>prim.some(p=>Math.abs(p[0]-r[0])<.005&&Math.abs(p[1]-r[1])<.005))){ name=k; return true; } return false; });
+ rows.push(['Primaries',name]);
+ rows.push(['White point',white[0].toFixed(4)+', '+white[1].toFixed(4)]);
+ rows.push(['Mastering',u16(22)+' / '+(u16(24)/10000).toFixed(4)+' cd/m²']);
+ rows.push(['MaxCLL / FALL',u16(26)+' / '+u16(28)+' cd/m²']);
+ return rows;
+}
+// Last decoded frames; the desktop side panel renders from these.
+let pgInfoframeState={avi:null,drm:null};
 async function loadInfoframes(){
  const r=await fetchJSON('/api/infoframes',{_quiet:true,_timeoutMs:10000});
  if(!r||r.status!=='ok') return;
- const ae=document.getElementById('aviIF');
- const ad=document.getElementById('aviDecoded');
- const de=document.getElementById('drmIF');
- const dd=document.getElementById('drmDecoded');
- /* AVI InfoFrame */
- if(r.avi){
-  ae.textContent=r.avi;
-  const b=r.avi.split(':').map(x=>parseInt(x,16));
-  if(b.length>=5){
-   const y=(b[4]>>5)&3;const yName=['RGB','YCbCr 4:2:2','YCbCr 4:4:4','YCbCr 4:2:0'][y]||'?';
-   const q=(b[6]>>2)&3;const qName=['Default','Limited','Full','Reserved'][q]||'?';
-   const c=(b[5]>>6)&3;const cName=['None','SMPTE 170M','BT.709','Extended'][c]||'?';
-   const vic=b[7]&0x7f;
-   let lines=['Color: '+yName,'Quant: '+qName,'Colorimetry: '+cName,'VIC: '+vic];
-   if(c===3&&b.length>=7){
-    const ec=b[6]&0x70;const ecName={0:'xvYCC 601',0x10:'xvYCC 709',0x20:'sYCC',
-     0x30:'opYCC',0x40:'opRGB',0x50:'BT.2020 cYCC',0x60:'BT.2020 YCC/RGB',0x70:'Reserved'}[ec]||'?';
-    lines[2]='Colorimetry: '+ecName;
-   }
-   ad.innerHTML=lines.join('<br>');
+ const parse=s=>s?String(s).split(':').map(x=>parseInt(x,16)).filter(v=>Number.isFinite(v)):[];
+ const frames=[['avi',r.avi,pgInfoframeDecodeAvi,'aviIF','aviDecoded'],['drm',r.drm,pgInfoframeDecodeDrm,'drmIF','drmDecoded']];
+ frames.forEach(([key,raw,decode,hexId,decId])=>{
+  const bytes=parse(raw);
+  const rows=bytes.length?decode(bytes):[];
+  pgInfoframeState[key]=bytes.length?{rows,hex:pgInfoframeHexText(bytes)}:null;
+  const hexEl=document.getElementById(hexId), decEl=document.getElementById(decId);
+  if(hexEl) hexEl.textContent=bytes.length?pgInfoframeHexText(bytes):'-';
+  if(decEl){
+   decEl.textContent='';
+   rows.forEach(([k,v])=>{ const line=document.createElement('div'); line.textContent=k+': '+v; decEl.appendChild(line); });
   }
- }else{ae.textContent='-';ad.innerHTML='';}
- /* DRM InfoFrame */
- if(r.drm){
-  de.textContent=r.drm;
-  const b=r.drm.split(':').map(x=>parseInt(x,16));
-  if(b.length>=6){
-   const eotf=b[4];const eotfName=['SDR','HDR (traditional)','PQ (ST 2084)','HLG'][eotf]||'Unknown ('+eotf+')';
-   let lines=['EOTF: '+eotfName];
-   if(b.length>=26){
-    const u16=(l,h)=>l|(h<<8);
-    const maxLum=u16(b[22],b[23]);
-    const minLum=u16(b[24],b[25]);
-    lines.push('Max Lum: '+maxLum+' cd/m²');
-    lines.push('Min Lum: '+(minLum/10000).toFixed(4)+' cd/m²');
-    if(b.length>=30){
-     const maxCLL=u16(b[26],b[27]);
-     const maxFALL=u16(b[28],b[29]);
-     lines.push('Max CLL: '+maxCLL+' cd/m²');
-     lines.push('Max FALL: '+maxFALL+' cd/m²');
-    }
-   }
-   dd.innerHTML=lines.join('<br>');
-  }
- }else{de.textContent='-';dd.innerHTML='';}
+ });
+ if(typeof pgSyncDesktopUtilityDrawer==='function') pgSyncDesktopUtilityDrawer();
 }
 
 // Widget reorder: POINTER drag on ☰ .drag-handle only (no HTML5 DnD).
