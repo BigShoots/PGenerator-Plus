@@ -13513,16 +13513,18 @@ sub webui_idle_card_readback (@) {
  my @connected=grep { /^HDMI/ && ($connectors->{$_}{status}||"") eq "connected" } sort keys %$connectors;
  my ($name)=grep { $_ eq ($hdmi_1||"") || $_ eq ($hdmi_2||"") } @connected;
  $name=$connected[0] if(!defined($name));
- my ($mode,$packets);
+ my ($mode,$packets,$connector_state);
  foreach my $dir (sort glob("/sys/kernel/debug/dri/*")) {
   next if(!-r "$dir/state");
-  $mode=PGIdleCard::parse_debugfs_active_mode(&read_from_file("$dir/state"));
+  my $state_text=&read_from_file("$dir/state");
+  $mode=PGIdleCard::parse_debugfs_active_mode($state_text);
   next if(!$mode);
+  $connector_state=PGIdleCard::parse_debugfs_connector_state($state_text,$name);
   my $regs="$dir/hdmi".((defined($name) && $name=~/-2$/) ? 1 : 0)."_regs";
   $packets=PGIdleCard::parse_hdmi_packet_config(&read_from_file($regs)) if(-r $regs);
   last;
  }
- return (mode=>$mode,connector=>(defined($name) ? $connectors->{$name} : undef),packets=>$packets);
+ return (mode=>$mode,connector=>(defined($name) ? $connectors->{$name} : undef),packets=>$packets,connector_state=>$connector_state);
 }
 
 sub webui_idle_card_kit (@) {

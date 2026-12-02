@@ -156,6 +156,30 @@ sub parse_debugfs_active_mode {
  return undef;
 }
 
+# debugfs dri/N/state also prints each connector's applied state:
+#   connector[33]: HDMI-A-1
+#   	output_bpc=10
+#   	output_format=YUV 4:4:4
+# Bookworm kernels have no "active pixel rate" property, so this is the only
+# place the driver states the depth it actually chose. Returns {bpc, format}
+# for NAME (or the first HDMI connector bound to a CRTC), or undef.
+sub parse_debugfs_connector_state {
+ my ($text,$name)=@_;
+ my (%blocks,@order,$current);
+ foreach my $line (split(/\n/,defined($text)?$text:"")) {
+  if($line=~/^connector\[\d+\]:\s*(\S+)/) { $current=$1; push @order,$current; $blocks{$current}={}; next; }
+  if($line=~/^\S/) { $current=undef; next; }
+  next if(!defined($current));
+  $blocks{$current}{$1}=_trim($2) if($line=~/^\s+([a-z_]+)=(.*)$/);
+ }
+ my $pick=(defined($name) && $blocks{$name}) ? $name
+  : (grep { /^HDMI/ && ($blocks{$_}{crtc}||"(null)") ne "(null)" } @order)[0];
+ return undef if(!defined($pick));
+ my $b=$blocks{$pick};
+ return undef if(!defined($b->{output_bpc}) || $b->{output_bpc}!~/^\d+$/ || !$b->{output_bpc});
+ return {bpc=>$b->{output_bpc}+0,format=>$b->{output_format}};
+}
+
 # vc4 keeps one RAM packet slot per infoframe type (type - 0x80): bit 1 is the
 # vendor-specific frame, 2 AVI, 3 SPD, 4 audio and 7 the HDR (DRM) frame.
 sub parse_hdmi_packet_config {
@@ -348,6 +372,12 @@ sub sent_signal {
   elsif(abs($ratio-1.25) < 0.05) { $out{bits}="10-bit"; }
   elsif(abs($ratio-1.0) < 0.05) { $out{bits}="8-bit"; }
  }
+ # Bookworm kernels: no pixel-rate property, but the applied connector state
+ # names the depth the driver chose.
+ my $state=$in{connector_state};
+ if(!defined($out{bits}) && ref($state) eq "HASH" && $state->{bpc}) {
+  $out{bits}=(defined($format) && $format == 2) || (($state->{format}||"")=~/4:2:2/) ? "12-bit container" : $state->{bpc}."-bit";
+ }
  my $hdr=decode_hdr_output_metadata(ref($props->{HDR_OUTPUT_METADATA}) eq "HASH" ? $props->{HDR_OUTPUT_METADATA}{blob} : "");
  # An absent or truncated property is unknown, not an empty metadata blob.
  my $empty_blob=sub {
@@ -366,6 +396,16 @@ sub sent_signal {
   $hdr_sent=0 if(defined($packets->{hdr}) && !$packets->{hdr});
   $hdr_sent=undef if($packets->{hdr} && !$hdr);
   $dv_sent=0 if(defined($packets->{vendor}) && !$packets->{vendor});
+ }
+ # In SDR the renderer deliberately sends a DRM infoframe with EOTF 0 (SDR
+ # gamma) so a latched TV leaves HDR. That frame is an SDR signal, not HDR
+ # metadata: it used to fall through every branch below and read "Unknown".
+ if($hdr_sent && defined($hdr->{eotf}) && $hdr->{eotf} < 2 && !$dv_sent) {
+  $out{mode_label}="SDR";
+  $out{transfer}=_transfer_label($hdr->{eotf});
+  $out{primaries}=$out{mastering}=$out{light_levels}="No HDR metadata";
+  $out{dv_metadata}=$dovi ? "Attached" : "Not attached" if(defined($dovi));
+  return \%out;
  }
  $out{dv_metadata}=$dovi ? "Attached" : "Not attached" if(defined($dovi));
  if($dv_sent) {
