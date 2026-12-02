@@ -1094,7 +1094,7 @@ __PG_LOGO_DARK__
   <div id="meterLg3dStartModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10001;align-items:center;justify-content:center;padding:18px;box-sizing:border-box">
    <div style="width:min(620px,100%);max-height:90vh;overflow:auto;background:#111723;border:1px solid #2a3140;border-radius:10px;padding:16px;box-sizing:border-box">
     <div style="font-size:1rem;font-weight:700;color:#eee;margin-bottom:8px">3D LUT AutoCal</div>
-    <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:14px">Choose how the display is profiled before the 3D LUT is solved and uploaded. Greyscale / 1D should already be calibrated. Regardless of profiling method, the worker always generates and uploads a full 33&sup3; (35,937-node) 12-bit payload for the active picture mode. Patch counts below are the profile measurements only.</div>
+    <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:14px">Choose how the display is profiled before the 3D LUT is solved and uploaded. Greyscale / 1D should already be calibrated. Regardless of profiling method, the worker always generates and uploads a full <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> 12-bit payload for the active picture mode. Patch counts below are the profile measurements only.</div>
     <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalProfileSource">Profiling method</label>
     <select id="meterLg3dModalProfileSource" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box;margin-bottom:10px">
      <option value="matrix">Matrix (5-point) — 5 patches, fastest</option>
@@ -1123,7 +1123,7 @@ __PG_LOGO_DARK__
      </label>
      <label style="display:flex;align-items:flex-start;gap:8px;font-size:.8rem;color:var(--text);cursor:pointer;line-height:1.4">
       <input type="radio" name="meterLg3dCubeSize" id="meterLg3dCubeSize33" value="33" style="margin-top:3px;accent-color:var(--accent,#5b7fff)">
-      <span><strong>33&sup3;</strong> (35,937 nodes) — denser export cube; ~7&times; more nodes so solve takes longer. TV upload stays 33&sup3; either way.</span>
+      <span><strong>33&sup3;</strong> (35,937 nodes) — denser export cube; ~7&times; more nodes so solve takes longer. The TV upload stays <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> either way.</span>
      </label>
     </div>
     <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
@@ -2184,7 +2184,7 @@ __PG_AUTOMATION_CARD__
 		      </select>
 		      <select id="meterFullAutoCalLatticeSeries" style="display:none"></select>
 		     </span>
-		     <span class="fac-option-hint">Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a 33³ upload.</span>
+		     <span class="fac-option-hint">Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> upload.</span>
 		    </label>
 		   </div>
 	  </div>

@@ -8333,6 +8333,7 @@ function meterFullAutoCalConfirmDialog(options){
 	  if(!Object.prototype.hasOwnProperty.call(provided,'stages')) opts.stages=null;
 	 }
  meterFullAutoCalConfirmOptions=opts;
+ lgTvLutRefreshLabels();
  const overlay=document.getElementById('meterAutoCalOverlay');
  const text=document.getElementById('meterAutoCalStatusText');
  const fullConfirmBox=document.getElementById('meterFullAutoCalConfirmBox');
@@ -11141,19 +11142,42 @@ function meterLg3dLatticeResidualsEnabled(){
  return true;
 }
 
+// The TV upload grid is fixed by the LG platform: 17³ on some models, 33³
+// on others (pgenerator-lg refuses any other size). Use the connected TV's
+// reviewed profile when it is known; otherwise name both.
+function lgTvLutGridSize(){
+ const snap=(typeof lgDisplayControlSnapshot!=='undefined')?lgDisplayControlSnapshot:null;
+ const g=Number(snap&&snap.generation_profile&&snap.generation_profile.lut_grid||0);
+ return (g===17||g===33)?g:0;
+}
+function lgTvLutUploadLabel(){
+ const g=lgTvLutGridSize();
+ return g?(g+'³'):'17³ or 33³ (set by the TV model)';
+}
+function lgTvLutUploadNodesLabel(){
+ const g=lgTvLutGridSize();
+ return g===17?'17³ (4,913 nodes)':g===33?'33³ (35,937 nodes)':'17³ or 33³ (set by the TV model)';
+}
+// Fill every static "<span class=lg-tv-lut-size>" placeholder in the HTML.
+function lgTvLutRefreshLabels(){
+ const label=lgTvLutUploadLabel();
+ document.querySelectorAll('.lg-tv-lut-size').forEach(el=>{ if(el.textContent!==label) el.textContent=label; });
+}
+
 function meterLg3dProfilingExplain(source){
  const src=String(source||'hybrid3').toLowerCase();
+ const up=lgTvLutUploadLabel();
  // Patch counts are exact for default skeleton levels
  // [0,5,10,20,30,40,50,60,70,80,90,100] and default lattice params
  // (size N, no grey ramp, no threshold). Hybrid = skeleton∪volume by name.
  const map={
-  matrix:'Matrix (5-point) — exactly 5 profile patches\n\nMeasures white, red, green, blue, and black at 100%/0% only. Solves a white-preserving 3×3 gamut matrix, then synthesises the full 33³ upload LUT (35,937 nodes).\n\nFastest. Good quick primary/gamut correction after greyscale. Does not measure mid-level primaries or interior mixes. Greyscale diagonal in the LUT is forced to identity so 1D greyscale stays in charge.',
-  skeleton:'Skeleton (multi-level WRGB) — exactly 45 profile patches\n\nBlack once, then white/red/green/blue at each of 11 levels (5,10,20,30,40,50,60,70,80,90,100%): 1 + 11×4 = 45. No full cube interiors.\n\nBuilds a full 33³ upload LUT. Residual corrections use the multi-level edge samples. Tracks how primaries change with level without a dense cube. Does not measure mid-saturation interiors (e.g. 50/50/0 yellow mixes) unless they fall on a pure axis. Greyscale diagonal remains identity.',
-  hybrid3:'Hybrid 3³ (recommended) — exactly 63 profile patches\n\nSkeleton WRGB (45) plus a 3×3×3 volume cube (27 nodes on axes 0/50/100%). Nine nodes appear in both sets and are measured once, so 45 + 27 − 9 = 63.\n\nEdges give multi-level primaries; the volume adds real interior mixes for residual corrections. Full 33³ upload still. Greyscale diagonal remains identity. Best default balance of time vs interior colour sampling.',
-  hybrid5:'Hybrid 5³ — exactly 161 profile patches\n\nSkeleton WRGB (45) plus a 5×5×5 volume cube (125 nodes). After name-dedupe against the skeleton: 45 + 125 − 9 = 161.\n\nMore interior samples than Hybrid 3³ (axes at 0/25/50/75/100%). Longer run; use when 3³ still leaves mid-sat error. Full 33³ upload; greyscale diagonal identity.',
-  hybrid9:'Hybrid 9³ — exactly 765 profile patches\n\nSkeleton WRGB (45) plus a 9×9×9 volume cube (729 nodes). After name-dedupe: 45 + 729 − 9 = 765.\n\nDense volume sampling. Slow (on the order of a full 9³ lattice plus the skeleton). Prefer when maximum measured interior detail matters more than time. Full 33³ upload; greyscale diagonal identity.',
-  lattice:'Lattice series (full volume only)\n\nMeasures an N×N×N RGB cube only — no multi-level WRGB skeleton. Built-in sizes: 3³ = 27, 5³ = 125, 9³ = 729, 17³ = 4,913 patches (plus any custom lattice you created). Choose the series below.\n\nPure volume profile. Level-dependent pure-primary behaviour must be inferred from the cube nodes alone. Full 33³ upload; greyscale diagonal identity when residuals are on (default).',
-  imported:'Imported .cube — 0 profile patches (upload only)\n\nNo meter, no profile, no solve. Resamples a .cube from LUT Tools (or the live import preview) to the LG 33³ 12-bit payload and uploads it to the active picture mode.\n\nUse when you already have a finished LUT file and only need to push it to the TV.'
+  matrix:'Matrix (5-point) — exactly 5 profile patches\n\nMeasures white, red, green, blue, and black at 100%/0% only. Solves a white-preserving 3×3 gamut matrix, then synthesises the full '+lgTvLutUploadNodesLabel()+' upload LUT.\n\nFastest. Good quick primary/gamut correction after greyscale. Does not measure mid-level primaries or interior mixes. Greyscale diagonal in the LUT is forced to identity so 1D greyscale stays in charge.',
+  skeleton:'Skeleton (multi-level WRGB) — exactly 45 profile patches\n\nBlack once, then white/red/green/blue at each of 11 levels (5,10,20,30,40,50,60,70,80,90,100%): 1 + 11×4 = 45. No full cube interiors.\n\nBuilds a full '+up+' upload LUT. Residual corrections use the multi-level edge samples. Tracks how primaries change with level without a dense cube. Does not measure mid-saturation interiors (e.g. 50/50/0 yellow mixes) unless they fall on a pure axis. Greyscale diagonal remains identity.',
+  hybrid3:'Hybrid 3³ (recommended) — exactly 63 profile patches\n\nSkeleton WRGB (45) plus a 3×3×3 volume cube (27 nodes on axes 0/50/100%). Nine nodes appear in both sets and are measured once, so 45 + 27 − 9 = 63.\n\nEdges give multi-level primaries; the volume adds real interior mixes for residual corrections. Full '+up+' upload still. Greyscale diagonal remains identity. Best default balance of time vs interior colour sampling.',
+  hybrid5:'Hybrid 5³ — exactly 161 profile patches\n\nSkeleton WRGB (45) plus a 5×5×5 volume cube (125 nodes). After name-dedupe against the skeleton: 45 + 125 − 9 = 161.\n\nMore interior samples than Hybrid 3³ (axes at 0/25/50/75/100%). Longer run; use when 3³ still leaves mid-sat error. Full '+up+' upload; greyscale diagonal identity.',
+  hybrid9:'Hybrid 9³ — exactly 765 profile patches\n\nSkeleton WRGB (45) plus a 9×9×9 volume cube (729 nodes). After name-dedupe: 45 + 729 − 9 = 765.\n\nDense volume sampling. Slow (on the order of a full 9³ lattice plus the skeleton). Prefer when maximum measured interior detail matters more than time. Full '+up+' upload; greyscale diagonal identity.',
+  lattice:'Lattice series (full volume only)\n\nMeasures an N×N×N RGB cube only — no multi-level WRGB skeleton. Built-in sizes: 3³ = 27, 5³ = 125, 9³ = 729, 17³ = 4,913 patches (plus any custom lattice you created). Choose the series below.\n\nPure volume profile. Level-dependent pure-primary behaviour must be inferred from the cube nodes alone. Full '+up+' upload; greyscale diagonal identity when residuals are on (default).',
+  imported:'Imported .cube — 0 profile patches (upload only)\n\nNo meter, no profile, no solve. Resamples a .cube from LUT Tools (or the live import preview) to the TV\'s '+up+' 12-bit payload and uploads it to the active picture mode.\n\nUse when you already have a finished LUT file and only need to push it to the TV.'
  };
  return map[src]||map.hybrid3;
 }
@@ -11177,11 +11201,11 @@ function meterLg3dModalProfileSourceChanged(){
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches. Output: full 33³ LUT upload.';
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;
-    countEl.textContent='Profile measurements: '+n+' patches (exact expand). Output: full 33³ LUT upload after solve.';
+    countEl.textContent='Profile measurements: '+n+' patches (exact expand). Output: full '+lgTvLutUploadLabel()+' LUT upload after solve.';
    } else countEl.textContent='';
   }catch(e){ countEl.textContent=''; }
  }
@@ -12185,7 +12209,8 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // Imported upload: the .cube saved on the generator; the worker resamples
   // it to the 33-point payload and skips profiling entirely.
   imported_cube_path:method==='imported'?importedCubePath:undefined,
-  // Downloadable export cube size (17 or 33). TV payload stays 33³ always.
+  // Downloadable export cube size (17 or 33). The TV payload size is fixed
+  // by the LG platform (17³ or 33³), independent of this choice.
   solve_cube_size:meterNormalizeSolveCubeSize(
    (options&&options.solveCubeSize!=null)?options.solveCubeSize:meterSolveCubeSizePref(17),
    17

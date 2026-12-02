@@ -1256,6 +1256,7 @@ function lgDisplayControlInvalidate(){
 }
 
 function lgDisplayControlRender(){
+ if(typeof lgTvLutRefreshLabels==='function') lgTvLutRefreshLabels();
  const grid=document.getElementById('lgDisplayControlGrid');
  const refreshBtn=document.getElementById('lgDisplayControlRefreshBtn');
  const resetBtn=document.getElementById('lgDisplayControlResetBtn');

@@ -256,6 +256,10 @@ function pgAutomationStateBadge(status){
 function pgAutomationEscape(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 function pgAutomationClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
 function pgAutomationEl(id){return document.getElementById('pgAutomation'+id);}
+function pgAutomationLutLabel(){
+ if(typeof lgTvLutRefreshLabels==='function') lgTvLutRefreshLabels();
+ return typeof lgTvLutUploadLabel==='function'?lgTvLutUploadLabel():'17³ or 33³ (set by the TV model)';
+}
 // <dialog> is missing on older engines (Safari before 15.4). Fall back to the
 // open attribute so the editor still renders as a block instead of throwing.
 function pgAutomationOpenDialog(el){if(!el)return;if(typeof el.showModal==='function'){if(!el.open)el.showModal();}else{el.setAttribute('open','');el.open=true;}}
@@ -751,7 +755,7 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('GammaHelp').textContent=sdr?'The 1D LUT is calibrated to this curve; after readings use the same target. TV Gamma is a separate setup control, bypassed after a 1D LUT upload. '+(pgAutomation.gammaFollowsTarget?(pgAutomationValue('Gamma','')==='srgb'?'LG has no sRGB menu preset, so TV Gamma is not pinned.':'The prepared TV Gamma follows this target; editing or unpinning TV Gamma overrides that link.'):'Your TV Gamma override is kept separately. Restore Reference Defaults to link it to the target again.'):hlg?'HLG measurements use the HLG transfer function.':(dv?'Dolby Vision uses pinned RGB Full 8-bit transport and its dedicated map modes. ':'')+'Greyscale calibrates in Gamma 2.2; before/after readings use ST 2084 (PQ). Peak luminance is measured by the HDR worker.';
  pgAutomationEl('LuminanceHelp').textContent=!cal?'Only fixed TV controls are applied; no luminance-target loop is run.':sdr?(target?'Adjusts panel light to this setup target, then captures the actual 100% white. ':'Keeps this fixed control value, then measures its actual 100% white. ')+'Like the manual wizard, the setup white sets the 1D reference and SDR headroom. The final calibrated white can be lower (the wizard notes roughly 15%); this is not a guaranteed post-cal luminance target.':'Fixed panel light is preserved through calibration. HDR10 and Dolby Vision skip the SDR luminance loop and use the measured native peak.';
  const method=pgAutomationValue('Method','hybrid3');
- pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?'Matrix 3D LUT profiling and 33³ upload, followed by the HDR tone-mapping handoff.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a 33³ TV LUT upload.');
+ pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?'Matrix 3D LUT profiling and '+pgAutomationLutLabel()+' upload, followed by the HDR tone-mapping handoff.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a '+pgAutomationLutLabel()+' TV LUT upload.');
 }
 // Before/after comparisons stay opt-in (each stage adds sweeps), so point
 // users at the stages when neither is ticked.
