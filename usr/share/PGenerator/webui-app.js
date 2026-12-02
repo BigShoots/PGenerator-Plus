@@ -8883,7 +8883,8 @@ function meterTargetXYZForReading(reading){
 	   }catch(e){}
 	   const measuredDvTargetY=(typeof meterDvAbsoluteReadingTargetY==='function')?meterDvAbsoluteReadingTargetY(reading):null;
 	   const targetY=measuredDvTargetY!=null?measuredDvTargetY:
-	    (Number.isFinite(tYn)?((headroomWhite&&tYn>1)?tYn*peak:meterGreyscaleTargetYFromYn(tYn,peak,black||0)):null);
+	    (headroomWhite&&meterHistoryWorkerTargetY(reading,greyY)!=null)?meterHistoryWorkerTargetY(reading,greyY):
+		    (Number.isFinite(tYn)?((headroomWhite&&tYn>1)?tYn*peak:meterGreyscaleTargetYFromYn(tYn,peak,black||0)):null);
 	   const fallbackTargetY=(targetY!=null&&Number.isFinite(targetY))?targetY:
 	    ((typeof meterGreyTargetLuminance==='function')?meterGreyTargetLuminance(targetIre,peak,black||0,code):null);
 	   if(Number.isFinite(fallbackTargetY)&&fallbackTargetY>=0) greyTargetY=fallbackTargetY;
@@ -8950,6 +8951,19 @@ function meterGreyYnReferenceWhiteY(white,whiteY){
  const yn=Number(white.target_Yn);
  if(!(Number.isFinite(yn)&&yn>1.0001&&yn<2)) return y;
  return y/yn;
+}
+
+// Restored-history only: the exact target the AutoCal worker stamped for the
+// code it actually emitted (target_luminance, relative to the white it used,
+// autocal_white_y), rescaled to the chart's current white. Above 50% the
+// 10-bit ladder codes sit slightly off the nominal stimulus, so the nominal
+// target_Yn reads ~0.5-0.8% bright there and RGB balance dipped from 55% up.
+// Returns null when the reading carries no worker stamp.
+function meterHistoryWorkerTargetY(reading,whiteY){
+ if(!reading||!reading._history_restore) return null;
+ const t=Number(reading.target_luminance), w=Number(reading.autocal_white_y), y=Number(whiteY);
+ if(!(Number.isFinite(t)&&t>=0&&w>0&&y>0)) return null;
+ return t*y/w;
 }
 
 function meterTargetChromaticityForReading(reading){
@@ -10806,7 +10820,9 @@ function rgbBalanceLstar(reading,whiteRef,modeOrIncl,blackLevel,shadowWeighted){
   const historyPeak=historyHeadroom?meterGreyTargetPeak(ynWhite):0;
   const tgtLum=(meterReadingIsPeakHeadroom(reading)&&mode!=='eotf') ? readingXYZ.Y :
    historyHeadroom
-    ? (historyYn>1 ? historyYn*historyPeak : meterGreyscaleTargetYFromYn(historyYn,historyPeak,Lb))
+    ? (meterHistoryWorkerTargetY(reading,whiteXYZ.Y)!=null
+       ? meterHistoryWorkerTargetY(reading,whiteXYZ.Y)
+       : (historyYn>1 ? historyYn*historyPeak : meterGreyscaleTargetYFromYn(historyYn,historyPeak,Lb)))
     : ((typeof meterGreyTargetLuminanceForChartPoint==='function')
     ? meterGreyTargetLuminanceForChartPoint(ire/100,Lw,Lb,meterBalanceTargetRow(reading,ire))
     : meterGreyTargetLuminance(ire,Lw,Lb,reading.r_code));
