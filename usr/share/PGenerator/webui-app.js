@@ -8966,6 +8966,38 @@ function meterHistoryWorkerTargetY(reading,whiteY){
  return t*y/w;
 }
 
+// SDR AutoCal readings carry the worker's exact target for the code it sent
+// (target_luminance, relative to the white it used, autocal_white_y).
+// Rescaled to the chart white; null when the reading has no such stamp.
+function meterWorkerTargetY(reading,whiteY){
+ if(!reading) return null;
+ if(meterChartIsHdr()||meterChartIsDv()) return null;
+ const t=Number(reading.target_luminance), w=Number(reading.autocal_white_y), y=Number(whiteY);
+ if(reading.target_luminance==null||reading.autocal_white_y==null) return null;
+ if(!(Number.isFinite(t)&&t>0&&w>0&&y>0)) return null;
+ return t*y/w;
+}
+
+// Measured gamma on the SDR26 ladder is ln(Y/Y109)/ln(slot/109), but the
+// ladder's codes are not exactly their slots (109% is code 1023 = 109.47%,
+// 99% is code 931 = 98.97%), so a reading exactly on the worker's target
+// read ~2.49 near the top against a 2.40 line, and every step above 50%
+// plotted high even when it was brighter than target. Plot the target-line
+// gamma plus the reading's deviation from the worker target, both on the
+// same metric: brighter than target plots below the line, darker above,
+// exactly on target on the line. Readings without a worker stamp are
+// returned unchanged.
+function meterGammaAlignToWorkerTarget(g,reading,whiteY,analysisIre,targetWhiteY,Lb,prevIre,prev){
+ const workerT=meterWorkerTargetY(reading,whiteY);
+ if(!(workerT>0)) return g;
+ const gT=effectiveGamma(workerT,whiteY,analysisIre);
+ if(gT==null||!isFinite(gT)) return g;
+ const targetIre=((typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(reading):null)||analysisIre;
+ const tg=meterGreyTargetGamma(targetIre,targetWhiteY,Lb,reading.r_code,prevIre,prev?(prev.r_code!=null?prev.r_code:prev.r):null);
+ if(tg==null||!isFinite(tg)) return g;
+ return tg+(g-gT);
+}
+
 function meterTargetChromaticityForReading(reading){
  const xyz=meterTargetXYZForReading(reading);
  const s=xyz.X+xyz.Y+xyz.Z;

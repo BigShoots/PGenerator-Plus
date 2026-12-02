@@ -14949,7 +14949,8 @@ function drawGammaValueChart(gs,allSteps,readingMap){
 	  const g=((topGamma && (meterChartIsHdr()||meterChartIsDv()))
 	      ? effectiveGammaTopSlope(y,chartYw,analysisIre,prevY,prevIre)
 	      : meterGreyscaleGammaValue(rd,chartYw,Lb));
-	   if(g!=null&&isFinite(g)) gammaMap[rd.ire]=g;
+	   if(g!=null&&isFinite(g)) gammaMap[rd.ire]=(topGamma||typeof meterGammaAlignToWorkerTarget!=='function')?g
+	    :meterGammaAlignToWorkerTarget(g,rd,chartYw,analysisIre,targetChartYw,Lb,prevIre,prev);
 	  }
 		  const targetIreForRd=((typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(rd):null)||analysisIre;
 		  const tg=atClip?null:meterGreyTargetGamma(targetIreForRd,targetChartYw,Lb,rd.r_code,prevIre,prev?(prev.r_code!=null?prev.r_code:prev.r):null);
