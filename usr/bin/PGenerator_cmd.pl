@@ -128,11 +128,40 @@ $root_video_pid_file="/tmp/PGenerator_video.pid";
 &bt_restart_pan()         if($action eq "BT_RESTART_PAN");
 &bt_remove_device()       if($action eq "BT_REMOVE_DEVICE");
 &bt_set_agent()           if($action eq "BT_SET_AGENT");
+&get_infoframes()         if($action eq "GET_INFOFRAMES");
 
 
 #
 # functions 
 #
+
+# Read-only: the AVI and DRM (HDR) infoframes the HDMI encoder is sending, from
+# debugfs dri/N/HDMI-A-n/infoframes. Those files are root-only (0400), so the
+# unprivileged WebUI asks here. Prints "avi=<hex>" and "drm=<hex>" with
+# colon-separated bytes in wire order; an inactive port's file is empty.
+# ARGV[1] optionally names the preferred connector (HDMI-A-1 / HDMI-A-2).
+sub get_infoframes(@) {
+ my $port=defined($ARGV[1]) ? $ARGV[1] : "";
+ $port="" if($port!~/^HDMI-A-\d$/);
+ my @dirs=sort glob("/sys/kernel/debug/dri/*/HDMI-A-*/infoframes");
+ my @preferred=$port ne "" ? (grep { m{/\Q$port\E/infoframes$} } @dirs) : ();
+ foreach my $pair (["avi","avi"],["drm","hdr_drm"]) {
+  my ($label,$type)=@{$pair};
+  my $hex="";
+  foreach my $dir (@preferred,@dirs) {
+   my $file="$dir/$type";
+   next if(!-r $file || !open(my $fh,"<:raw",$file));
+   local $/;
+   my $bytes=<$fh>;
+   close($fh);
+   next if(!defined($bytes) || length($bytes) < 4);
+   $hex=join(":",map { sprintf("%02x",$_) } unpack("C*",$bytes));
+   last;
+  }
+  print "$label=$hex\n";
+ }
+ exit 0;
+}
 
 sub pgen_cmd_exists(@) {
  my $cmd=shift;

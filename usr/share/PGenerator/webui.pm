@@ -12635,12 +12635,53 @@ sub webui_bluetooth_pan_restart (@) {
  return '{"status":"error","message":"'.$raw.'"}';
 }
 
+# The infoframe the encoder is sending, as colon-separated hex in wire order
+# (type, version, length, checksum, payload). Bookworm kernels publish each one
+# under debugfs dri/N/HDMI-A-n/infoframes/{avi,hdr_drm,...}; an inactive port's
+# file is empty. Prefer the configured output port.
+sub webui_infoframe_debugfs_hex (@) {
+ my ($type)=@_;
+ my @dirs=sort glob("/sys/kernel/debug/dri/*/HDMI-A-*/infoframes");
+ my $port=(defined($hdmi_1) && $hdmi_1 ne "") ? $hdmi_1 : "";
+ my ($preferred)=$port ne "" ? (grep { m{/\Q$port\E/infoframes$} } @dirs) : ();
+ foreach my $dir ((defined($preferred) ? ($preferred) : ()),@dirs) {
+  my $file="$dir/$type";
+  next if(!-r $file || !open(my $fh,"<:raw",$file));
+  local $/;
+  my $bytes=<$fh>;
+  close($fh);
+  next if(!defined($bytes) || length($bytes) < 4);
+  return join(":",map { sprintf("%02x",$_) } unpack("C*",$bytes));
+ }
+ return "";
+}
+
 sub webui_infoframes_json (@) {
- my $dmesg=`timeout 3 /bin/dmesg 2>/dev/null`;
- my ($avi_hex,$drm_hex)=("","");
- foreach my $line (split(/\n/,$dmesg)) {
-  if($line=~/AVI IF:\s*(.+)/) { $avi_hex=$1; }
-  if($line=~/DRM IF:\s*(.+)/) { $drm_hex=$1; }
+ my $avi_hex=&webui_infoframe_debugfs_hex("avi");
+ my $drm_hex=&webui_infoframe_debugfs_hex("hdr_drm");
+ # The daemon runs unprivileged and the debugfs infoframe files are 0400
+ # root, so on a stock system the direct read above finds nothing: ask the
+ # root helper (read-only GET_INFOFRAMES) when the files exist.
+ my @infoframe_dirs=glob("/sys/kernel/debug/dri/*/HDMI-A-*/infoframes");
+ if(($avi_hex eq "" || $drm_hex eq "") && @infoframe_dirs
+    && defined($sudo_cmd) && $sudo_cmd ne "") {
+  my $cmd=&pg_root_helper_shell(5,"GET_INFOFRAMES",(defined($hdmi_1) ? $hdmi_1 : ""));
+  foreach my $line (split(/\n/,`$cmd 2>/dev/null`)) {
+   $avi_hex=$1 if($avi_hex eq "" && $line=~/^avi=([0-9a-f:]*)$/);
+   $drm_hex=$1 if($drm_hex eq "" && $line=~/^drm=([0-9a-f:]*)$/);
+  }
+ }
+ # The BiasiLinux Pi 4 kernel had no infoframe debugfs; its patched vc4
+ # driver logged them instead.
+ if($avi_hex eq "" || $drm_hex eq "") {
+  my $dmesg=`timeout 3 /bin/dmesg 2>/dev/null`;
+  my ($log_avi,$log_drm)=("","");
+  foreach my $line (split(/\n/,$dmesg)) {
+   if($line=~/AVI IF:\s*(.+)/) { $log_avi=$1; }
+   if($line=~/DRM IF:\s*(.+)/) { $log_drm=$1; }
+  }
+  $avi_hex=$log_avi if($avi_hex eq "");
+  $drm_hex=$log_drm if($drm_hex eq "");
  }
  $avi_hex=~s/"/\\"/g;
  $drm_hex=~s/"/\\"/g;

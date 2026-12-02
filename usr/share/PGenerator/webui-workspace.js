@@ -23604,6 +23604,8 @@ function pgInitialRetry(name,fn,delays){
  setTimeout(()=>loadBluetooth(),1200);
  setTimeout(()=>loadWifiRadio(),1300);
  setTimeout(()=>loadInfoframes(),1500);
+ // Infoframes follow every output change; reading them is a debugfs file read.
+ setInterval(()=>{ if(!document.hidden) loadInfoframes(); },10000);
  setTimeout(()=>checkUpdate(),60000);
  setInterval(checkPing,10000);
  setInterval(()=>loadStats(true),3000);
