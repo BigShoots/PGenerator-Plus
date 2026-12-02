@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.png">
-    <img src="docs/logo-light.png" alt="PGenerator+" width="420">
+    <source media="(prefers-color-scheme: dark)" srcset="screenshots/logo-dark.png">
+    <img src="screenshots/logo-light.png" alt="PGenerator+" width="420">
   </picture>
 </p>
 
@@ -20,7 +20,7 @@
 PGenerator+ sends exact SDR, HDR10, HLG and Dolby Vision test patterns over HDMI. Use it as the pattern source for calibration software on your computer, or plug a USB meter into the Pi and measure and calibrate the display from a web page, with no computer software at all.
 
 <p align="center">
-  <img src="docs/screenshot-calibration.png" alt="Greyscale measurements in the PGenerator+ web interface" width="860">
+  <img src="screenshots/calibration.png" alt="Greyscale measurements in the PGenerator+ web interface" width="860">
 </p>
 
 ## What it does
