@@ -18189,22 +18189,50 @@ function cie2dUnbindHandlers(canvas){
  if(!canvas) return;
 }
 
-// CIE ΔY% luminance-error ring. Only drawn when Include luminance error is on.
+// CIE ΔY% luminance-error gauge. Only drawn when Include luminance error is on.
 // Distinct from the always-drawn measured filled dot (chroma position).
-// Returns false when |ΔY%| is negligible so tiny Y errors don't look like rings.
+// A fixed-size faint track with an arc from 12 o'clock whose sweep is the
+// error magnitude (full circle at METER_CIE_LUM_GAUGE_FULL_PCT), coloured by
+// the same severity bands as the tooltip's ΔY row (<2 green, <5 orange, else
+// red). ▲ above the ring = brighter than target, ▼ = dimmer. Errors >= 5% also
+// get a numeric label. Returns false when |ΔY%| is negligible.
+const METER_CIE_LUM_GAUGE_FULL_PCT=20;
 function meterCieDrawLumErrorHalo(ctx,px,py,deltaPct,scale){
  if(px==null||py==null||deltaPct==null||!isFinite(deltaPct)) return false;
  const abs=Math.abs(deltaPct);
  if(abs<0.75) return false; // ignore sub-1% Y noise — looks like "always on" otherwise
  const s=(scale!=null&&scale>0)?scale:1;
- // Thin ring, radius still scales with |ΔY%| so it stays readable without clutter.
- const haloRadius=(9+Math.min(26,abs*0.4))*s;
- const haloColor=deltaPct>=0?'rgba(82,196,255,0.85)':'rgba(255,176,84,0.85)';
+ const rgb=abs<2?'76,175,80':(abs<5?'255,152,0':'244,67,54');
+ const col='rgb('+rgb+')';
+ const r=11*s;
+ const frac=Math.min(1,abs/METER_CIE_LUM_GAUGE_FULL_PCT);
+ const start=-Math.PI/2;
+ const sweep=frac*Math.PI*2*(deltaPct>=0?1:-1);
  ctx.save();
- ctx.strokeStyle=haloColor;
- ctx.lineWidth=Math.max(0.9,1.0*s); // keep thin on HiDPI / 3D persp scale
- ctx.setLineDash(deltaPct>=0?[]:[4,3]);
- ctx.beginPath();ctx.arc(px,py,haloRadius,0,Math.PI*2);ctx.stroke();
+ ctx.setLineDash([]);
+ ctx.strokeStyle='rgba('+rgb+',0.22)';
+ ctx.lineWidth=Math.max(1,1.3*s);
+ ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);ctx.stroke();
+ ctx.strokeStyle=col;
+ ctx.lineWidth=Math.max(1.8,2.6*s);
+ ctx.lineCap=frac>=1?'butt':'round';
+ ctx.beginPath();ctx.arc(px,py,r,start,start+sweep,deltaPct<0);ctx.stroke();
+ const ty=py-r-5*s,w=3.4*s,h=3.6*s;
+ ctx.fillStyle=col;
+ ctx.beginPath();
+ if(deltaPct>=0){ctx.moveTo(px-w,ty+h/2);ctx.lineTo(px+w,ty+h/2);ctx.lineTo(px,ty-h/2);}
+ else{ctx.moveTo(px-w,ty-h/2);ctx.lineTo(px+w,ty-h/2);ctx.lineTo(px,ty+h/2);}
+ ctx.closePath();ctx.fill();
+ if(abs>=5){
+  const text=(deltaPct>=0?'+':'−')+(abs<10?abs.toFixed(1):String(Math.round(abs)))+'%';
+  const light=(typeof meterCieLightMode==='function')&&meterCieLightMode();
+  ctx.font='600 '+Math.max(9,Math.round(10*s))+'px system-ui,sans-serif';
+  ctx.textBaseline='middle';ctx.textAlign='left';
+  ctx.lineJoin='round';ctx.lineWidth=3;
+  ctx.strokeStyle=light?'rgba(255,255,255,0.9)':'rgba(10,12,18,0.85)';
+  ctx.strokeText(text,px+r+4*s,py);
+  ctx.fillStyle=col;ctx.fillText(text,px+r+4*s,py);
+ }
  ctx.restore();
  return true;
 }
