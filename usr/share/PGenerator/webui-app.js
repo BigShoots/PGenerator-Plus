@@ -8865,7 +8865,11 @@ function meterTargetXYZForReading(reading){
 	   let greyWhite=null;
 	   try{ greyWhite=meterGreyscaleChartWhiteReference(meterReadings); }catch(e){}
    const greyY=meterReadingLuminanceNits(greyWhite);
-   if(greyY>0) refY=greyY;
+   if(greyY>0) refY=meterGreyYnReferenceWhiteY(greyWhite,greyY);
+   // The white is a super-white headroom reading scaled back to 100%:
+   // steps above 100% (105/109) keep their above-white Yn instead of the
+   // SDR clamp to 1.0 inside meterGreyscaleTargetYFromYn.
+   const headroomWhite=greyY>0&&refY>0&&refY<greyY-1e-6;
    const step=targetStep||((typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null);
    const stepIre=(step&&typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(step):null;
    const ire=(typeof meterGreyscaleTargetSlotIre==='function')?meterGreyscaleTargetSlotIre(reading):null;
@@ -8879,7 +8883,7 @@ function meterTargetXYZForReading(reading){
 	   }catch(e){}
 	   const measuredDvTargetY=(typeof meterDvAbsoluteReadingTargetY==='function')?meterDvAbsoluteReadingTargetY(reading):null;
 	   const targetY=measuredDvTargetY!=null?measuredDvTargetY:
-	    (Number.isFinite(tYn)?meterGreyscaleTargetYFromYn(tYn,peak,black||0):null);
+	    (Number.isFinite(tYn)?((headroomWhite&&tYn>1)?tYn*peak:meterGreyscaleTargetYFromYn(tYn,peak,black||0)):null);
 	   const fallbackTargetY=(targetY!=null&&Number.isFinite(targetY))?targetY:
 	    ((typeof meterGreyTargetLuminance==='function')?meterGreyTargetLuminance(targetIre,peak,black||0,code):null);
 	   if(Number.isFinite(fallbackTargetY)&&fallbackTargetY>=0) greyTargetY=fallbackTargetY;
@@ -8926,6 +8930,26 @@ function meterTargetXYZForReading(reading){
  }
  if(meterReadingIsGreyscale(reading)) return meterGreyChartTargetXYZForReading(reading);
 	 return targetColorXYZAbs(reading.r_code,reading.g_code,reading.b_code);
+}
+
+// target_Yn on greyscale steps is relative to 100% white. On the LG SDR26
+// YCbCr-Limited ladder the chart's white reference is the 109% super-white
+// reading, whose own target_Yn (about 1.23 at gamma 2.4) says how far above
+// 100% it sits. Scaling target_Yn by that raw 109% Y graded every step
+// against a white ~23% too bright (99% looked ~19% dark, ΔE ITP ~16) while
+// the plotted target line, which uses the ladder curve, stayed correct.
+// Return the 100%-white luminance the Yn stamps are relative to.
+// Scope: ONLY readings restored from saved history (_history_restore, set in
+// meterRestoreSeriesFromCache). Live reads and AutoCal runs already chart
+// correctly and are deliberately left untouched.
+function meterGreyYnReferenceWhiteY(white,whiteY){
+ const y=Number(whiteY);
+ if(!(y>0)||!white||white.synthetic_target||!white._history_restore) return y;
+ const ire=Number(white.nominal_ire!=null?white.nominal_ire:(white.plot_ire!=null?white.plot_ire:white.ire));
+ if(!(Number.isFinite(ire)&&ire>100.5)) return y;
+ const yn=Number(white.target_Yn);
+ if(!(Number.isFinite(yn)&&yn>1.0001&&yn<2)) return y;
+ return y/yn;
 }
 
 function meterTargetChromaticityForReading(reading){
@@ -15567,6 +15591,10 @@ function meterRestoreSeriesFromCache(key){
  let restoredReadings=JSON.parse(JSON.stringify(cached.readings||[]));
  let restoredWhite=cached.white_reading?JSON.parse(JSON.stringify(cached.white_reading)):null;
  let restoredBlack=cached.black_reading?JSON.parse(JSON.stringify(cached.black_reading)):null;
+ // Mark readings that came from saved history (see meterGreyYnReferenceWhiteY).
+ // Live reads and AutoCal status build fresh reading objects without it.
+ restoredReadings.forEach(rd=>{ if(rd&&typeof rd==='object') rd._history_restore=true; });
+ if(restoredWhite&&typeof restoredWhite==='object') restoredWhite._history_restore=true;
  if(cached.type==='colors'||cached.type==='saturations'){
   const observer=meterChromaticityObserver();
   const observerEntry=cached.observer_readings&&cached.observer_readings[observer];
