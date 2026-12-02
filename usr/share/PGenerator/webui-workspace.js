@@ -8210,13 +8210,37 @@ function meterFullAutoCalPictureModeReportable(){
  return null;
 }
 
+// Only picture modes with an LG calibration namespace can take the DDC 1D LUT
+// and 3D LUT. Vivid, Standard, Eco, Sports and Personalised have none: the
+// helper refuses them deep inside the reset ("not mapped for picture mode"),
+// which surfaced as a misleading brightness/contrast reset failure. The TV's
+// effective catalogue is authoritative (calibration.internal_mode); the token
+// list mirrors lg_picture_mode_for_calibration for when it is not loaded.
+function meterFullAutoCalModeCalibratable(value){
+ const mode=String(value||'');
+ if(!mode) return false;
+ const token=(typeof lgPictureModeToken==='function')?lgPictureModeToken(mode):mode.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const catalogue=(typeof lgDisplayControlSnapshot!=='undefined'&&lgDisplayControlSnapshot&&lgDisplayControlSnapshot.generation_profile)
+  ?lgDisplayControlSnapshot.generation_profile.picture_mode_catalogue:null;
+ if(catalogue&&typeof catalogue==='object'){
+  for(const rows of Object.values(catalogue)){
+   for(const row of Object.values(rows||{})){
+    if(!row||row.value!==mode||!row.calibration||typeof row.calibration!=='object') continue;
+    return !!row.calibration.internal_mode;
+   }
+  }
+ }
+ return /^(?:isf)?expert[12]$|^cinema$|^filmmaker(?:mode)?$|^game$|^technicolor(?:expert)?$|^hdr(?:cinema|filmmaker(?:mode)?|game|technicolor(?:expert)?)$|^dolby(?:vision|hdr)(?:cinema|cinemabright|cinemadark|filmmaker|game)$/.test(token);
+}
+
 function meterFullAutoCalPictureModeRender(){
  const select=document.getElementById('meterFullAutoCalPictureMode');
  if(!select) return;
  const signal=(typeof lgSignalModeKey==='function')?lgSignalModeKey():'sdr';
  const current=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
- const options=(typeof lgPictureModeOptions==='function')?lgPictureModeOptions(signal,current)
-  :((typeof lgPictureModesForSignal==='function')?lgPictureModesForSignal(signal):[]);
+ const options=((typeof lgPictureModeOptions==='function')?lgPictureModeOptions(signal,current)
+  :((typeof lgPictureModesForSignal==='function')?lgPictureModesForSignal(signal):[]))
+  .filter(item=>meterFullAutoCalModeCalibratable(item[0]));
  select.textContent='';
  const blank=document.createElement('option');
  blank.value='';

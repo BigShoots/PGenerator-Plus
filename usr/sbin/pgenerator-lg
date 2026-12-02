@@ -2797,7 +2797,8 @@ foreach my $attempt (@panel_payloads) {
   ddc_response => $ddc_result,
  });
 	 if(!$basic_picture_reset_ok && &lg_picture_reset_is_blocking($generation,$basic_picture_reset_ok,$ddc_cal_reset_ok || $white_balance_reset_satisfied_by_ddc,$last_message)) {
-	  return &json_error($last_message||"LG TV rejected the brightness/contrast reset keys for this picture mode.",{
+	  my $ddc_refusal=(ref($ddc_result) eq "HASH" && ($ddc_result->{"status"}||"") eq "error" && ($ddc_result->{"message"}||"") =~ /not mapped for picture mode/) ? $ddc_result->{"message"} : ""; # the real cause for Vivid/Standard; the generic text hid it
+		  return &json_error($last_message||$ddc_refusal||"LG TV rejected the brightness/contrast reset keys for this picture mode.",{
 	   ip => $ip,
 	   active_picture_mode => $active_picture_mode,
 	   hdr_calman_reset_attempted => &json_bool($hdr_calman_reset_attempted),
