@@ -10796,8 +10796,18 @@ function rgbBalanceLstar(reading,whiteRef,modeOrIncl,blackLevel,shadowWeighted){
   // skews the gamma error on full-range output (min=0 codes decoded through a
   // min=16 range -> wildly wrong signal at low/mid IRE, the "unbalanced lines").
   // Non-SDR26 modes fall straight back to meterGreyTargetLuminance(ire,...,code).
+  // Restored-history SDR26 only (see meterGreyYnReferenceWhiteY): the white
+  // is the 109% read, but target_Yn is relative to 100% white, so scale the
+  // stamp by the 100%-white equivalent. Live reads take the original path.
+  const ynWhite=(typeof meterGreyYnReferenceWhiteY==='function')?meterGreyYnReferenceWhiteY(whiteRef,whiteXYZ.Y):whiteXYZ.Y;
+  const historyYn=Number(reading&&reading.target_Yn);
+  const historyHeadroom=ynWhite>0&&ynWhite<whiteXYZ.Y-1e-6&&Number.isFinite(historyYn)&&historyYn>=0
+   &&!meterChartIsHdr()&&!meterChartIsDv();
+  const historyPeak=historyHeadroom?meterGreyTargetPeak(ynWhite):0;
   const tgtLum=(meterReadingIsPeakHeadroom(reading)&&mode!=='eotf') ? readingXYZ.Y :
-   ((typeof meterGreyTargetLuminanceForChartPoint==='function')
+   historyHeadroom
+    ? (historyYn>1 ? historyYn*historyPeak : meterGreyscaleTargetYFromYn(historyYn,historyPeak,Lb))
+    : ((typeof meterGreyTargetLuminanceForChartPoint==='function')
     ? meterGreyTargetLuminanceForChartPoint(ire/100,Lw,Lb,meterBalanceTargetRow(reading,ire))
     : meterGreyTargetLuminance(ire,Lw,Lb,reading.r_code));
   const targetNormY=(mode==='eotf')?whiteXYZ.Y:Lw;
