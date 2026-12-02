@@ -3732,6 +3732,13 @@ function meterAutoCalDdcResetReadbackKeys(){
  return [...new Set(keys.filter(Boolean))];
 }
 
+// The picture mode the operator chose in the Full Auto Cal wizard. While that
+// run is active it is the run's target: the LG card's shared selection falls
+// back to the previously stored mode whenever a picture-mode switch reply
+// fails or times out (the TV may still have switched), and the run must not
+// silently follow it into a different mode.
+let meterFullAutoCalTargetPictureMode='';
+
 function meterLgPictureModeValue(fallback){
  const configured=(typeof lgSignalModeKey==='function')?lgSignalModeKey():String((document.getElementById('signal_mode')||{}).value||'sdr').toLowerCase();
  const matches=(v)=>{
@@ -3740,6 +3747,10 @@ function meterLgPictureModeValue(fallback){
   if(typeof lgPictureModeMatchesSignal==='function' && !lgPictureModeMatchesSignal(v,configured)) return '';
   return v;
  };
+ if(meterFullAutoCalTargetPictureMode&&typeof meterFullAutoCalRunning!=='undefined'&&meterFullAutoCalRunning){
+  const target=matches(meterFullAutoCalTargetPictureMode);
+  if(target) return target;
+ }
  if(typeof lgSelectedPictureModeValue==='function'){
   const selected=matches(lgSelectedPictureModeValue());
   if(selected) return selected;
@@ -5928,6 +5939,33 @@ async function meterAutoCalResetDdc(){
     ? 'Select an HDR picture mode on the LG display card before Auto Cal reset.'
     : 'Select an LG picture mode on the display card before Auto Cal reset.'));
  }
+ // Read the TV's own picture mode BEFORE anything is written. The preflight
+ // check after this reset compares the same thing, but by then the forced
+ // DDC baseline write below has already zeroed the 1D LUT of `pictureMode`
+ // (and entering calibration mode for it can switch the panel into it) --
+ // the wrong mode's calibration is gone before the run refuses. SDR only:
+ // HDR/DV picture-mode tokens read back under different aliases and keep
+ // relying on the helper's own probe.
+ if(!hdrWorkflow){
+  let probe=null;
+  try{
+   probe=await fetchJSON('/api/lg/picture-settings',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({keys:['pictureMode'],picture_mode:'',signal_mode:resetSigMode||'sdr',ignore_calibration_picture_mode:true}),
+    _quiet:true,
+    _timeoutMs:15000
+   });
+  }catch(e){probe=null;}
+  const canon=(v)=>(typeof lgPictureModeCanonicalValue==='function')?(lgPictureModeCanonicalValue(v)||String(v||'')):String(v||'');
+  const onTv=(probe&&probe.status==='ok'&&!probe.virtual_picture_settings&&probe.picture_settings)?canon(probe.picture_settings.pictureMode||''):'';
+  if(onTv&&onTv!==canon(pictureMode)){
+   const label=(v)=>(typeof lgPictureModeLabel==='function')?lgPictureModeLabel(v):v;
+   const err=new Error('Full Auto Cal is set to calibrate "'+label(pictureMode)+'", but the TV is in "'+label(onTv)+'". Nothing was written. Select the mode you want calibrated, or change the TV, then start again');
+   err.noResetRecovery=true; // "Continue anyway" would calibrate the wrong mode
+   throw err;
+  }
+ }
  meterAutoCalResetNotice='';
  let pictureModeReset=null;
  let pictureResetMessage='Unable to reset LG picture mode.';
@@ -6250,7 +6288,7 @@ async function meterAutoCalResetWithRecovery(name,fn,hint){
    const msg=(e&&e.message)?e.message:String(e);
    // A user-initiated stop (or the stop sentinel from Cancel below) is always
    // honored — never trapped behind the recovery dialog.
-   if(meterAutoCalStopRequested||msg==='LG Auto Cal stopped') throw e;
+   if(meterAutoCalStopRequested||msg==='LG Auto Cal stopped'||(e&&e.noResetRecovery)) throw e;
    meterAutoCalSetOverlay(true,{phase:'disclaimer',current_name:name+' failed',message:msg});
    const choice=await meterFullAutoCalConfirmDialog({
     title:name+' failed',
@@ -8947,6 +8985,7 @@ async function meterStartFullAutoCal(){
  const hdrMatrixOnly=(signalMode==='hdr10');
 	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
+	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
 		 const postCommitPolishEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'postCommitPolishEnabled'))
 		  ? accepted.postCommitPolishEnabled===true
 		  : false;
