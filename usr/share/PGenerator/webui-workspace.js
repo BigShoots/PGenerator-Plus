@@ -23594,6 +23594,7 @@ function pgInitialRetry(name,fn,delays){
  refreshSavedSettingsSnapshot();
  await Promise.all([checkPing(),loadStats(true)]);
  loadMemory();
+ loadFan();
  setTimeout(()=>loadMeterSettings(),500);
  meterAutoCalLoadTargetYDefault();
  // CEC: adapter init can be slow on boot. Retry twice on init so the
@@ -23606,6 +23607,8 @@ function pgInitialRetry(name,fn,delays){
  setTimeout(()=>loadInfoframes(),1500);
  // Infoframes follow every output change; reading them is a debugfs file read.
  setInterval(()=>{ if(!document.hidden) loadInfoframes(); },10000);
+ // Fan card: keep the temperature and fan state current while it is on screen.
+ setInterval(()=>{ const g=document.getElementById('fanInfo'); if(!document.hidden&&g&&g.offsetParent!==null) loadFan(true); },10000);
  setTimeout(()=>checkUpdate(),60000);
  setInterval(checkPing,10000);
  setInterval(()=>loadStats(true),3000);

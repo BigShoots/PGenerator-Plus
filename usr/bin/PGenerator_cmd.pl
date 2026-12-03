@@ -93,6 +93,7 @@ $root_video_pid_file="/tmp/PGenerator_video.pid";
 &set_gpu_memory()         if($action eq "SET_GPU_MEMORY");
 &set_cma_memory()         if($action eq "SET_CMA_MEMORY");
 &set_boot_memory()        if($action eq "SET_BOOT_MEMORY");
+&set_fan()                if($action eq "SET_FAN");
 &set_dtoverlay()          if($action eq "SET_DTOVERLAY");
 &set_boot_config()        if($action eq "SET_BOOT_CONFIG");
 &set_refresh()            if($action eq "SET_REFRESH");
@@ -1085,6 +1086,63 @@ sub set_boot_memory(@) {
   &write_file("$bootloader_file.tmp",$bootloader_file,$content);
   &apply_bootloader();
  }
+}
+
+###############################################
+#             Set Fan function                #
+#  Off, or the CPU temperature the fan starts #
+#  at (see PGFan.pm). Saved in the boot       #
+#  config, then written to the running        #
+#  kernel's fan steps when it has them, so a  #
+#  reboot is only needed when FAN_LIVE=0.     #
+###############################################
+sub set_fan(@) {
+ my $setting=defined($ARGV[1]) ? $ARGV[1] : "";
+ my $pin=defined($ARGV[2]) ? $ARGV[2] : "";
+ my ($saved,$live)=(0,0);
+ if(eval { require PGFan; 1 } && PGFan::setting_ok($setting)) {
+  my $old;
+  if(open(my $in,"<",$bootloader_file)) {
+   local $/;
+   $old=<$in>;
+   close($in);
+  }
+  my $new=(defined $old && $old ne "") ? PGFan::rewrite_boot_config($old,$setting,$pin) : undef;
+  if(defined $new && $new eq $old) {
+   $saved=1;
+  } elsif(defined $new) {
+   # The boot config is replaced only by a complete copy; the first
+   # change keeps the original beside it.
+   my $tmp="$bootloader_file.pgen-fan.$$";
+   my $ok=0;
+   if(open(my $out,">",$tmp)) {
+    $ok=(print $out $new) ? 1 : 0;
+    $ok=0 if(!close($out));
+   }
+   $ok=0 if($ok && (-s $tmp) != length($new));
+   if($ok) {
+    copy($bootloader_file,"$bootloader_file.pgen-before-fan") if(!-e "$bootloader_file.pgen-before-fan");
+    $ok=rename($tmp,$bootloader_file) ? 1 : 0;
+   }
+   unlink($tmp) if(!$ok && -e $tmp);
+   if($ok) {
+    &apply_bootloader(1) if(-x $boot_loader_bin);
+    system("timeout 5 $sync >/dev/null 2>&1");
+    $saved=1;
+   }
+  }
+  if($saved) {
+   my $model="";
+   if(open(my $fh,"<","/proc/device-tree/model")) {
+    local $/;
+    $model=<$fh>;
+    close($fh);
+   }
+   $live=PGFan::apply_live("/sys/class/thermal/thermal_zone0",PGFan::board_kind($model),$setting) ? 1 : 0;
+  }
+ }
+ print "FAN_SAVED=$saved\nFAN_LIVE=$live\n";
+ exit 0;
 }
 
 ###############################################

@@ -19,6 +19,7 @@ BEGIN {
 }
 use PGMath ();
 use PGIdleCard ();
+use PGFan ();
 use PGLut3d ();
 use PGEdidDolby ();
 use PGCalibrationMath qw(
@@ -2245,6 +2246,19 @@ sub webui_handle_request (@) {
       print $client "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
      }
     }
+   }
+   elsif($path eq "/api/boot/fan") {
+    # Off, or the CPU temperature the fan starts at. Saved in the boot
+    # config and, where the running kernel has the fan's steps, applied at
+    # once; the reply says whether a reboot is still needed.
+    my ($code,$r)=(200,"");
+    if($method eq "POST") {
+     ($code,$r)=&webui_fan_apply($body);
+    } else {
+     $r=&webui_fan_json();
+    }
+    my $len=length($r);
+    print $client "HTTP/1.1 $code ".($code==200 ? "OK" : "Bad Request")."\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$r";
    }
    elsif($path eq "/api/meter/status") {
     my $result=&webui_meter_status();
@@ -13346,6 +13360,68 @@ sub webui_boot_memory_model (@) {
  # Bookworm full-KMS boots (Pi 4 included) size graphics memory by CMA too.
  return "cma" if(-d "/run/systemd/system");
  return "gpu_mem";
+}
+# System > Fan. The setting is read from the boot config (PGFan.pm), the
+# rest from the running kernel: CPU temperature, what the fan is doing, and
+# whether the kernel's fan steps already match the setting.
+sub webui_fan_board_kind (@) {
+ return PGFan::board_kind(&read_from_file("/proc/device-tree/model"));
+}
+sub webui_fan_json (@) {
+ my $kind=&webui_fan_board_kind();
+ my $content="";
+ if(open(my $fh,"<",$bootloader_file)) {
+  local $/;
+  $content=<$fh>;
+  close($fh);
+  $content="" if(!defined $content);
+ }
+ my $parsed=PGFan::parse_boot_config($content);
+ my $setting=PGFan::configured_setting($parsed,$kind);
+ my $zone="/sys/class/thermal/thermal_zone0";
+ my $pending=(PGFan::setting_ok($setting) && !PGFan::live_matches($zone,$kind,$setting)) ? "true" : "false";
+ my $status=PGFan::live_status("/sys/class/thermal","/sys/devices/platform/cooling_fan/hwmon/*/fan1_input");
+ my $num=sub { my $v=shift; return defined $v ? $v+0 : "null"; };
+ my $cpu=defined $status->{cpu_mc} ? sprintf("%.1f",$status->{cpu_mc}/1000) : "null";
+ (my $fan_type=$status->{type})=~s/[^A-Za-z0-9_-]//g;
+ (my $overlay=$parsed->{pi4}{overlay})=~s/[^A-Za-z0-9_-]//g;
+ my $pin=($parsed->{pi4}{pin}=~/^\d+$/) ? $parsed->{pi4}{pin}+0 : $PGFan::DEFAULT_PIN;
+ return "{\"board\":\"$kind\",\"setting\":\"$setting\""
+  .",\"default_temp\":".PGFan::default_temp($kind)
+  .",\"options\":[".join(",",@PGFan::TEMPS)."]"
+  .",\"pin\":$pin,\"overlay\":\"$overlay\""
+  .",\"cpu_temp_c\":$cpu"
+  .",\"fan\":{\"present\":".($status->{present} ? "true" : "false")
+  .",\"type\":\"$fan_type\",\"state\":".$num->($status->{state})
+  .",\"max_state\":".$num->($status->{max_state}).",\"rpm\":".$num->($status->{rpm})."}"
+  .",\"pending_reboot\":$pending}";
+}
+sub webui_fan_apply (@) {
+ my $body=shift;
+ $body="" if(!defined $body);
+ my $setting="";
+ $setting=$1 if($body=~/"setting"\s*:\s*"?(off|\d{2})"?\s*[,}]/);
+ my $allowed=($setting eq "off" || grep { "$_" eq $setting } @PGFan::TEMPS) ? 1 : 0;
+ if(!$allowed) {
+  return (400,'{"status":"error","message":"Send setting: off, or a start temperature of '.join(", ",@PGFan::TEMPS).'"}');
+ }
+ my $kind=&webui_fan_board_kind();
+ my $parsed=PGFan::parse_boot_config(&read_from_file($bootloader_file));
+ if($kind eq "pi4" && $parsed->{pi4}{state} eq "other") {
+  (my $overlay=$parsed->{pi4}{overlay})=~s/[^A-Za-z0-9_-]//g;
+  return (400,"{\"status\":\"error\",\"message\":\"config.txt sets the fan up with the $overlay overlay, which this setting does not change\"}");
+ }
+ my $cmd=&pg_root_helper_shell(20,"SET_FAN",$setting);
+ my $out=`$cmd 2>/dev/null`;
+ $out="" if(!defined $out);
+ if($out!~/^FAN_SAVED=1$/m) {
+  return (400,'{"status":"error","message":"The fan setting could not be saved to the boot config"}');
+ }
+ my $live=($out=~/^FAN_LIVE=1$/m) ? 1 : 0;
+ my $what=($setting eq "off") ? "The fan is set to off" : "The fan is set to start at $setting \\u00b0C";
+ my $message=$live ? "$what." : "$what. Reboot for it to take effect.";
+ return (200,"{\"status\":\"ok\",\"setting\":\"$setting\",\"live\":".($live ? "true" : "false")
+  .",\"reboot_required\":".($live ? "false" : "true").",\"message\":\"$message\"}");
 }
 # (CmaTotal, CmaFree) in MB from /proc/meminfo, undef when unavailable.
 sub webui_cma_pool_mb (@) {

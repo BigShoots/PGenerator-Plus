@@ -2597,6 +2597,92 @@ async function applyMemory(){
  else toast(r&&r.message?r.message:'Failed to apply','err');
 }
 
+// System > Fan: Off, or the CPU temperature the fan starts at. The setting is
+// saved in the boot config and, when the running kernel has the fan's steps
+// (always on a Pi 5; on a Pi 4 once its fan overlay is loaded), applied at
+// once, so a reboot is only offered when the reply asks for one.
+let fanModel=null;
+function fanSettingLabel(value,model){
+ if(value==='off')return 'Off';
+ const isDefault=model&&String(model.default_temp)===String(value);
+ return value+' °C'+(isDefault?' (default)':'');
+}
+function fanStateText(m){
+ const f=m.fan||{};
+ if(!f.present)return m.board==='pi5'?'Not detected':'Not controlled';
+ if(f.rpm!=null&&f.max_state>1){
+  return f.rpm>0?f.rpm+' rpm (speed '+f.state+' of '+f.max_state+')':'Stopped';
+ }
+ return f.state>0?'Running':'Stopped';
+}
+async function loadFan(infoOnly){
+ const m=await fetchJSON('/api/boot/fan',{_quiet:true});
+ if(!m||!m.board)return;
+ fanModel=m;
+ const set=String(m.setting);
+ const usable=(set==='off'||/^\d+$/.test(set));
+ const sel=document.getElementById('fan_setting');
+ if(sel&&!infoOnly){
+  sel.innerHTML='';
+  const values=['off'].concat((m.options||[]).map(String));
+  if(usable&&!values.includes(set))values.push(set);
+  values.sort((a,b)=>a==='off'?-1:b==='off'?1:Number(a)-Number(b));
+  values.forEach(v=>{
+   const o=document.createElement('option');o.value=v;o.textContent=fanSettingLabel(v,m);sel.appendChild(o);
+  });
+  sel.value=usable?set:String(m.default_temp);
+  sel.disabled=(set==='other');
+ }
+ const btn=document.getElementById('fanApplyBtn');
+ if(btn)btn.disabled=(set==='other');
+ const g=document.getElementById('fanInfo');
+ if(g){
+  g.innerHTML='';
+  addInfo(g,'CPU Temperature',m.cpu_temp_c!=null?Math.round(m.cpu_temp_c)+' °C':'unknown');
+  addInfo(g,'Fan',fanStateText(m));
+  let starts='Not set';
+  if(set==='off')starts='Off';
+  else if(set==='other')starts='Set by '+(m.overlay||'another overlay');
+  else if(usable)starts=set+' °C';
+  addInfo(g,'Starts At',starts);
+ }
+ const note=document.getElementById('fanNote');
+ if(note){
+  let text;
+  if(set==='other'){
+   text='config.txt sets the fan up with the '+(m.overlay||'another')+' overlay, so this setting does not change it.';
+  }else if(m.board==='pi5'){
+   text='For a fan on the Pi 5 fan header. The fan speeds up in steps as the Pi gets hotter and stops about 5 °C below the start temperature. The setting is kept after a reboot.';
+  }else{
+   text='For a fan with its control wire on GPIO '+m.pin+', such as the Raspberry Pi 4 Case Fan. It stops again 10 °C below the start temperature. A fan wired only to 5 V and ground always runs.';
+   if(set==='none')text='No fan setting is saved, so a fan on GPIO '+m.pin+' runs all the time. '+text;
+  }
+  if(m.pending_reboot)text='Reboot to apply the saved setting. '+text;
+  note.textContent=text;
+ }
+}
+
+async function applyFan(){
+ const setting=getVal('fan_setting');
+ if(!setting)return;
+ if(setting==='off'&&!confirm('Turn the fan off? Without it the Pi runs hotter and slows itself down above 80 °C.'))return;
+ const btn=document.getElementById('fanApplyBtn');
+ if(btn)btn.disabled=true;
+ const r=await fetchJSON('/api/boot/fan',{method:'POST',_timeoutMs:25000,
+  headers:{'Content-Type':'application/json'},body:JSON.stringify({setting:setting})});
+ if(btn)btn.disabled=false;
+ if(!r||r.status!=='ok'){
+  toast(r&&r.message?r.message:'Failed to apply','err');
+  return;
+ }
+ toast(r.message);
+ await loadFan();
+ if(r.reboot_required&&confirm('The fan setting is saved and takes effect after a reboot. Reboot now?')){
+  const rb=await fetchJSON('/api/reboot',{method:'POST'});
+  if(rb&&rb.status==='ok')toast(rb.message);
+ }
+}
+
 async function scanWifi(){
  document.getElementById('wifiList').innerHTML='<div class="spinner"></div> Scanning...';
  const nets=await fetchJSON('/api/wifi/scan');

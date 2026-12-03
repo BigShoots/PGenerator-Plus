@@ -1918,6 +1918,22 @@ __PG_AUTOMATION_CARD__
   <div style="margin-top:6px;font-size:.7rem;color:var(--text2)" id="gpuMemNote">Changes require a reboot. Increase if calibration software reports insufficient GPU memory.</div>
  </div>
 
+ <!-- Fan -->
+ <div class="card" data-widget="fan" data-desktop-workspace="system" data-desktop-order="25" draggable="true">
+  <h2><span class="drag-handle">&#9776;</span>Fan</h2>
+  <div class="info-grid" id="fanInfo" style="margin-bottom:8px"></div>
+  <div class="grid">
+   <div class="field">
+    <label for="fan_setting">Fan Starts At</label>
+    <select id="fan_setting" title="The CPU temperature at which the fan starts, or Off to keep it stopped. With the fan off, the Pi slows itself down above 80 &deg;C to stay cool."></select>
+   </div>
+  </div>
+  <div class="btn-row" style="margin-top:10px">
+   <button class="btn btn-sm btn-success" id="fanApplyBtn" onclick="applyFan()">Apply</button>
+  </div>
+  <div style="margin-top:6px;font-size:.7rem;color:var(--text2)" id="fanNote"></div>
+ </div>
+
  <!-- Software Update -->
  <div class="card span2" data-widget="update" data-desktop-workspace="system" data-desktop-order="30" draggable="true" id="updateCard">
   <h2><span class="drag-handle">&#9776;</span>Software Update</h2>
