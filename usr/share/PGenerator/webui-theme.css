@@ -741,6 +741,7 @@ transition:all .2s;line-height:1.2;font-weight:500;-webkit-tap-highlight-color:t
 .diag-tile-del{position:absolute;top:3px;right:3px;width:20px;height:20px;border:none;border-radius:4px;background:transparent;color:var(--text2);font-size:.9rem;line-height:1;cursor:pointer;padding:0}
 .diag-tile-del:hover,.diag-tile-del:focus-visible{background:var(--red);color:#fff;outline:none}
 .diag-upload-status{font-size:.68rem;color:var(--text2);margin-top:8px}
+.diag-download-all{margin-left:auto;align-self:center;flex:none}
 .pat-section{margin-bottom:8px}
 .pat-section-title{font-size:.65rem;color:var(--text2);text-transform:uppercase;
 letter-spacing:.5px;margin-bottom:4px;padding-bottom:2px;border-bottom:1px solid var(--border);

@@ -1918,6 +1918,8 @@ function diagRenderCustomTiles(){
  if(!grid) return;
  const add=document.getElementById('diagAddTile');
  grid.querySelectorAll('.diag-custom-tile').forEach(n=>n.remove());
+ const downloadAll=document.getElementById('diagDownloadAllBtn');
+ if(downloadAll) downloadAll.style.display=diagCustomAssetCount()?'':'none';
  ['image','video'].forEach(kind=>{
   (Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[]).forEach(filename=>{
    const token=diagAssetPatternToken(kind,filename);
@@ -1949,6 +1951,42 @@ function diagRenderCustomTiles(){
    grid.insertBefore(wrap,add||null);
   });
  });
+}
+function diagCustomAssetCount(){
+ return ['image','video'].reduce((n,kind)=>n+(Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind].length:0),0);
+}
+// Downloads every added image and video as one zip.
+async function diagDownloadAllAssets(){
+ const btn=document.getElementById('diagDownloadAllBtn');
+ const count=diagCustomAssetCount();
+ if(!count) return;
+ if(btn){ btn.disabled=true; btn.textContent='Preparing...'; }
+ diagUpdateUploadStatus('Bundling '+count+' file'+(count===1?'':'s')+' for download...');
+ try{
+  const response=await fetch('/api/diagnostic/download-all',{method:'POST'});
+  if(!response.ok){
+   const error=await response.json().catch(()=>null);
+   throw new Error(error&&error.message?error.message:'Could not download the added files');
+  }
+  const blob=await response.blob();
+  const match=(response.headers.get('Content-Disposition')||'').match(/filename="([^"]+)"/);
+  const filename=match?match[1]:'PGenerator_plus_diagnostic_media.zip';
+  const link=document.createElement('a');
+  link.href=URL.createObjectURL(blob);
+  link.download=filename;
+  document.body.appendChild(link);link.click();link.remove();
+  URL.revokeObjectURL(link.href);
+  const hint=typeof insecureDownloadHint==='function'?insecureDownloadHint(filename):'';
+  const message='Downloaded '+count+' file'+(count===1?'':'s')+' ('+(blob.size/1048576).toFixed(1)+' MB).'+(hint?' '+hint:'');
+  diagUpdateUploadStatus(message);
+  toast('Downloaded your images and videos');
+ }catch(e){
+  const message=e&&e.message?e.message:'Could not download the added files';
+  diagUpdateUploadStatus(message,true);
+  toast(message,true);
+ }finally{
+  if(btn){ btn.disabled=false; btn.textContent='Download all'; }
+ }
 }
 async function diagDeleteAsset(kind,filename){
  const files=Array.isArray(diagCustomAssets[kind])?diagCustomAssets[kind]:[];
@@ -2207,33 +2245,52 @@ async function diagShowUploadedAsset(kind,filename,forcePlay){
   toast(r&&r.message?r.message:'Pattern error',true);
  }
 }
-async function diagHandleAssetUpload(kind,evt){
- const input=evt&&evt.target?evt.target:null;
- const file=input&&input.files&&input.files[0]?input.files[0]:null;
- if(!file) return;
+// Adds one file; resolves to the line shown for it, rejects when the upload fails.
+async function diagAddAssetFile(kind,file){
+ const r=await diagUploadAsset(kind,file);
+ const filename=(r&&r.filename)||file.name;
+ const label=diagAssetDisplayLabel(filename);
+ if(kind!=='video') return 'Added '+label+'. Click its tile to show it.';
+ try{
+  const range=await diagPromptVideoRange();
+  const seq=await diagUploadVideoSequence(filename,file,range);
+  return 'Added '+label+' ('+seq.frameCount+' frames, '+(range==='full'?'full':'limited')+' range). Click its tile to show it.';
+ }catch(seqErr){
+  return 'Added '+label+'; it plays through the Pi video player. Click its tile to show it.';
+ }
+}
+// What the panel says once a selection of one or more files has been handled.
+function diagUploadSummary(total,added,failures,lastMessage){
+ if(total===1) return {text:failures.length?failures[0].message:lastMessage,error:failures.length>0};
+ if(!failures.length) return {text:'Added '+added+' files. Click a tile to show it.',error:false};
+ const failed=failures.map(f=>f.name+' ('+f.message+')').join('; ');
+ return {text:(added?'Added '+added+' of '+total+' files. ':'')+'Not added: '+failed,error:true};
+}
+// Uploads every file chosen in the picker, one after another. A file that
+// fails does not stop the ones after it.
+async function diagHandleAssetUploads(files,input){
+ const list=Array.from(files||[]);
+ if(!list.length) return;
  const add=document.getElementById('diagAddTile');
  if(add) add.disabled=true;
+ const kinds=new Set(); const failures=[];
+ let added=0; let lastMessage='';
  try{
-  const r=await diagUploadAsset(kind,file);
-  const filename=(r&&r.filename)||file.name;
-  const label=diagAssetDisplayLabel(filename);
-  let statusMessage='Added '+label+'. Click its tile to show it.';
-  if(kind==='video'){
+  for(let i=0;i<list.length;i++){
+   const file=list[i];
+   const kind=diagKindForFile(file);
+   if(list.length>1) diagUpdateUploadStatus('Adding '+(i+1)+' of '+list.length+': '+file.name);
    try{
-    const range=await diagPromptVideoRange();
-    const seq=await diagUploadVideoSequence(filename,file,range);
-    statusMessage='Added '+label+' ('+seq.frameCount+' frames, '+(range==='full'?'full':'limited')+' range). Click its tile to show it.';
-   }catch(seqErr){
-    statusMessage='Added '+label+'; it plays through the Pi video player. Click its tile to show it.';
+    lastMessage=await diagAddAssetFile(kind,file);
+    added++; kinds.add(kind);
+   }catch(e){
+    failures.push({name:file.name,message:e&&e.message?e.message:'Upload failed'});
    }
   }
-  await diagLoadAssetCatalog(kind);
-  diagUpdateUploadStatus(statusMessage);
-  toast(statusMessage);
- }catch(e){
-  const message=e&&e.message?e.message:'Upload failed';
-  diagUpdateUploadStatus(message,true);
-  toast(message,true);
+  for(const kind of kinds){ try{ await diagLoadAssetCatalog(kind); }catch(e){} }
+  const summary=diagUploadSummary(list.length,added,failures,lastMessage);
+  diagUpdateUploadStatus(summary.text,summary.error);
+  toast(summary.text,summary.error);
  }finally{
   if(add) add.disabled=false;
   if(input) input.value='';
@@ -2301,8 +2358,7 @@ async function stopPattern(){
 }
 document.getElementById('diagCustomFileInput').addEventListener('change',evt=>{
  const input=evt&&evt.target;
- const file=input&&input.files&&input.files[0];
- if(file) diagHandleAssetUpload(diagKindForFile(file),evt);
+ if(input&&input.files&&input.files.length) diagHandleAssetUploads(input.files,input);
 });
 function toggleSection(el){el.parentElement.classList.toggle('collapsed');}
 function getPatternTargetMax(){

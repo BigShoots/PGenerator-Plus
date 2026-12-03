@@ -2659,6 +2659,20 @@ sub webui_handle_request (@) {
      my $len=length($result);
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
     }
+    elsif($path eq "/api/diagnostic/download-all" && $method eq "POST") {
+     my ($fname,$tmp,$message)=&webui_diag_asset_download_all();
+     if($tmp ne "" && open(my $fh,"<:raw",$tmp)) {
+      my $size=-s $tmp;
+      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Disposition: attachment; filename=\"$fname\"\r\nContent-Length: $size\r\n$cors\r\n";
+      while(read($fh,my $buf,65536)){ print $client $buf; }
+      close($fh);
+     } else {
+      $message="Could not read the bundled files" if($message eq "");
+      my $r='{"status":"error","message":"'.&_webui_json_escape($message).'"}';
+      print $client "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: ".length($r)."\r\n$cors\r\n$r";
+     }
+     unlink($tmp) if($tmp ne "" && -f $tmp);
+    }
     elsif($path eq "/api/diagnostic/upload" && $method eq "POST") {
      my $result=&webui_diag_asset_upload($body);
      my $len=length($result);
@@ -9340,22 +9354,74 @@ sub _webui_diag_asset_resolve_path (@) {
  return ($safe_name,$path);
 }
 
-sub webui_diag_asset_list (@) {
+# Names of the user-added files of one kind, sorted, with their directory.
+sub _webui_diag_asset_files (@) {
  my ($kind)=@_;
  my ($resolved_kind,$dir)=&_webui_diag_asset_kind_info($kind);
- return '{"files":[]}' if($resolved_kind eq "" || $dir eq "" || !-d $dir);
- my @out;
+ return ("") if($resolved_kind eq "" || $dir eq "" || !-d $dir);
+ my @files;
  if(opendir(my $dh,$dir)) {
   while(my $f=readdir($dh)) {
    next if($f =~ /^\./);
    next if(!-f "$dir/$f");
    next if(!_webui_diag_asset_extension_allowed($resolved_kind,($f =~ /(\.[^.]+)$/ ? $1 : "")));
-   push @out, '"'.&_webui_json_escape($f).'"';
+   push @files,$f;
   }
   closedir($dh);
  }
- @out=sort { lc($a) cmp lc($b) } @out;
- return '{"files":['.join(',',@out).']}';
+ return ($dir,sort { lc($a) cmp lc($b) } @files);
+}
+
+sub webui_diag_asset_list (@) {
+ my ($kind)=@_;
+ my (undef,@files)=&_webui_diag_asset_files($kind);
+ return '{"files":['.join(',',map { '"'.&_webui_json_escape($_).'"' } @files).']}';
+}
+
+# One zip of every user-added image and video, for the Diagnostic Patterns
+# "Download all" button. Files are stored, not compressed: they already are.
+# Returns (download name, temp file, error message).
+sub webui_diag_asset_download_all (@) {
+ my (@members,$total);
+ $total=0;
+ foreach my $entry (["image","images"],["video","videos"]) {
+  my ($dir,@files)=&_webui_diag_asset_files($entry->[0]);
+  foreach my $file (@files) {
+   push @members,["$dir/$file",$entry->[1]."/".$file];
+   $total+=(-s "$dir/$file")||0;
+  }
+ }
+ return ("","","There are no added images or videos to download") if(!@members);
+ my $free_kb=0;
+ if(open(my $df,"-|","df","-Pk","/tmp")) {
+  my @lines=<$df>; close($df);
+  $free_kb=$1 if(@lines && $lines[-1] =~ /^\S+\s+\d+\s+\d+\s+(\d+)\s/);
+ }
+ return ("","","Not enough free space on the PGenerator to bundle ".sprintf("%.0f",$total/1048576)." MB of files")
+  if($free_kb > 0 && $free_kb*1024 < $total+16*1048576);
+ return ("","","Zip support is not available on this PGenerator") if(!eval { require IO::Compress::Zip; 1 });
+ my @now=localtime(time);
+ my $stamp=sprintf("%04d%02d%02d-%02d%02d%02d",$now[5]+1900,$now[4]+1,$now[3],$now[2],$now[1],$now[0]);
+ my $tmp="/tmp/pgenerator-diagnostic-media-$$-$stamp.zip";
+ my $zip64=($total >= 4000*1048576 || @members >= 65000) ? 1 : 0;
+ my $ok=eval {
+  my $zip;
+  foreach my $member (@members) {
+   my %opts=(Name=>$member->[1],Method=>IO::Compress::Zip::ZIP_CM_STORE(),Zip64=>$zip64,Time=>(stat($member->[0]))[9]);
+   if(!$zip) { $zip=IO::Compress::Zip->new($tmp,%opts) or die "zip\n"; }
+   else { $zip->newStream(%opts) or die "zip\n"; }
+   open(my $in,"<:raw",$member->[0]) or die "read\n";
+   while(read($in,my $buf,1048576)) { $zip->write($buf) or die "write\n"; }
+   close($in);
+  }
+  $zip->close() or die "close\n";
+  1;
+ };
+ if(!$ok || !-f $tmp || (-s $tmp) <= 0) {
+  unlink($tmp) if(-f $tmp);
+  return ("","","Could not bundle the added images and videos");
+ }
+ return ("PGenerator_plus_diagnostic_media_$stamp.zip",$tmp,"");
 }
 
 sub webui_diag_asset_upload (@) {

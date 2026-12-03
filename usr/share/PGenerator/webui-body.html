@@ -350,13 +350,13 @@ __PG_LOGO_DARK__
       </div>
      </section>
      <section class="diag-group diag-group-custom" aria-labelledby="diagGroupCustom">
-      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupCustom">Your patterns</span><span class="diag-group-hint">Images &amp; videos you add</span></div>
+      <div class="diag-group-head"><span class="diag-group-title" id="diagGroupCustom">Your patterns</span><span class="diag-group-hint">Images &amp; videos you add</span><button class="btn btn-sm btn-secondary diag-download-all" id="diagDownloadAllBtn" type="button" onclick="diagDownloadAllAssets()" title="Download every image and video you added as one zip file" style="display:none">Download all</button></div>
       <div class="diag-grid" id="diagCustomGrid">
-       <button class="pat-btn diag-tile diag-add-tile" id="diagAddTile" type="button" onclick="diagChooseUpload()"><span class="diag-tile-name">+ Add image or video</span><span class="diag-tile-meta">PNG, JPEG, GIF, MP4, MOV&hellip;</span></button>
+       <button class="pat-btn diag-tile diag-add-tile" id="diagAddTile" type="button" onclick="diagChooseUpload()"><span class="diag-tile-name">+ Add images or videos</span><span class="diag-tile-meta">PNG, JPEG, GIF, MP4, MOV&hellip;</span></button>
       </div>
      </section>
     </div>
-    <input type="file" id="diagCustomFileInput" aria-label="Add a diagnostic image or video" accept="image/png,.png,image/jpeg,.jpg,.jpeg,image/bmp,.bmp,.ppm,image/gif,.gif,video/mp4,.mp4,.m4v,.mov,.webm,.mkv,.avi,.hevc,.h265,.h264,.ts,.m2ts" style="display:none">
+    <input type="file" id="diagCustomFileInput" aria-label="Add diagnostic images or videos" multiple accept="image/png,.png,image/jpeg,.jpg,.jpeg,image/bmp,.bmp,.ppm,image/gif,.gif,video/mp4,.mp4,.m4v,.mov,.webm,.mkv,.avi,.hevc,.h265,.h264,.ts,.m2ts" style="display:none">
     <div id="diagUploadStatus" class="diag-upload-status" style="display:none"></div>
    </div>
   </div>
