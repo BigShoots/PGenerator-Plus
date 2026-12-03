@@ -1913,6 +1913,23 @@ function diagMarkActive(token){
 }
 // Uploaded images and videos are tiles like the built-in patterns: click to
 // show, click again to clear, x to delete. The add tile stays last.
+// The picture on a "Your patterns" tile. It loads only when the tile scrolls
+// into view; a file the browser cannot show keeps a plain labelled box.
+function diagAssetThumbElement(kind,filename){
+ const box=document.createElement('span');
+ box.className='diag-tile-thumb';
+ box.dataset.kind=kind;
+ box.textContent=kind==='video'?'Video':'Image';
+ const img=document.createElement('img');
+ img.alt='';
+ img.loading='lazy';
+ img.decoding='async';
+ img.addEventListener('load',()=>{ box.classList.add('has-image'); });
+ img.addEventListener('error',()=>{ img.remove(); });
+ img.src='/api/diagnostic/thumb/'+kind+'/'+encodeURIComponent(filename);
+ box.appendChild(img);
+ return box;
+}
 function diagRenderCustomTiles(){
  const grid=document.getElementById('diagCustomGrid');
  if(!grid) return;
@@ -1937,7 +1954,7 @@ function diagRenderCustomTiles(){
    const m=document.createElement('span');
    m.className='diag-tile-meta';
    m.textContent=kind==='video'?'Your video':'Your image';
-   btn.append(n,m);
+   btn.append(diagAssetThumbElement(kind,filename),n,m);
    btn.addEventListener('click',()=>diagShowUploadedAsset(kind,filename));
    if(activePattern===token) btn.classList.add('active');
    const del=document.createElement('button');
@@ -2163,7 +2180,131 @@ function diagVideoSeek(video,time){
   try{video.currentTime=target;}catch(e){cleanup();reject(e);}
  });
 }
-async function diagUploadVideoSequence(videoFilename,file,range){
+function diagFormatBytes(bytes){
+ const n=Number(bytes)||0;
+ if(n>=1048576) return (n/1048576).toFixed(n>=104857600?0:1)+' MB';
+ if(n>=1024) return Math.round(n/1024)+' KB';
+ return n+' B';
+}
+// The upload popup: a title, one line of status, a progress row per file, and
+// a Close button that is enabled once every file has been handled.
+let diagUploadModalHideTimer=0;
+function diagUploadModalShow(count){
+ const modal=document.getElementById('diagUploadModal');
+ if(!modal) return;
+ if(diagUploadModalHideTimer){ clearTimeout(diagUploadModalHideTimer); diagUploadModalHideTimer=0; }
+ const title=document.getElementById('diagUploadModalTitle');
+ if(title) title.textContent=count===1?'Adding 1 file':'Adding '+count+' files';
+ diagUploadModalStatus('');
+ const close=document.getElementById('diagUploadModalClose');
+ if(close){ close.disabled=true; close.textContent='Close'; }
+ const start=document.getElementById('diagUploadModalStart');
+ if(start) start.style.display='none';
+ modal.style.display='flex';
+}
+function diagUploadModalStatus(text,isError){
+ const el=document.getElementById('diagUploadModalStatus');
+ if(!el) return;
+ el.textContent=text||'';
+ el.style.color=isError?'var(--red)':'';
+ el.style.display=text?'':'none';
+}
+// With videos in the selection the popup waits for Upload, so each video's
+// range can be set first. Resolves true on Upload, false on Cancel.
+let diagUploadModalConfirmResolve=null;
+function diagUploadModalConfirm(videoCount){
+ const start=document.getElementById('diagUploadModalStart');
+ const close=document.getElementById('diagUploadModalClose');
+ if(!start||!close) return Promise.resolve(true);
+ diagUploadModalStatus('Choose the frame range for '+(videoCount===1?'the video':'each video')+', then press Upload. Limited suits most video.');
+ start.style.display='';
+ close.disabled=false;
+ close.textContent='Cancel';
+ try{ start.focus({preventScroll:true}); }catch(e){}
+ return new Promise(resolve=>{ diagUploadModalConfirmResolve=resolve; });
+}
+function diagUploadModalConfirmDone(go){
+ const resolve=diagUploadModalConfirmResolve;
+ diagUploadModalConfirmResolve=null;
+ const start=document.getElementById('diagUploadModalStart');
+ const close=document.getElementById('diagUploadModalClose');
+ if(start) start.style.display='none';
+ if(close){ close.textContent='Close'; close.disabled=!!go; }
+ if(go) diagUploadModalStatus('');
+ if(resolve) resolve(!!go);
+}
+function diagUploadModalHide(){
+ const modal=document.getElementById('diagUploadModal');
+ if(diagUploadModalHideTimer){ clearTimeout(diagUploadModalHideTimer); diagUploadModalHideTimer=0; }
+ if(diagUploadModalConfirmResolve) diagUploadModalConfirmDone(false);
+ if(modal) modal.style.display='none';
+}
+// Every file is handled: show the outcome. A clean run closes by itself; one
+// with a failure stays until it is closed, so the reason can be read.
+function diagUploadModalFinish(text,isError){
+ const title=document.getElementById('diagUploadModalTitle');
+ if(title) title.textContent=isError?'Some files were not added':'Files added';
+ diagUploadModalStatus(text,isError);
+ const close=document.getElementById('diagUploadModalClose');
+ if(close){ close.disabled=false; try{ close.focus({preventScroll:true}); }catch(e){} }
+ if(!isError) diagUploadModalHideTimer=setTimeout(diagUploadModalHide,2500);
+}
+// One progress row per chosen file, listed in the upload popup. Returns the rows
+// in the order of the files; each row is updated through diagUploadRowSet.
+function diagUploadListStart(files){
+ const list=document.getElementById('diagUploadList');
+ if(!list) return files.map(()=>null);
+ list.textContent='';
+ diagUploadModalShow(files.length);
+ return files.map(file=>{
+  const row=document.createElement('div');
+  row.className='diag-upload-row';
+  const head=document.createElement('div');
+  head.className='diag-upload-row-head';
+  const name=document.createElement('span');
+  name.className='diag-upload-row-name';
+  name.textContent=file.name;
+  name.title=file.name;
+  const state=document.createElement('span');
+  state.className='diag-upload-row-state';
+  let range=null;
+  if(diagKindForFile(file)==='video'){
+   range=document.createElement('select');
+   range.className='inline-select diag-upload-row-range';
+   range.setAttribute('aria-label','Frame range for '+file.name);
+   range.title='Range of the frames prepared from this video';
+   range.innerHTML='<option value="limited">Limited (16-235)</option><option value="full">Full (0-255)</option>';
+   range.value=diagVideoRangePref()==='full'?'full':'limited';
+   head.append(name,range,state);
+  }else head.append(name,state);
+  const track=document.createElement('div');
+  track.className='diag-upload-row-track';
+  track.setAttribute('role','progressbar');
+  track.setAttribute('aria-valuemin','0');
+  track.setAttribute('aria-valuemax','100');
+  track.setAttribute('aria-label','Upload progress for '+file.name);
+  const fill=document.createElement('div');
+  fill.className='diag-upload-row-fill';
+  track.appendChild(fill);
+  row.append(head,track);
+  list.appendChild(row);
+  const handle={row,state,track,fill,range,size:file.size};
+  diagUploadRowSet(handle,0,'Waiting ('+diagFormatBytes(file.size)+')','waiting');
+  return handle;
+ });
+}
+// fraction: 0 to 1, or null to leave the bar where it is.
+function diagUploadRowSet(handle,fraction,text,status){
+ if(!handle) return;
+ if(fraction!==null&&fraction!==undefined){
+  const percent=Math.max(0,Math.min(100,Math.round((Number(fraction)||0)*100)));
+  handle.fill.style.width=percent+'%';
+  handle.track.setAttribute('aria-valuenow',String(percent));
+ }
+ if(text!==undefined) handle.state.textContent=text;
+ if(status) handle.row.dataset.status=status;
+}
+async function diagUploadVideoSequence(videoFilename,file,range,onProgress){
  const uploadedName=String(videoFilename||file&&file.name||'');
  if(!uploadedName||!file) throw new Error('Video file is unavailable for renderer preparation');
  const useLimited=range!=='full';
@@ -2198,6 +2339,7 @@ async function diagUploadVideoSequence(videoFilename,file,range){
     _timeoutMs:20000
    });
    if(!r||r.status!=='ok') throw new Error(r&&r.message?r.message:'Failed to upload video frames');
+   if(typeof onProgress==='function') onProgress((i+1)/frameCount);
   }
   return {frameCount};
  } finally {
@@ -2206,7 +2348,7 @@ async function diagUploadVideoSequence(videoFilename,file,range){
   URL.revokeObjectURL(url);
  }
 }
-async function diagUploadAsset(kind,file){
+async function diagUploadAsset(kind,file,onProgress){
  if(!file||!file.size) throw new Error('Choose a file to upload');
  const uploadId=kind+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
  diagUpdateUploadStatus('Uploading '+file.name+'...');
@@ -2223,6 +2365,7 @@ async function diagUploadAsset(kind,file){
   });
   if(!r||r.status!=='ok') throw new Error(r&&r.message?r.message:'Upload failed');
   diagUpdateUploadStatus('Uploading '+file.name+'... '+percent+'%');
+  if(typeof onProgress==='function') onProgress((offset+chunk.size)/file.size);
   if(isFinal) return r;
  }
  throw new Error('Upload failed');
@@ -2245,17 +2388,29 @@ async function diagShowUploadedAsset(kind,filename,forcePlay){
   toast(r&&r.message?r.message:'Pattern error',true);
  }
 }
-// Adds one file; resolves to the line shown for it, rejects when the upload fails.
-async function diagAddAssetFile(kind,file){
- const r=await diagUploadAsset(kind,file);
+// Adds one file; resolves to the line shown for it, rejects when the upload
+// fails. row is the file's progress row (or null).
+async function diagAddAssetFile(kind,file,row){
+ diagUploadRowSet(row,0,'Uploading 0%','active');
+ const r=await diagUploadAsset(kind,file,fraction=>{
+  diagUploadRowSet(row,fraction,'Uploading '+Math.round(fraction*100)+'% of '+diagFormatBytes(file.size));
+ });
  const filename=(r&&r.filename)||file.name;
  const label=diagAssetDisplayLabel(filename);
- if(kind!=='video') return 'Added '+label+'. Click its tile to show it.';
+ if(kind!=='video'){
+  diagUploadRowSet(row,1,'Added','done');
+  return 'Added '+label+'. Click its tile to show it.';
+ }
  try{
-  const range=await diagPromptVideoRange();
-  const seq=await diagUploadVideoSequence(filename,file,range);
+  const range=row&&row.range?(row.range.value==='full'?'full':'limited'):await diagPromptVideoRange();
+  diagUploadRowSet(row,0,'Preparing frames 0%');
+  const seq=await diagUploadVideoSequence(filename,file,range,fraction=>{
+   diagUploadRowSet(row,fraction,'Preparing frames '+Math.round(fraction*100)+'%');
+  });
+  diagUploadRowSet(row,1,'Added ('+seq.frameCount+' frames)','done');
   return 'Added '+label+' ('+seq.frameCount+' frames, '+(range==='full'?'full':'limited')+' range). Click its tile to show it.';
  }catch(seqErr){
+  diagUploadRowSet(row,1,'Added (plays through the Pi video player)','done');
   return 'Added '+label+'; it plays through the Pi video player. Click its tile to show it.';
  }
 }
@@ -2274,26 +2429,42 @@ async function diagHandleAssetUploads(files,input){
  const add=document.getElementById('diagAddTile');
  if(add) add.disabled=true;
  const kinds=new Set(); const failures=[];
+ const rows=diagUploadListStart(list);
+ const ranges=rows.filter(r=>r&&r.range).map(r=>r.range);
+ if(ranges.length){
+  if(!(await diagUploadModalConfirm(ranges.length))){
+   if(add) add.disabled=false;
+   if(input) input.value='';
+   return;
+  }
+  ranges.forEach(sel=>{ sel.disabled=true; });
+  diagVideoRangePrefSet(ranges[0].value==='full'?'full':'limited');
+ }
  let added=0; let lastMessage='';
  try{
   for(let i=0;i<list.length;i++){
    const file=list[i];
    const kind=diagKindForFile(file);
    if(list.length>1) diagUpdateUploadStatus('Adding '+(i+1)+' of '+list.length+': '+file.name);
+   if(list.length>1) diagUploadModalStatus('File '+(i+1)+' of '+list.length);
    try{
-    lastMessage=await diagAddAssetFile(kind,file);
+    lastMessage=await diagAddAssetFile(kind,file,rows[i]);
     added++; kinds.add(kind);
    }catch(e){
     failures.push({name:file.name,message:e&&e.message?e.message:'Upload failed'});
+    diagUploadRowSet(rows[i],null,'Not added: '+failures[failures.length-1].message,'error');
    }
   }
   for(const kind of kinds){ try{ await diagLoadAssetCatalog(kind); }catch(e){} }
   const summary=diagUploadSummary(list.length,added,failures,lastMessage);
   diagUpdateUploadStatus(summary.text,summary.error);
+  diagUploadModalFinish(summary.text,summary.error);
   toast(summary.text,summary.error);
  }finally{
   if(add) add.disabled=false;
   if(input) input.value='';
+  const close=document.getElementById('diagUploadModalClose');
+  if(close) close.disabled=false;
  }
 }
 function updateDiagAvsHd709Visibility(){

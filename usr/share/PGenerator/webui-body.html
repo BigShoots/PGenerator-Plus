@@ -2048,6 +2048,14 @@ __PG_AUTOMATION_CARD__
     </div>
    </div>
   </div>
+<div class="diag-upload-mask" id="diagUploadModal" role="dialog" aria-modal="true" aria-labelledby="diagUploadModalTitle" style="display:none">
+ <div class="meter-autocal-card">
+  <div class="meter-autocal-title" id="diagUploadModalTitle">Adding files</div>
+  <div class="meter-autocal-status" id="diagUploadModalStatus" style="display:none"></div>
+  <div id="diagUploadList" class="diag-upload-list" aria-live="polite"></div>
+  <div class="diag-upload-actions"><button class="btn btn-sm btn-secondary" id="diagUploadModalClose" type="button" onclick="diagUploadModalHide()" disabled>Close</button><button class="btn btn-sm btn-primary" id="diagUploadModalStart" type="button" onclick="diagUploadModalConfirmDone(true)" style="display:none">Upload</button></div>
+ </div>
+</div>
 <div class="meter-autocal-mask" id="meterAutoCalOverlay" aria-hidden="true">
  <div class="meter-autocal-card">
 	  <div class="meter-autocal-title">LG Auto Cal</div>

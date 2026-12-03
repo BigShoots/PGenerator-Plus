@@ -2659,6 +2659,17 @@ sub webui_handle_request (@) {
      my $len=length($result);
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
     }
+    elsif($path=~/^\/api\/diagnostic\/thumb\/(image|video)\/([^\/]{1,400})$/ && $method eq "GET") {
+     my ($thumb,$type)=&webui_diag_asset_thumb($1,$2);
+     if($thumb ne "" && open(my $fh,"<:raw",$thumb)) {
+      my $size=-s $thumb;
+      print $client "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: $size\r\nCache-Control: private, max-age=600\r\n$cors\r\n";
+      while(read($fh,my $buf,65536)){ print $client $buf; }
+      close($fh);
+     } else {
+      print $client "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 0\r\n$cors\r\n";
+     }
+    }
     elsif($path eq "/api/diagnostic/download-all" && $method eq "POST") {
      my ($fname,$tmp,$message)=&webui_diag_asset_download_all();
      if($tmp ne "" && open(my $fh,"<:raw",$tmp)) {
@@ -9376,6 +9387,27 @@ sub webui_diag_asset_list (@) {
  my ($kind)=@_;
  my (undef,@files)=&_webui_diag_asset_files($kind);
  return '{"files":['.join(',',map { '"'.&_webui_json_escape($_).'"' } @files).']}';
+}
+
+# The picture shown on a "Your patterns" tile: the image itself, or the first
+# frame prepared from a video. Returns (path, content type), or ("","") when
+# there is nothing a browser can show (a .ppm, a video with no prepared frames).
+sub webui_diag_asset_thumb (@) {
+ my ($kind,$name)=@_;
+ $name="" if(!defined $name);
+ $name=~s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+ return ("","") if($name eq "" || $name =~ m{[/\\\x00]} || $name =~ /^\./);
+ my ($dir,@files)=&_webui_diag_asset_files($kind);
+ return ("","") if($dir eq "" || !grep { $_ eq $name } @files);
+ if(lc($kind) eq "video") {
+  my $seq_dir=&_webui_diag_asset_video_sequence_dir($name);
+  return ("","") if($seq_dir eq "" || !-f "$seq_dir/f001.png");
+  return ("$seq_dir/f001.png","image/png");
+ }
+ my %types=(png=>"image/png",jpg=>"image/jpeg",jpeg=>"image/jpeg",bmp=>"image/bmp",gif=>"image/gif");
+ my $type=($name =~ /\.([^.]+)$/) ? ($types{lc($1)}||"") : "";
+ return ("","") if($type eq "" || (-s "$dir/$name") > 32*1024*1024);
+ return ("$dir/$name",$type);
 }
 
 # One zip of every user-added image and video, for the Diagnostic Patterns
