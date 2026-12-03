@@ -2138,7 +2138,7 @@ __PG_AUTOMATION_CARD__
 	   <div id="meterAutoCalResultsWorst" style="font-size:.72rem;color:var(--text2);line-height:1.45;margin-top:8px"></div>
 	   <div id="meterAutoCalResultsApplyAllNote" style="display:none;margin-top:12px;padding:10px 12px;border:1px solid #3a4a28;border-radius:6px;background:#12180e;font-size:.8rem;color:#d7e8b8;line-height:1.45">
 	    <strong style="color:#e8f5c8">Next step:</strong> use <strong>Apply to All Inputs</strong> so every HDMI input gets the calibrated settings for this picture mode (SDR and HDR Full Auto Cal alike). The button below asks the TV to do it; you can also do it on the TV, under Advanced picture settings for this picture mode.
-	    <div style="margin-top:8px"><button class="btn btn-sm btn-secondary" type="button" onclick="if(typeof lgApplyAllInputs==='function') lgApplyAllInputs()" title="Copy the active picture mode's settings to the same mode on every input (the TV's Picture &gt; Apply to All Inputs). You are asked to confirm first.">Apply to All Inputs</button></div>
+	    <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn btn-sm btn-secondary" type="button" onclick="if(typeof lgApplyAllInputsNow==='function') lgApplyAllInputsNow(this)" title="Copy the active picture mode's settings to the same mode on every input (the TV's Picture &gt; Apply to All Inputs). This replaces what the other inputs hold for this mode.">Apply to All Inputs</button><span id="meterAutoCalResultsApplyAllStatus" style="font-size:.74rem"></span></div>
 	   </div>
 	  </div>
 	  <div id="meterAutoCalUploadRetryBox" class="meter-autocal-step-box" style="display:none;margin:-2px 0 12px 0;padding:12px;border:1px solid #a34a4a;border-radius:6px;background:#1a1012">

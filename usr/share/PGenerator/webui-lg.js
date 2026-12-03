@@ -2150,15 +2150,15 @@ function lgApplyAllInputsClose(){
  if(typeof uiSyncBodyScrollLock==='function') uiSyncBodyScrollLock();
 }
 
-async function lgApplyAllInputsConfirmed(){
- if(lgApplyAllInputsPending) return;
+// Sends the request and reports the result as a toast. Returns
+// {ok, confirmed, message}: ok when the TV took the request, confirmed when
+// it also acknowledged it or reported the action done.
+async function lgApplyAllInputsRun(){
  lgApplyAllInputsPending=true;
- const confirmBtn=document.getElementById('lgApplyAllInputsConfirmBtn');
- if(confirmBtn) confirmBtn.disabled=true;
- lgApplyAllInputsClose();
  const button=document.getElementById('lgApplyAllInputsBtn');
  if(button) button.disabled=true;
  const commandHandle=lgBeginCommand('Applying picture settings to all inputs');
+ const outcome={ok:false,confirmed:false,message:'Unable to apply picture settings to all inputs'};
  try{
   const r=await fetchJSON('/api/lg/picture-settings/apply-all-inputs',{
    method:'POST',
@@ -2170,18 +2170,53 @@ async function lgApplyAllInputsConfirmed(){
    // Green only when the TV reported the action done or accepted the
    // request outright; a bare alert-bridge dispatch is a warning, not a
    // result.
-   toast(r.message||'Applied picture settings to all inputs',!(r.confirmed||r.acknowledged||r.confirmation_unavailable));
+   outcome.ok=true;
+   outcome.confirmed=!!(r.confirmed||r.acknowledged||r.confirmation_unavailable);
+   outcome.message=r.message||'Applied picture settings to all inputs';
+   toast(outcome.message,!outcome.confirmed);
   }else{
-   toast(r&&r.message?r.message:'Unable to apply picture settings to all inputs','err');
+   if(r&&r.message) outcome.message=r.message;
+   toast(outcome.message,'err');
   }
  }catch(e){
   console.error('apply-all-inputs',e);
-  toast((e&&e.message)?e.message:'Unable to apply picture settings to all inputs','err');
+  if(e&&e.message) outcome.message=e.message;
+  toast(outcome.message,'err');
  }finally{
   lgEndCommand(commandHandle);
   lgApplyAllInputsPending=false;
   lgDisplayControlRender();
  }
+ return outcome;
+}
+
+async function lgApplyAllInputsConfirmed(){
+ if(lgApplyAllInputsPending) return;
+ const confirmBtn=document.getElementById('lgApplyAllInputsConfirmBtn');
+ if(confirmBtn) confirmBtn.disabled=true;
+ lgApplyAllInputsClose();
+ await lgApplyAllInputsRun();
+}
+
+// Auto Cal finish screen. The note beside this button already says what the
+// action does, and the confirmation dialog of the LG card opens underneath
+// the wizard, where it has to be found and clicked. Apply straight away and
+// report the result next to the button.
+async function lgApplyAllInputsNow(button){
+ if(lgApplyAllInputsPending) return;
+ const status=document.getElementById('meterAutoCalResultsApplyAllStatus');
+ const say=(text,color)=>{ if(status){ status.textContent=text; status.style.color=color||''; } };
+ if(!lgStatusConnected(window.lgStatusState||{})){
+  toast('Connect the LG TV first','err');
+  say('Connect the LG TV first.','#f7b0b0');
+  return;
+ }
+ const label=button?button.textContent:'';
+ if(button){ button.disabled=true; button.textContent='Applying...'; }
+ say('Asking the TV to apply the settings to all inputs...');
+ const outcome=await lgApplyAllInputsRun();
+ if(button){ button.disabled=false; button.textContent=label; }
+ say(outcome.message,outcome.ok?(outcome.confirmed?'#9be29b':'#f0c674'):'#f7b0b0');
 }
 
 async function lgResetPictureMode(){

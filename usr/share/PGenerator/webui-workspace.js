@@ -4959,6 +4959,11 @@ function meterAutoCalRenderDuration(status){
  duration.textContent=ms==null?'':'Total calibration time: '+meterAutoCalFormatDuration(ms);
 }
 
+function meterAutoCalClearApplyAllStatus(){
+ const el=document.getElementById('meterAutoCalResultsApplyAllStatus');
+ if(el){ el.textContent=''; el.style.color=''; }
+}
+
 function meterAutoCalRenderResults(status){
  const summary=document.getElementById('meterAutoCalResultsSummary');
  const worst=document.getElementById('meterAutoCalResultsWorst');
@@ -4966,7 +4971,12 @@ function meterAutoCalRenderResults(status){
  meterAutoCalRenderDuration(status);
  // Full AutoCal (SDR + HDR) only: remind operator to copy the picture mode
  // to every HDMI input on the TV.
- if(applyAllNote) applyAllNote.style.display=(status&&status.full_autocal)?'':'none';
+ if(applyAllNote){
+  const showNote=!!(status&&status.full_autocal);
+  // A result left by Apply to All Inputs belongs to the run it followed.
+  if(!showNote||applyAllNote.style.display==='none') meterAutoCalClearApplyAllStatus();
+  applyAllNote.style.display=showNote?'':'none';
+ }
  if(!summary&&!worst) return;
  if(status&&status.full_autocal){
   const lut=status.lut3d||{};
@@ -9010,6 +9020,7 @@ async function meterStartFullAutoCal(){
 	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
+	 meterAutoCalClearApplyAllStatus();
 		 const postCommitPolishEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'postCommitPolishEnabled'))
 		  ? accepted.postCommitPolishEnabled===true
 		  : false;
