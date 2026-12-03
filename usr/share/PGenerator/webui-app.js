@@ -17582,7 +17582,10 @@ function meterSetWorkflowProgress(status,options){
  const pct=meterWorkflowPercent(status,workflow);
  const stepText=meterWorkflowStepText(status);
  let text=opts.label||(status&&(status.current_name||status.message))||'Running...';
- if(workflow==='full') text='Full Auto Cal: '+meterFullAutoCalStageLabel()+(text?(' - '+text):'');
+ // The shadow fix runs inside the 3D LUT worker, after the LUT is committed,
+ // but what it changes is the tone curve: name the stage for that.
+ const shadowStage=!!(status&&/^postcal_shadow/.test(String(status.phase||'').toLowerCase()));
+ if(workflow==='full') text='Full Auto Cal: '+(shadowStage?'Tone Map':meterFullAutoCalStageLabel())+(text?(' - '+text):'');
  if(stepText) text+=' '+stepText;
  // The shadow fix panel belongs to one stage of the 3D LUT worker; any other
  // progress update (or none) takes it down.
@@ -19015,6 +19018,12 @@ function meterUpdateReadButtons(){
  if(toneMapBtn){
   toneMapBtn.style.display=showToneMap?'':'none';
   toneMapBtn.disabled=!showToneMap||!meterDetected||settingsDirty||busy||!!window._meterToneMapBusy;
+  const shadowFixBtn=document.getElementById('meterToneMapShadowFixBtn');
+  if(shadowFixBtn){
+   shadowFixBtn.style.display=showToneMap?'':'none';
+   shadowFixBtn.disabled=!showToneMap||!meterDetected||settingsDirty||busy||!!window._meterToneMapBusy;
+   shadowFixBtn.title=!toneMapHdrOk?'The shadow fix requires HDR10 signal mode':settingsDirty?'Apply & Restart first so measurements match the live signal mode':busy||window._meterToneMapBusy?'Meter operation already in progress':'Measure the shadow and mid-tone greys of the calibrated picture mode and trim its HDR tone curve';
+  }
   toneMapBtn.title=!toneMapHdrOk?'HDR tone map requires HDR10 signal mode':settingsDirty?'Apply & Restart first so measurements match the live signal mode':busy||window._meterToneMapBusy?'Meter operation already in progress':'Measure 100% white peak and upload the HDR tone map';
  }
  try{ meterUpdateToneMapPanelVisibility(); }catch(e){}
@@ -20260,6 +20269,76 @@ function meterToneMapSetStatus(text,isError){
  el.style.color=isError?'var(--red,#f66)':'var(--text2)';
 }
 
+// Standalone Tone Mapping Shadow Fix: the stage a Full Auto Cal runs after its
+// 3D LUT upload, started on its own for a picture mode that is already
+// calibrated. The generator reloads the 3D LUT and tone curve it saved for the
+// mode, so the TV is in a known state, then measures, trims and commits.
+function meterToneMapShadowFixPeak(pictureMode){
+ const last=window._meterToneMapLastPeak;
+ if(!last||typeof last!=='object') return 0;
+ if(String(last.picture_mode||'')!==String(pictureMode||'')) return 0;
+ const peak=Number(last.peak);
+ return (Number.isFinite(peak)&&peak>0)?peak:0;
+}
+function meterToneMapShadowFixConfirmText(pictureMode){
+ return 'Run the Tone Mapping Shadow Fix on '+(pictureMode||'the current picture mode')+'?\n\n'
+  +'It reloads the 3D LUT and tone curve saved by the last calibration of this picture mode, measures the 5 to 65% greys, trims the tone curve and saves the result to the TV.\n\n'
+  +'It takes roughly 20 to 30 minutes. Keep the meter on the screen.';
+}
+async function meterStartToneMapShadowFix(){
+ if(meterBlockAutoCalForSimulation()) return;
+ if(window._meterToneMapBusy||meterActionPending||meterLg3dAutoCalRunning) return;
+ const sig=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
+ if(sig!=='hdr10'){
+  toast('The shadow fix requires HDR10 signal mode',true);
+  meterToneMapSetStatus('The shadow fix requires HDR10 signal mode.',true);
+  return;
+ }
+ if(typeof meterEnsureDetected==='function'){
+  try{ await meterEnsureDetected(); }catch(e){}
+ }
+ if(!meterDetected){
+  toast('Connect a meter before running the shadow fix',true);
+  meterToneMapSetStatus('No meter detected.',true);
+  return;
+ }
+ const pictureMode=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
+ if(!window.confirm(meterToneMapShadowFixConfirmText(pictureMode))) return;
+ window._meterToneMapBusy=true;
+ try{ meterUpdateReadButtons(); }catch(e){}
+ meterToneMapSetStatus('Starting the shadow fix...');
+ const startFailure=()=>{
+  const r=window._meterLg3dLastStartResponse;
+  return {code:String((r&&r.error_code)||''),message:String((r&&r.message)||'')};
+ };
+ try{
+  let peak=meterToneMapShadowFixPeak(pictureMode);
+  let started=await meterStartLg3dAutoCal({method:'imported',shadowFixOnly:true,skipConfirm:true,shadowFixPeak:peak>0?peak:undefined});
+  if(!started&&startFailure().code==='shadow-fix-peak-missing'){
+   // No peak was saved with this calibration: measure it the way
+   // Measure & Upload does, then start again with it.
+   meterToneMapSetStatus('The peak of this calibration is not saved. Short white flash to measure it...');
+   peak=await meterToneMapMeasurePeakFast();
+   if(!(Number.isFinite(peak)&&peak>0)){
+    toast('Could not measure 100% white peak',true);
+    meterToneMapSetStatus('Peak measurement failed. Check meter placement and try again.',true);
+    return;
+   }
+   meterToneMapSetLiveY(peak);
+   started=await meterStartLg3dAutoCal({method:'imported',shadowFixOnly:true,skipConfirm:true,shadowFixPeak:peak});
+  }
+  if(!started){
+   const failure=startFailure();
+   meterToneMapSetStatus(failure.message||'The shadow fix did not start.',true);
+  }
+ }catch(e){
+  meterToneMapSetStatus('The shadow fix did not start: '+(e&&e.message?e.message:e),true);
+ }finally{
+  window._meterToneMapBusy=false;
+  try{ meterUpdateReadButtons(); }catch(e){}
+ }
+}
+
 // Fast peak-only white measure for standalone Tone Map series.
 // Keeps full-field white on for a short settle + one read, then stops immediately
 // so OLED ABL/warm-up does not inflate the peak uploaded to the tone map.
@@ -20359,6 +20438,9 @@ async function meterStartToneMapMeasureUpload(){
    _timeoutMs:100000
   });
   if(response&&response.status==='ok'){
+   // Remembered for a shadow fix started later in this session: it must
+   // rebuild the tone map with the peak that is now on the TV.
+   window._meterToneMapLastPeak={picture_mode:pictureMode,peak:peak};
    toast('HDR tone map uploaded (peak='+peak.toFixed(1)+' nits)');
    meterToneMapSetStatus('Uploaded tone map at peak '+peak.toFixed(1)+' cd/m\u00B2'+(dpg?' (with greyscale DPG)':'')+'.',false);
    try{

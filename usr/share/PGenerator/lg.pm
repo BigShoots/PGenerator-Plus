@@ -3049,6 +3049,7 @@ sub webui_lg_1d_dpg_upload (@) {
     run_id => $payload->{"archive_run_id"}||"",
     variant => $payload->{"archive_variant"}||"",
     display_model => $payload->{"display_model"}||"",
+    peak_luminance => $payload->{"archive_peak_luminance"},
    });
    1;
   };
@@ -3611,6 +3612,9 @@ sub _lg_cal_hist_archive_1d {
   archived_at => time()+0,
   dpg_data => $dpg_data,
   source_run => $meta->{"run_id"}||"",
+  # HDR only, when the caller knows it: the peak the tone map carrying this
+  # curve was built with. A standalone shadow fix rebuilds the tone map from it.
+  ((defined($meta->{"peak_luminance"}) && $meta->{"peak_luminance"}+0 > 0) ? (peak_luminance => $meta->{"peak_luminance"}+0) : ()),
  });
 }
 

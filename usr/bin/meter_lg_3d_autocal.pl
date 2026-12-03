@@ -3888,6 +3888,34 @@ sub upload_requested {
 # Classify the best measured shadow pass without turning any improvement into
 # convergence. A useful best-effort correction remains a valid terminal result,
 # but it must stay distinguishable from a pass that actually met tolerance.
+# One sentence for the end of a standalone shadow fix: what the shadow band
+# and the mid-tone trim each ended on. Worst values are fractions of target.
+sub hdr20_postcal_standalone_summary {
+ my ($shadow)=@_;
+ $shadow={} if(ref($shadow) ne "HASH");
+ my $status=$shadow->{"status"}||"";
+ my %text=(
+  self_gated => "Shadows were already on target; nothing was changed",
+  converged => "Shadows are on target",
+  best_effort => "Shadows improved but did not reach tolerance",
+  reverted => "The shadow passes measured no better, so the tone curve was left as it was",
+ );
+ my $out=$text{$status} || "Shadow fix finished (".($status||"unknown").")";
+ if(defined($shadow->{"best_worst"}) && ($status eq "converged" || $status eq "best_effort")) {
+  $out.=sprintf(" (worst grey %.1f%% from target)",100*abs($shadow->{"best_worst"}+0));
+ }
+ my $trim=ref($shadow->{"trim"}) eq "HASH" ? $shadow->{"trim"} : {};
+ my $trim_status=$trim->{"status"}||"";
+ if($trim_status eq "converged" || $trim_status eq "best_effort") {
+  $out.=sprintf(". Mid-tones trimmed from %.1f%% to %.1f%% off target",100*abs(($trim->{"worst_before"}||0)+0),100*abs(($trim->{"worst_after"}||0)+0));
+ } elsif($trim_status eq "within_tolerance") {
+  $out.=". Mid-tones were already inside 1%";
+ } elsif($trim_status eq "reverted") {
+  $out.=". The mid-tone trim measured no better and was dropped";
+ }
+ return $out.".";
+}
+
 sub hdr20_postcal_best_status {
  my ($improved,$best_worst,$baseline_worst,$tol)=@_;
  return "reverted" if(!$improved);
@@ -5856,6 +5884,24 @@ if(ref($config) eq "HASH") {
  }
 }
 unlink($stop_file);
+# Standalone Tone Mapping Shadow Fix (Tone Map tab). The server put the saved
+# 3D LUT, tone curve and peak for this picture mode into the config. The run
+# is the imported-LUT commit of a full workflow followed by the shadow fix:
+# reload the saved LUT and tone map so the TV is in a known state, measure and
+# trim, then commit the LUT and the corrected tone map again. It is not a Full
+# Auto Cal run, so the status never carries full_workflow.
+my $shadow_fix_only=(ref($config) eq "HASH" && $config->{"shadow_fix_only"}) ? 1 : 0;
+if($shadow_fix_only) {
+ $config->{"method"}="imported";
+ $config->{"upload"}=json_true();
+ $config->{"output"}="upload";
+ $config->{"post_check"}=json_false();
+ $config->{"full_workflow"}=json_true();
+ $config->{"lg_autocal_hdr20_postcal_shadow_enable"}=1;
+ delete $config->{"solve_only"};
+ delete $config->{"fixture_mode"};
+ delete $config->{"full_autocal_run_id"};
+}
 my $method=lc($config->{"method"}||"matrix");
 $method="matrix" unless($method eq "matrix" || $method eq "ramp" || $method eq "lattice"
  || $method eq "skeleton" || $method eq "hybrid" || $method eq "imported");
@@ -5948,8 +5994,8 @@ my $state={
  current_step => 0,
  total_steps => ($retry_upload_only ? 1 : scalar(@steps)),
  profile_patch_count => ($retry_upload_only ? ($prior_state->{"profile_patch_count"}||0) : $profile_patch_count),
- current_name => ($retry_upload_only ? "Retrying LG 3D LUT upload..." : "Preparing LG 3D LUT Auto Cal..."),
- message => ($retry_upload_only ? "Reusing the exact generated payload; no measurements will be repeated" : "Starting"),
+ current_name => ($retry_upload_only ? "Retrying LG 3D LUT upload..." : ($shadow_fix_only ? "Preparing Tone Mapping Shadow Fix..." : "Preparing LG 3D LUT Auto Cal...")),
+ message => ($retry_upload_only ? "Reusing the exact generated payload; no measurements will be repeated" : ($shadow_fix_only ? "Reloading the saved 3D LUT and tone map" : "Starting")),
  readings => ($retry_upload_only && ref($prior_state->{"readings"}) eq "ARRAY" ? $prior_state->{"readings"} : []),
  steps => ($retry_upload_only && ref($prior_state->{"steps"}) eq "ARRAY" ? $prior_state->{"steps"} : \@steps),
  signal_mode => $config->{"signal_mode"},
@@ -5968,7 +6014,13 @@ if($retry_upload_only) {
  delete $state->{"terminal_commit_verified"};
 }
 delete $state->{automation_processing_epoch}; # A new worker must obtain fresh evidence.
-if($config->{"full_workflow"}) {
+if($shadow_fix_only) {
+ $state->{"shadow_fix_only"}=json_true();
+ delete $state->{"hdr20_postcal_shadow"};
+ delete $state->{"hdr20_postcal_trim"};
+ $state->{"shadow_fix_progress"}={ standalone=>json_true(),stage=>"prepare" };
+}
+if($config->{"full_workflow"} && !$shadow_fix_only) {
  $state->{"full_workflow"}=json_true();
  $state->{"full_autocal_run_id"}=$config->{"full_autocal_run_id"} if(defined($config->{"full_autocal_run_id"}) && $config->{"full_autocal_run_id"} ne "");
  $state->{"full_autocal_phase"}=$config->{"full_autocal_phase"} if(defined($config->{"full_autocal_phase"}) && $config->{"full_autocal_phase"} ne "");
@@ -5980,6 +6032,13 @@ my $upload_requested=upload_requested($config);
 
 eval {
  die "$signal_mode_error\n" if($signal_mode_error);
+ if($shadow_fix_only) {
+  die "Tone Mapping Shadow Fix needs HDR10 output\n" if(lc($config->{"signal_mode"}||"") ne "hdr10");
+  die "Tone Mapping Shadow Fix needs the saved tone curve for this picture mode\n"
+   if(ref($config->{"full_workflow_dpg_data"}) ne "ARRAY" || scalar(@{$config->{"full_workflow_dpg_data"}}) != 3072);
+  die "Tone Mapping Shadow Fix needs a measured peak luminance\n"
+   if(!defined($config->{"full_workflow_peak_luminance"}) || $config->{"full_workflow_peak_luminance"}+0 <= 0);
+ }
  die "LG 3D LUT Auto Cal HDR10 is matrix-only (Calman parity)\n"
   if($config->{"signal_mode"} eq "hdr10" && $method ne "matrix" && $method ne "imported");
  # HDR20 post-cal shadow correction was MOVED to after the 3D LUT +
@@ -6233,6 +6292,22 @@ eval {
  $payload_u16=generate_lut_lg_payload($model,$payload_grid);
  }
  my $export=export_lut($cube_u16,$payload_u16,$model,$config,$cube_size);
+ # A standalone shadow fix reloads a LUT that is already in Calibration
+ # History. Point the run at those files and drop the copy just exported, so
+ # each run does not add an identical LUT to the list.
+ if($shadow_fix_only && ref($export) eq "HASH") {
+  my ($src_cube,$src_bin)=($config->{"imported_cube_path"}||"",$config->{"imported_payload_path"}||"");
+  my ($new_cube,$new_bin)=($export->{"cube_path"}||"",$export->{"payload_path"}||"");
+  if($src_cube ne "" && $src_bin ne "" && -f $src_cube && -f $src_bin
+   && $new_bin ne "" && $new_bin ne $src_bin && -f $new_bin && (-s $new_bin) == (-s $src_bin)) {
+   (my $new_json=$new_cube)=~s/\.cube$/.json/;
+   unlink($new_bin,$new_cube);
+   unlink($new_json) if($new_json ne $new_cube);
+   $export->{"cube_path"}=$src_cube;
+   $export->{"payload_path"}=$src_bin;
+   $export->{"reused_saved_lut"}=json_true();
+  }
+ }
  $state->{"export"}=$export;
  $state->{"signal_mode"}=$model->{"signal_mode"};
  $state->{"target_gamut"}=$model->{"target_gamut"};
@@ -6262,7 +6337,9 @@ eval {
 
  if($upload_requested && !$config->{"fixture_mode"}) {
   my $probe=undef;
-  if($retry_upload_only && ($config->{"upload_command"}||"") ne "") {
+  # A standalone shadow fix reloads a LUT this TV already took, so the unity
+  # round-trip probe (which would blank the LUT first) is skipped for it too.
+  if(($retry_upload_only || $shadow_fix_only) && ($config->{"upload_command"}||"") ne "") {
    $probe={
     status => "ok",
     upload_supported => json_true(),
@@ -6318,7 +6395,7 @@ eval {
     # stage, so its verified 3D upload must close normally before the optional
     # final DPG smoothing upload starts its own bounded session.
     ($hold_for_hdr_tone_map
-     ? (keep_calibration_mode=>json_true(),calibration_mode_active=>json_bool(!$retry_upload_only))
+     ? (keep_calibration_mode=>json_true(),calibration_mode_active=>json_bool(!($retry_upload_only || $shadow_fix_only)))
      : ()),
    };
    $state->{"upload_supported"}=json_true();
@@ -6652,9 +6729,14 @@ eval {
   }
   if(ref($final_dpg) eq "ARRAY") {
    my ($smoothed,$changed)=smooth_dpg_low_end($final_dpg);
-   if($changed) {
+   # A standalone shadow fix has no greyscale run behind it to archive the
+   # curve, so it always writes its final curve here and saves it to
+   # Calibration History, smoothed or not.
+   my $archive_only=($shadow_fix_only && !$changed) ? 1 : 0;
+   $smoothed=$final_dpg if($archive_only);
+   if($changed || $archive_only) {
     $state->{"phase"}="dpg_shadow_smoothing";
-    $state->{"current_name"}="1D DPG shadow smoothing";
+    $state->{"current_name"}=$archive_only ? "Saving the corrected tone curve" : "1D DPG shadow smoothing";
     write_state($state);
     my $layout=lc($config->{"ddc_layout"}||"");
     my $smooth_resp=api_json("POST","/api/lg/1d-dpg/upload",{
@@ -6669,17 +6751,21 @@ eval {
      # restorable independently of the run's raw solve. The run archive keeps
      # the pre-smoothing curve, so both ends of the change stay recoverable.
      archive_history => json_true(),
-     archive_variant => "smoothed",
+     archive_variant => ($shadow_fix_only ? "shadow_fix" : "smoothed"),
      # Automation starts this worker with full_autocal_run_id only; reading
      # run_id alone archived every smoothed curve with an empty source_run.
      archive_run_id => ($config->{"full_autocal_run_id"}||$config->{"run_id"}||""),
+     # The peak the tone map was built with, so a later standalone shadow
+     # fix can rebuild the same tone map from this archive.
+     archive_peak_luminance => (defined($config->{"full_workflow_peak_luminance"}) && $config->{"full_workflow_peak_luminance"}+0 > 0
+      ? $config->{"full_workflow_peak_luminance"}+0 : undef),
     },120);
     preserve_unconfirmed_lg_calibration_session($state,$smooth_resp,"Final 1D DPG smoothing write");
     my $sm_ok=(ref($smooth_resp) eq "HASH" && (($smooth_resp->{status}//"") eq "ok")) ? 1 : 0;
     my $sm_msg=(ref($smooth_resp) eq "HASH")
      ? ((ref($smooth_resp->{message}) eq "ARRAY") ? join(" ",@{$smooth_resp->{message}}) : ($smooth_resp->{message}||""))
      : "no response";
-    $state->{"dpg_shadow_smoothed"}=$sm_ok ? JSON::PP::true : JSON::PP::false;
+    $state->{"dpg_shadow_smoothed"}=($sm_ok && !$archive_only) ? JSON::PP::true : JSON::PP::false;
     $state->{"dpg_shadow_smoothed_entries"}=$changed+0;
     $state->{"dpg_shadow_smoothed_message"}=$sm_msg;
     if($sm_ok) {
@@ -6723,6 +6809,15 @@ eval {
   my $limit=defined($shadow_result->{"tolerance"}) ? 100*($shadow_result->{"tolerance"}+0) : 0;
   $state->{"hdr20_postcal_shadow_warning"}=sprintf("HDR shadow correction improved the result but did not meet tolerance: worst %.1f%%, limit %.1f%%.",$best,$limit);
   $state->{"message"}.=". ".$state->{"hdr20_postcal_shadow_warning"};
+ }
+ if($shadow_fix_only) {
+  my $trim_result=ref($shadow_result->{"trim"}) eq "HASH" ? $shadow_result->{"trim"} : {};
+  $state->{"current_name"}="Tone Mapping Shadow Fix complete";
+  $state->{"message"}=hdr20_postcal_standalone_summary($shadow_result);
+  shadow_fix_progress($state,stage=>"done",standalone=>json_true(),
+   result=>($shadow_result->{"status"}||""),
+   trim_result=>($trim_result->{"status"}||""),
+   summary=>$state->{"message"});
  }
  $state->{"upload_retry_available"}=json_false();
  $state->{"completed_at"}=int(time()*1000);

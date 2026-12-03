@@ -11037,6 +11037,38 @@ async function meterStopAutoCal(){
 // each grey's measured level against target, from the shadow_fix_progress
 // record on the status summary. A worker that does not publish the record
 // still gets the title, the explanation and the live message.
+// True for a shadow fix started from the Tone Map tab, outside a Full Auto Cal.
+function meterShadowFixStandalone(status){
+ const p=status&&status.shadow_fix_progress;
+ return !!(p&&typeof p==='object'&&p.standalone);
+}
+// Status line of the Tone Map tab while a standalone shadow fix runs or fails.
+function meterShadowFixStandaloneStatusText(status){
+ const s=status||{};
+ const state=String(s.status||'');
+ if(state==='running'){
+  const phase=String(s.phase||'').toLowerCase();
+  if(/^postcal_shadow/.test(phase)) return 'Shadow fix running: measuring and trimming the tone curve. Keep the meter on the screen.';
+  if(phase==='dpg_shadow_smoothing') return 'Shadow fix: saving the corrected tone curve to the TV.';
+  return 'Shadow fix: reloading the saved 3D LUT and tone map before measuring.';
+ }
+ if(state==='cancelled') return 'Shadow fix stopped. Run it again or re-upload the calibration from Calibration History.';
+ if(state==='error') return 'Shadow fix failed: '+(s.message||'unknown error');
+ return '';
+}
+function meterShadowFixStandaloneStatus(status){
+ if(typeof meterToneMapSetStatus!=='function') return;
+ const state=String((status&&status.status)||'');
+ if(state==='complete') return;
+ const text=meterShadowFixStandaloneStatusText(status);
+ if(text) meterToneMapSetStatus(text,state==='error');
+}
+function meterShadowFixStandaloneFinish(status,announce){
+ const p=(status&&status.shadow_fix_progress)||{};
+ const text=String(p.summary||status.message||'Tone Mapping Shadow Fix complete.');
+ try{ if(typeof meterToneMapSetStatus==='function') meterToneMapSetStatus('Shadow fix complete. '+text,false); }catch(e){}
+ if(announce) toast('Tone Mapping Shadow Fix complete');
+}
 function meterShadowFixActive(status){
  return !!(status&&status.status==='running'&&/^postcal_shadow/.test(String(status.phase||'').toLowerCase()));
 }
@@ -11933,7 +11965,11 @@ function meterLg3dApplyStatus(status){
  // leaving the previous colour/ColorChecker run on the chart.
  if(!meterLg3dApplyPostCheckStatus(status)&&!meterLg3dApplyLatticeProfileStatus(status)) meterLg3dApplyProfileStatus(status);
  const summary=meterLg3dAutoCalSummary(status);
- const labelText=(status.current_name||status.message||'LG 3D LUT AutoCal')+(summary?' | '+summary:'');
+ const standaloneShadow=meterShadowFixStandalone(status);
+ const labelText=standaloneShadow
+  ? 'Tone Mapping Shadow Fix: '+(status.current_name||status.message||'working')
+  : (status.current_name||status.message||'LG 3D LUT AutoCal')+(summary?' | '+summary:'');
+ if(standaloneShadow) meterShadowFixStandaloneStatus(status);
  if(status.status==='running') meterSetWorkflowProgress(status,{workflow:meterFullAutoCalRunning?'full':'3d-lut',label:labelText});
  else meterHideWorkflowProgress();
  if(status.status==='running'){
@@ -12061,7 +12097,7 @@ async function meterPollLg3dAutoCal(options){
   // An automation run's solve is reported on the Automation card instead.
   if(!full3dActive&&!automationOwned&&r.status==='running'){
    const phase=String(r.phase||'').toLowerCase();
-   if(phase==='building'||phase==='solving'){
+   if((phase==='building'||phase==='solving')&&!meterShadowFixStandalone(r)){
     try{
      if(typeof meterLutSolveProgressShow==='function'){
       const modal=document.getElementById('lutSolveProgressModal');
@@ -12103,6 +12139,14 @@ async function meterPollLg3dAutoCal(options){
 	    // Standalone run truly finished: clear the last profiling patch off
 	    // the display now (it used to linger until the complete modal closed).
 	    meterClearDisplayPattern();
+	    // A standalone Tone Mapping Shadow Fix solved no LUT: report its
+	    // result on the Tone Map tab and skip the LUT download prompt.
+	    if(meterShadowFixStandalone(r)){
+	     meterAutoCalPhase='';
+	     meterAutoCalSetOverlay(false,r);
+	     meterShadowFixStandaloneFinish(r,localActive&&!meterAutoCalStopRequested);
+	     return;
+	    }
 	    // Same cancel/refresh guard as greyscale: do not open the
 	    // success popup unless this browser was tracking the run.
 	    if(!localActive||meterAutoCalStopRequested){
@@ -12205,6 +12249,11 @@ async function meterAutoCalStatusWatchdog(){
 
 async function meterStartLg3dAutoCal(options){
  const fullWorkflow=!!(options&&options.fullWorkflow);
+ // Standalone Tone Mapping Shadow Fix (Tone Map tab): the server supplies the
+ // saved 3D LUT and tone curve for the picture mode, so no .cube is chosen
+ // here, and unlike a plain imported upload the run does read the meter.
+ const shadowFixOnly=!fullWorkflow&&!!(options&&options.shadowFixOnly);
+ window._meterLg3dLastStartResponse=null;
  // Read the LIVE signal mode -- the collapse made DV silently enter the
  // SDR 3D-LUT path (DV has its own dv-profile phase and should never hit
  // this function; if it does, fail with a clear message instead of running
@@ -12241,7 +12290,7 @@ async function meterStartLg3dAutoCal(options){
   method='matrix';
   latticeSeries=null;
  }
- if(method!=='imported'&&!(await meterEnsureDetected())) return fail('No meter detected');
+ if((method!=='imported'||shadowFixOnly)&&!(await meterEnsureDetected())) return fail('No meter detected');
  if(!meterLg3dAutoCalAvailable()) return fail('Connect an LG TV before starting 3D LUT AutoCal');
  if(!(await meterEnsureLgAutoCalTransport('LG 3D LUT AutoCal'))) return fail('');
  if(!meterEnsureAppliedGeneratorSettings()) return fail('');
@@ -12268,7 +12317,7 @@ async function meterStartLg3dAutoCal(options){
  // Imported upload: validate the choice before confirming; the file is only
  // saved to the generator after the operator accepts.
  let importedChoice='';
- if(method==='imported'){
+ if(method==='imported'&&!shadowFixOnly){
   importedChoice=(typeof meterLg3dImportedLutValue==='function')?meterLg3dImportedLutValue():'';
   if(importedChoice==='__preview__'){
    const pv=meterLastCubePreview;
@@ -12289,7 +12338,7 @@ async function meterStartLg3dAutoCal(options){
  // Save the preview .cube on the generator now (post-confirm) and resolve
  // the worker-side path.
  let importedCubePath='';
- if(method==='imported'){
+ if(method==='imported'&&!shadowFixOnly){
   if(importedChoice==='__preview__'){
    const pv=meterLastCubePreview;
    let saved=null;
@@ -12386,7 +12435,11 @@ refresh_rate:getMeterRefreshRate()||undefined,
   solve_matrix_only:(meterLg3dIsVolumeMethod(method)&&!meterLg3dLatticeResidualsEnabled())?true:undefined,
   // Imported upload: the .cube saved on the generator; the worker resamples
   // it to the 33-point payload and skips profiling entirely.
-  imported_cube_path:method==='imported'?importedCubePath:undefined,
+  imported_cube_path:(method==='imported'&&!shadowFixOnly)?importedCubePath:undefined,
+  shadow_fix_only:shadowFixOnly?true:undefined,
+  // Sent only when this session measured the peak for this picture mode;
+  // otherwise the server uses the peak saved with the calibration.
+  peak_luminance:(shadowFixOnly&&Number(options.shadowFixPeak)>0)?Number(options.shadowFixPeak):undefined,
   // Downloadable export cube size (17 or 33). The TV payload size is fixed
   // by the LG platform (17³ or 33³), independent of this choice.
   solve_cube_size:meterNormalizeSolveCubeSize(
@@ -12402,7 +12455,7 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // Presence of this key in the payload makes the server-side conf merge
   // (webui_meter_lg_3d_autocal_start) skip its PGenerator.conf fallback,
   // so the wizard choice wins over the conf knob.
-  lg_autocal_hdr20_postcal_shadow_enable:fullWorkflow?(meterFullAutoCalShadowFixEnabled()?1:0):undefined,
+  lg_autocal_hdr20_postcal_shadow_enable:fullWorkflow?(meterFullAutoCalShadowFixEnabled()?1:0):(shadowFixOnly?1:undefined),
   skip_preprofile_unity_reset:skipPreprofileUnityReset||undefined,
  preflight_3d_lut_verified:skipPreprofileUnityReset||undefined,
  preflight_3d_lut_completed_at:skipPreprofileUnityReset&&preflightLut3d.completed_at?preflightLut3d.completed_at:undefined,
@@ -12442,13 +12495,13 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // worker moves past the preflight. Mirrors the meterRunSeries fix
   // (commit fac59852) and the autocal-wizard fix at
   // meterAutoCalConfirmAndStart.
- if(method!=='imported'&&meterSelectedMeasurementRequiresReady()){
+ if((method!=='imported'||shadowFixOnly)&&meterSelectedMeasurementRequiresReady()){
   meterLg3dAutoCalSpectroSetupActive=true;
   meterSpectroSetupApply({keepBusy:true,message:'Preparing the meter\u2026'},'/api/meter/series/ready');
  }
  meterActionPending=true;
  meterLg3dAutoCalRunning=true;
- meterSetWorkflowProgress({status:'running',current_step:0,total_steps:(method==='ramp'?65:(meterLg3dIsVolumeMethod(method)?(latticePatches?latticePatches.length:1):(method==='imported'?1:5))),current_name:'Starting LG 3D LUT AutoCal...'},{workflow:fullWorkflow?'full':'3d-lut',label:'Starting LG 3D LUT AutoCal...'});
+ meterSetWorkflowProgress({status:'running',current_step:0,total_steps:(method==='ramp'?65:(meterLg3dIsVolumeMethod(method)?(latticePatches?latticePatches.length:1):(method==='imported'?1:5))),current_name:'Starting LG 3D LUT AutoCal...'},{workflow:fullWorkflow?'full':'3d-lut',label:shadowFixOnly?'Starting Tone Mapping Shadow Fix...':'Starting LG 3D LUT AutoCal...'});
  meterUpdateReadButtons();
  try{
   await meterStopContinuous();
@@ -12496,7 +12549,11 @@ refresh_rate:getMeterRefreshRate()||undefined,
      meterLg3dAutoCalSpectroSetupActive=false;
      meterSpectroSetupApply(null);
     }
-    return fail(r&&r.message?r.message:'Unable to start LG 3D LUT AutoCal');
+    window._meterLg3dLastStartResponse=r||null;
+    // The Tone Map tab answers a missing saved peak by measuring it and
+    // starting again, so that refusal is not shown as an error.
+    if(shadowFixOnly&&r&&r.error_code==='shadow-fix-peak-missing') return fail('');
+    return fail(r&&r.message?r.message:(shadowFixOnly?'Unable to start the Tone Mapping Shadow Fix':'Unable to start LG 3D LUT AutoCal'));
    }
  // Reflect a server-side max_bpc auto-promotion in the UI dropdown
  // (see webui_meter_lg_autocal_ensure_10b in webui.pm). Without this
@@ -12521,7 +12578,7 @@ refresh_rate:getMeterRefreshRate()||undefined,
  }
  meterActionPending=false;
   meterLg3dAutoCalPollErrors=0;
-  toast(r.message||'LG 3D LUT AutoCal started');
+  toast(shadowFixOnly?'Tone Mapping Shadow Fix started':(r.message||'LG 3D LUT AutoCal started'));
   if(meterLg3dAutoCalPolling) clearInterval(meterLg3dAutoCalPolling);
   meterLg3dAutoCalPolling=setInterval(meterPollLg3dAutoCal,1500);
   await meterPollLg3dAutoCal();

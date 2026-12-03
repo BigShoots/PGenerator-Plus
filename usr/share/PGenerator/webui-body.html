@@ -768,6 +768,7 @@ __PG_LOGO_DARK__
     </div>
     <div id="meterToneMapPanel" style="display:none;margin:0 0 10px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15;max-width:520px">
      <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">HDR tone-map upload uses a short 100% white flash for peak luminance (white is turned off before upload) so the panel does not heat-soak, then writes the tone map to the TV (same path as Full AutoCal).</div>
+     <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">Shadow Fix is the tone curve stage a Full Auto Cal runs after its 3D LUT upload. Here it runs on its own for a picture mode that is already calibrated: it reloads that calibration, measures the 5 to 65% greys, trims the tone curve and saves it. Allow 20 to 30 minutes.</div>
      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px">
       <div style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.06em">100% white luminance</div>
       <div style="font-size:1.35rem;font-weight:700;color:var(--text)"><span id="meterToneMapLiveY">--</span> <span style="font-size:.78rem;font-weight:500;color:var(--text2)">cd/m&sup2;</span></div>
@@ -806,6 +807,7 @@ __PG_LOGO_DARK__
      <button class="btn btn-sm btn-primary" id="meterLg3dAutoCalBtn" onclick="meterOpenLg3dAutoCalModal()" style="display:none">&#9654; 3D LUT AutoCal</button>
     </span>
     <button class="btn btn-sm btn-primary" id="meterToneMapMeasureUploadBtn" onclick="meterStartToneMapMeasureUpload()" style="display:none" title="Measure 100% white peak and upload the HDR tone map">&#9654; Measure &amp; Upload</button>
+    <button class="btn btn-sm btn-secondary" id="meterToneMapShadowFixBtn" onclick="meterStartToneMapShadowFix()" style="display:none" title="Measure the shadow and mid-tone greys of the calibrated picture mode and trim its HDR tone curve">&#9654; Shadow Fix</button>
     <button class="btn btn-sm btn-primary" id="meterDvProfileMeasureUploadBtn" onclick="meterStartDvProfileStandalone()" style="display:none" title="Measure the panel profile (black, white, red, green, blue) and upload the Dolby Vision configuration to the TV">&#9654; Measure &amp; Upload DV Config</button>
     <button class="btn btn-sm btn-danger" id="meterStopBtn" onclick="meterStop()" style="display:none">&#9632; Stop</button>
     <button class="btn btn-sm btn-primary" id="meterDeviceReadyBtn" onclick="meterSignalDeviceReady()" style="display:none">Device Ready</button>

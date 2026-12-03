@@ -7670,6 +7670,102 @@ sub webui_meter_lg_3d_autocal_complete_full_workflow_dpg (@) {
  return JSON::PP->new->canonical(1)->encode($request);
 }
 
+# Standalone Tone Mapping Shadow Fix (Tone Map tab). The page sends only the
+# picture mode and, when it measured one this session, the peak. Everything the
+# 3D worker needs to rebuild the calibrated state is resolved here from what
+# the last calibration of that picture mode saved on the generator:
+#  - the newest HDR10 3D LUT payload (.bin with its .cube and .json),
+#  - the newest HDR10 tone curve in Calibration History,
+#  - the peak the tone map was built with (request, then the curve's archive,
+#    then the last 3D worker status for the same picture mode).
+# Returns (body,undef) or (undef,error-json).
+sub webui_meter_lg_shadow_fix_request (@) {
+ my ($body)=@_;
+ my $request=PGAutomation::decode_json($body);
+ my $fail=sub {
+  my ($code,$message)=@_;
+  return (undef,PGAutomation::encode_json({status=>"error",error_code=>$code,message=>$message}));
+ };
+ return $fail->("shadow-fix-request-invalid","Tone Mapping Shadow Fix request is invalid") if(ref($request) ne "HASH");
+ my $signal=lc($request->{"signal_mode"}||$request->{"requested_signal_mode"}||"");
+ return $fail->("shadow-fix-needs-hdr10","Tone Mapping Shadow Fix needs HDR10 output") if($signal ne "hdr10");
+ my $mode=$request->{"picture_mode"}||"";
+ return $fail->("shadow-fix-picture-mode-missing","Select the calibrated picture mode before running the shadow fix")
+  if($mode eq "" || $mode !~ /^[A-Za-z0-9._-]+$/);
+ my $read=sub {
+  my ($path)=@_;
+  return undef if(!-f $path || !open(my $fh,"<",$path));
+  local $/; my $raw=<$fh>; close($fh);
+  my $data=PGAutomation::decode_json($raw);
+  return ref($data) eq "HASH" ? $data : undef;
+ };
+ # Newest saved tone curve for this picture mode. File names start with the
+ # archive timestamp, so a reverse name sort is newest first.
+ my ($dpg,$curve_peak,$curve_name)=(undef,0,"");
+ if(opendir(my $dh,$WEBUI_CAL_HIST_1D_DIR)) {
+  foreach my $file (sort { $b cmp $a } grep { /^[A-Za-z0-9._-]+\.json$/ } readdir($dh)) {
+   my $meta=$read->("$WEBUI_CAL_HIST_1D_DIR/$file") or next;
+   next if(($meta->{"picture_mode"}||"") ne $mode || lc($meta->{"signal_mode"}||"") ne "hdr10");
+   next if(ref($meta->{"dpg_data"}) ne "ARRAY" || scalar(@{$meta->{"dpg_data"}}) != 3072);
+   $dpg=[ map { $_+0 } @{$meta->{"dpg_data"}} ];
+   $curve_peak=($meta->{"peak_luminance"}||0)+0;
+   ($curve_name=$file)=~s/\.json$//;
+   last;
+  }
+  closedir($dh);
+ }
+ return $fail->("shadow-fix-no-tone-curve","No saved HDR tone curve was found for picture mode $mode. Run a greyscale or Full Auto Cal on it first.")
+  if(ref($dpg) ne "ARRAY");
+ # Newest saved 3D LUT payload for this picture mode.
+ my ($cube_path,$payload_path)=("","");
+ if(opendir(my $dh,$_meter_lg_3d_autocal_luts_dir)) {
+  foreach my $file (sort { $b cmp $a } grep { /^[A-Za-z0-9._-]+\.bin$/ } readdir($dh)) {
+   (my $base=$file)=~s/\.bin$//;
+   my $meta=$read->("$_meter_lg_3d_autocal_luts_dir/$base.json") or next;
+   next if(($meta->{"picture_mode"}||"") ne $mode || lc($meta->{"signal_mode"}||"") ne "hdr10" || $meta->{"solve_only"});
+   next if(!-f "$_meter_lg_3d_autocal_luts_dir/$base.cube");
+   my $size=-s "$_meter_lg_3d_autocal_luts_dir/$file";
+   next if($size != 33**3*6 && $size != 17**3*6);
+   ($cube_path,$payload_path)=("$_meter_lg_3d_autocal_luts_dir/$base.cube","$_meter_lg_3d_autocal_luts_dir/$file");
+   last;
+  }
+  closedir($dh);
+ }
+ return $fail->("shadow-fix-no-3d-lut","No saved HDR 3D LUT was found for picture mode $mode. Run a 3D LUT or Full Auto Cal on it first.")
+  if($payload_path eq "");
+ my $peak=($request->{"peak_luminance"}||0)+0;
+ my $peak_source="request";
+ if($peak <= 0 && $curve_peak > 0) { $peak=$curve_peak; $peak_source="tone-curve-archive"; }
+ if($peak <= 0) {
+  my $last=$read->($_meter_lg_3d_autocal_file) || {};
+  my $last_request=ref($last->{"upload_request"}) eq "HASH" ? $last->{"upload_request"} : {};
+  if(($last_request->{"picture_mode"}||"") eq $mode && ($last->{"tone_map_upload_status"}||"") eq "ok"
+   && ($last->{"tone_map_upload_peak_luminance"}||0)+0 > 0) {
+   $peak=$last->{"tone_map_upload_peak_luminance"}+0;
+   $peak_source="last-3d-run";
+  }
+ }
+ return $fail->("shadow-fix-peak-missing","The peak luminance of this calibration is not saved. Measure it first.")
+  if($peak <= 0 || $peak > 10000);
+ delete $request->{"peak_luminance"};
+ delete $request->{"full_workflow"};
+ delete $request->{"full_autocal_run_id"};
+ delete $request->{"full_autocal_phase"};
+ $request->{"shadow_fix_only"}=JSON::PP::true;
+ $request->{"method"}="imported";
+ $request->{"signal_mode"}="hdr10";
+ $request->{"imported_cube_path"}=$cube_path;
+ $request->{"imported_payload_path"}=$payload_path;
+ $request->{"full_workflow_dpg_data"}=$dpg;
+ $request->{"full_workflow_peak_luminance"}=$peak;
+ $request->{"shadow_fix_peak_source"}=$peak_source;
+ $request->{"shadow_fix_tone_curve"}=$curve_name;
+ $request->{"lg_autocal_hdr20_postcal_shadow_enable"}=1;
+ $request->{"upload"}=JSON::PP::true;
+ $request->{"post_check"}=JSON::PP::false;
+ return (PGAutomation::encode_json($request),undef);
+}
+
 sub webui_meter_lg_3d_autocal_start (@) {
  my ($body)=@_;
  my $automation_guard=&lg_automation_guard_json($body);
@@ -7695,6 +7791,11 @@ sub webui_meter_lg_3d_autocal_start (@) {
   # not treat this as a transient hand-off wait (see the run-id check in the
   # browser's adoption probe).
   return '{"status":"error","retryable":false,"message":"LG 3D LUT AutoCal is already running"}';
+ }
+ if($body =~ /"shadow_fix_only"\s*:\s*(?:true|1)\b/) {
+  my ($shadow_body,$shadow_error)=&webui_meter_lg_shadow_fix_request($body);
+  return $shadow_error if(defined($shadow_error));
+  $body=$shadow_body;
  }
  my ($scoped_body,$scope_error)=&webui_lg_freeze_calibration_context($body);
  return PGAutomation::encode_json({status=>'error',message=>$scope_error}) if($scope_error);
