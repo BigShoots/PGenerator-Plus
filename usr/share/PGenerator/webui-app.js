@@ -4984,8 +4984,19 @@ function meterSetSeriesCacheBootId(bootId){
     priorBootId?localStorage.getItem(scopedKey(priorBootId,'lastSeriesKey'))||'':'',
     localStorage.getItem('pgen.meter.lastSeriesKey')||''
    ].filter(key=>key&&!meterSeriesKeyIsIccWorkflow(key));
-   let keepKey=lastCandidates.find(key=>meterSeriesSnapshotCanRestore(meterSeriesCache[key]));
-   if(!keepKey){
+   // The user cleared the series that was on screen (Clear Chart Data) and
+   // has not shown another one since: come back to empty charts. Without
+   // this the fallback below picked whichever other series was measured
+   // last, so a refresh made the cleared chart data appear to return.
+   let userCleared=localStorage.getItem(scopedKey(bootId,'lastSeriesCleared'))==='1';
+   if(!userCleared&&prev&&prev!==bootId&&!localStorage.getItem(scopedKey(bootId,'lastSeriesKey'))
+      &&localStorage.getItem(scopedKey(prev,'lastSeriesCleared'))==='1'){
+    userCleared=true;
+    localStorage.setItem(scopedKey(bootId,'lastSeriesCleared'),'1');
+   }
+   if(prev&&prev!==bootId) localStorage.removeItem(scopedKey(prev,'lastSeriesCleared'));
+   let keepKey=userCleared?'':lastCandidates.find(key=>meterSeriesSnapshotCanRestore(meterSeriesCache[key]));
+   if(!keepKey&&!userCleared){
     keepKey=Object.entries(meterSeriesCache)
      .filter(entry=>!meterSeriesKeyIsIccWorkflow(entry[0])&&meterSeriesSnapshotCanRestore(entry[1]))
      .sort((a,b)=>Number((b[1]&&b[1].updated_at)||0)-Number((a[1]&&a[1].updated_at)||0))
@@ -5025,8 +5036,15 @@ function meterPersistSeriesCache(reclaimed){
   });
   localStorage.setItem(meterSeriesCacheKey('seriesCache.v2.index'),JSON.stringify(index));
   const keepKey=(meterActiveSeriesKey&&meterSeriesSnapshotCanRestore(meterSeriesCache[meterActiveSeriesKey]))?meterActiveSeriesKey:'';
-  if(keepKey) localStorage.setItem(meterSeriesCacheKey('lastSeriesKey'),keepKey);
-  else {
+  if(keepKey){
+   localStorage.setItem(meterSeriesCacheKey('lastSeriesKey'),keepKey);
+   localStorage.removeItem(meterSeriesCacheKey('lastSeriesCleared'));
+  }else if(meterActiveSeriesKey&&meterSeriesSnapshotIsCleared(meterSeriesCache[meterActiveSeriesKey])){
+   // The series on screen was just cleared: a reload must show empty charts,
+   // not another series (see meterSetSeriesCacheBootId).
+   localStorage.removeItem(meterSeriesCacheKey('lastSeriesKey'));
+   localStorage.setItem(meterSeriesCacheKey('lastSeriesCleared'),'1');
+  }else{
    const prev=localStorage.getItem(meterSeriesCacheKey('lastSeriesKey'))||'';
    if(!prev || !meterSeriesSnapshotCanRestore(meterSeriesCache[prev])) localStorage.removeItem(meterSeriesCacheKey('lastSeriesKey'));
   }
