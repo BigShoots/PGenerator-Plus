@@ -7074,6 +7074,12 @@ sub webui_lg_freeze_calibration_context (@) {
  $config->{tv_input}=$input;
  $config->{preflight_generation_profile}=$profile;
  $config->{generation_profile}=$profile;
+ # A Tone Mapping Shadow Fix started on its own has no readiness check to hand
+ # the worker the TV's identity, and the worker resolves the 3D LUT payload
+ # size from it. Take it from the same read the profile above came from.
+ $config->{preflight_lg_generation}=$live->{lg_generation}
+  if($config->{shadow_fix_only} && ref($config->{lg_generation}) ne 'HASH' && ref($config->{preflight_lg_generation}) ne 'HASH'
+   && ref($live->{lg_generation}) eq 'HASH' && keys(%{$live->{lg_generation}}));
  return (PGAutomation::encode_json($config),undef);
 }
 
