@@ -3698,6 +3698,12 @@ function pgSelectDesktopWorkspace(workspace,options){
  const previousWorkspace=pgDesktopWorkspace;
  const workspaceChanged=pgDesktopWorkspace!==workspace;
  pgDesktopWorkspace=workspace;
+ // Leaving Calibration by hand mid-run hides the run's progress; say it goes on.
+ if(workspaceChanged&&previousWorkspace==='calibration'&&!options&&typeof meterRunInProgressLabel==='function'){
+  let running='';
+  try{ running=meterRunInProgressLabel(); }catch(e){}
+  if(running) toast(running+' is still running. Return to Calibration to follow it or stop it.',true);
+ }
  document.querySelectorAll('.desktop-nav-btn[data-workspace-target]').forEach(btn=>{
   const active=btn.getAttribute('data-workspace-target')===workspace;
   if(active) btn.setAttribute('aria-current','page');
@@ -5113,6 +5119,30 @@ if(typeof window!=='undefined'&&window.addEventListener){
  ['pagehide','beforeunload'].forEach(eventName=>window.addEventListener(eventName,()=>{
   if(meterSeriesCacheDirtyKeys.size) meterFlushScheduledSeriesCache();
  }));
+}
+
+// Name of the measurement run this page is following, or '' when idle.
+function meterRunInProgressLabel(){
+ if(meterFullAutoCalRunning) return 'Full Auto Cal';
+ if(meterLg3dAutoCalRunning) return window._meterShadowFixStandaloneRunning?'Tone Mapping Shadow Fix':'LG 3D LUT Auto Cal';
+ if(meterAutoCalRunning) return 'LG Auto Cal';
+ if(meterDvAutoCalProfileRunning||meterDvProfileStandaloneRunning) return 'Dolby Vision profile';
+ if(meterSeriesPolling) return 'Measurement series';
+ return '';
+}
+function meterRunLeaveWarning(){
+ const label=meterRunInProgressLabel();
+ return label?label+' is still running. Leaving this page will not stop it, but you will lose its live progress.':'';
+}
+// Closing, reloading or navigating the browser away mid-run asks first.
+if(typeof window!=='undefined'&&window.addEventListener){
+ window.addEventListener('beforeunload',event=>{
+  const warning=meterRunLeaveWarning();
+  if(!warning) return undefined;
+  event.preventDefault();
+  event.returnValue=warning;
+  return warning;
+ });
 }
 
 function meterParseSeriesKey(key){

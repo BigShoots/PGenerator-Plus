@@ -11969,6 +11969,7 @@ function meterLg3dApplyStatus(status){
  const labelText=standaloneShadow
   ? 'Tone Mapping Shadow Fix: '+(status.current_name||status.message||'working')
   : (status.current_name||status.message||'LG 3D LUT AutoCal')+(summary?' | '+summary:'');
+ window._meterShadowFixStandaloneRunning=standaloneShadow&&status.status==='running';
  if(standaloneShadow) meterShadowFixStandaloneStatus(status);
  if(status.status==='running') meterSetWorkflowProgress(status,{workflow:meterFullAutoCalRunning?'full':'3d-lut',label:labelText});
  else meterHideWorkflowProgress();
