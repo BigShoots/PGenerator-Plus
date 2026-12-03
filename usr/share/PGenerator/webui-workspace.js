@@ -16311,18 +16311,50 @@ function meterLivePaintSlot(g,spot,mark,cyclePhase){
 // curve and drifted off the data). The selected column keeps full colour, the
 // rest of the plot recedes behind a light veil that leaves it readable, every
 // data series gets a dot at the selected step, and a short accent tab under
-// the axis names the column. UI Settings > Chart Focus turns it off.
+// the axis names the column. Only a patch selected by hand is focused, never
+// the patch a series read or Auto Cal is on. UI Settings > Chart Focus turns
+// it off.
 const PG_CHART_FOCUS_DIM=0.42;
 
 function meterChartFocusEnabled(){
  return typeof pgChartFocus==='undefined'?true:!!pgChartFocus;
 }
 
+// The veil answers "which patch did I pick?", so it follows a patch the
+// operator selected by hand. A series read or an Auto Cal walks the selection
+// through every patch on its own; dimming the rest of the chart on each step
+// hides the results as they arrive, and the live marker already shows where
+// the run is. A run therefore drops the hand-picked patch, and the veil stays
+// off until the operator selects one again.
+let pgChartFocusManualKey='';
+function meterChartFocusStepKey(step){
+ return step?(String(step.name)+'|'+String(Number(step.ire))):'';
+}
+function meterChartFocusNoteManual(step){
+ pgChartFocusManualKey=meterChartFocusStepKey(step);
+}
+function meterChartFocusRunActive(){
+ return !!((typeof meterSeriesRunning!=='undefined'&&meterSeriesRunning)
+  ||(typeof meterAutoCalRunning!=='undefined'&&meterAutoCalRunning)
+  ||(typeof meterLg3dAutoCalRunning!=='undefined'&&meterLg3dAutoCalRunning)
+  ||(typeof meterFullAutoCalRunning!=='undefined'&&meterFullAutoCalRunning)
+  ||(typeof meterDvAutoCalProfileRunning!=='undefined'&&meterDvAutoCalProfileRunning)
+  ||(typeof meterDvProfileStandaloneRunning!=='undefined'&&meterDvProfileStandaloneRunning)
+  ||(typeof window!=='undefined'&&window._meterToneMapBusy)
+  ||(typeof pgAutomationRunIsLive==='function'&&pgAutomationRunIsLive()));
+}
+function meterChartFocusActive(){
+ if(!meterChartFocusEnabled()) return false;
+ if(meterChartFocusRunActive()){pgChartFocusManualKey='';return false;}
+ const st=(typeof meterCurrentPatchStep!=='undefined')?meterCurrentPatchStep:null;
+ return !!st&&!!pgChartFocusManualKey&&meterChartFocusStepKey(st)===pgChartFocusManualKey;
+}
+
 // Index of the selected patch in a chart's x steps, or -1. Matches on the
 // stimulus first and the name second so a merged Dark Detail ladder that
 // repeats an IRE still lands on the right column.
 function meterChartFocusIndex(steps){
- if(!meterChartFocusEnabled()||!Array.isArray(steps)||!steps.length) return -1;
+ if(!meterChartFocusActive()||!Array.isArray(steps)||!steps.length) return -1;
  const st=(typeof meterCurrentPatchStep!=='undefined')?meterCurrentPatchStep:null;
  if(!st||st.ire==null||!isFinite(Number(st.ire))) return -1;
  const ire=Number(st.ire);
@@ -16377,11 +16409,12 @@ function meterChartFocusApply(ctx,chart,steps,series,xOf){
 
 // Charts redraw on data changes; a new selection alone does not reach them, so
 // watch it and redraw once per change while focus is on (or was just turned
-// off, to clear it).
+// off, to clear it). While a run drives the selection the key stays 'off|',
+// so the run's patch changes cost no extra redraws.
 let pgChartFocusLastKey='';
 function meterChartFocusKey(){
- const st=(typeof meterCurrentPatchStep!=='undefined')?meterCurrentPatchStep:null;
- return (meterChartFocusEnabled()?'on|':'off|')+(st?(String(st.name)+'|'+String(st.ire)):'');
+ if(!meterChartFocusActive()) return 'off|';
+ return 'on|'+meterChartFocusStepKey(meterCurrentPatchStep);
 }
 function meterChartFocusRedraw(){
  meterLastChartSignature='';
@@ -16396,7 +16429,7 @@ function meterChartFocusWatch(){
  if(key===pgChartFocusLastKey) return;
  const wasOn=pgChartFocusLastKey.indexOf('on|')===0;
  pgChartFocusLastKey=key;
- if(meterChartFocusEnabled()||wasOn) meterChartFocusRedraw();
+ if(key.indexOf('on|')===0||wasOn) meterChartFocusRedraw();
 }
 if(typeof window!=='undefined'&&!window._pgChartFocusTimer){
  window._pgChartFocusTimer=setInterval(()=>{

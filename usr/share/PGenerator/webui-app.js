@@ -18747,6 +18747,7 @@ function meterSelectPatchFromInteraction(step,reading,opts){
 	 }
 	 if(resolvedReading&&!meterReadingIsRealMeasurement(resolvedReading)) resolvedReading=null;
 	 meterCurrentPatchStep=resolvedStep;
+ if(typeof meterChartFocusNoteManual==='function') meterChartFocusNoteManual(resolvedStep);
  meterLgGreySyncForCurrentStep(false);
  if(isColorSeries){
   const pin=!(opts&&opts.pin===false);
