@@ -7850,6 +7850,38 @@ sub webui_meter_lg_3d_autocal_start (@) {
    }
   }
  }
+ # Pattern insertion codes. The measurement series and the greyscale AutoCal
+ # both receive the inserted patches as precomputed signal codes; the 3D
+ # start sent none, so the 3D worker fell back to its own formula, which in
+ # HDR10 reads the level as a share of the mastering peak: "25%" became
+ # about 250 cd/m2 and "10%" about 100 cd/m2, against 5 and 0.3 cd/m2 in a
+ # series. The Tone Mapping Shadow Fix then trimmed dim greys that had each
+ # just followed a bright flash, and the post-cal series, which has no such
+ # flash, measured the same greys 1 to 7% lower. Send the series' codes.
+ if($body !~ /"patch_insert_(?:time|patch)_code"\s*:/) {
+  my $_pi_request=PGAutomation::decode_json($body);
+  if(ref($_pi_request) eq "HASH" && $_pi_request->{"patch_insert"}) {
+   &webui_reload_pgenerator_conf();
+   my $_pi_range=&webui_preferred_rgb_quant_range();
+   my $_pi_limited=(defined($_pi_range) && $_pi_range =~ /^[12]$/ && int($_pi_range) == 1) ? 1 : 0;
+   my %_pi_opts=(
+    max_bpc => (defined $pgenerator_conf{"max_bpc"} && $pgenerator_conf{"max_bpc"} ne "") ? $pgenerator_conf{"max_bpc"} : "",
+    dv_series => 0,
+    dv_series_code_bits => 8,
+   );
+   my @_pi_pairs;
+   foreach my $_pi_kind ("patch","time") {
+    next if(!$_pi_request->{"patch_insert_".$_pi_kind."_enabled"});
+    my $_pi_level=$_pi_request->{"patch_insert_".$_pi_kind."_level"};
+    $_pi_level=($_pi_kind eq "patch" ? 10 : 25) if(!defined($_pi_level) || $_pi_level !~ /^\d+(?:\.\d+)?$/);
+    $_pi_level=100 if($_pi_level > 100);
+    my ($_pi_code,$_pi_input_max)=eval { &webui_grey_code_for_stimulus($_pi_level,lc($_ac3_signal_mode),"",$_pi_limited,\%_pi_opts) };
+    next if(!defined($_pi_code) || $_pi_code !~ /^\d+$/ || !defined($_pi_input_max) || $_pi_input_max !~ /^\d+$/ || $_pi_input_max <= 0);
+    push @_pi_pairs,'"patch_insert_'.$_pi_kind.'_code":'.int($_pi_code).',"patch_insert_'.$_pi_kind.'_input_max":'.int($_pi_input_max);
+   }
+   $body=~s/\}\s*\z/",".join(",",@_pi_pairs)."}"/e if(@_pi_pairs);
+  }
+ }
  # HDR20 post-cal shadow correction (terminal sub-phase of the 3D LUT
  # autocal). Append the config knobs from PGenerator.conf and the 5%
  # grey probe step so the 3D worker can run the correction loop after
