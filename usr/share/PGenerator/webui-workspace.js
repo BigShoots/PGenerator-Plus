@@ -8226,18 +8226,22 @@ function meterFullAutoCalPictureModeReportable(){
 // which surfaced as a misleading brightness/contrast reset failure. The TV's
 // effective catalogue is authoritative (calibration.internal_mode); the token
 // list mirrors lg_picture_mode_for_calibration for when it is not loaded.
-function meterFullAutoCalModeCalibratable(value){
+// HDR10 and HLG list the same mode names (hdrCinema, hdrGame, ...) but only
+// the HDR10 rows carry a calibration namespace, so the answer has to come
+// from the rows of the signal being calibrated, not the first row that
+// happens to share the name.
+function meterFullAutoCalModeCalibratable(value,signalMode){
  const mode=String(value||'');
  if(!mode) return false;
  const token=(typeof lgPictureModeToken==='function')?lgPictureModeToken(mode):mode.toLowerCase().replace(/[^a-z0-9]/g,'');
  const catalogue=(typeof lgDisplayControlSnapshot!=='undefined'&&lgDisplayControlSnapshot&&lgDisplayControlSnapshot.generation_profile)
   ?lgDisplayControlSnapshot.generation_profile.picture_mode_catalogue:null;
  if(catalogue&&typeof catalogue==='object'){
-  for(const rows of Object.values(catalogue)){
-   for(const row of Object.values(rows||{})){
-    if(!row||row.value!==mode||!row.calibration||typeof row.calibration!=='object') continue;
-    return !!row.calibration.internal_mode;
-   }
+  const signal=String(signalMode||((typeof lgSignalModeKey==='function')?lgSignalModeKey():'sdr'));
+  const groups=[catalogue[signal],...Object.keys(catalogue).filter(key=>key!==signal).map(key=>catalogue[key])];
+  for(const rows of groups){
+   const matches=Object.values(rows||{}).filter(row=>row&&row.value===mode&&row.calibration&&typeof row.calibration==='object');
+   if(matches.length) return matches.some(row=>!!row.calibration.internal_mode);
   }
  }
  return /^(?:isf)?expert[12]$|^cinema$|^filmmaker(?:mode)?$|^game$|^technicolor(?:expert)?$|^hdr(?:cinema|filmmaker(?:mode)?|game|technicolor(?:expert)?)$|^dolby(?:vision|hdr)(?:cinema|cinemabright|cinemadark|filmmaker|game)$/.test(token);
@@ -8250,7 +8254,7 @@ function meterFullAutoCalPictureModeRender(){
  const current=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
  const options=((typeof lgPictureModeOptions==='function')?lgPictureModeOptions(signal,current)
   :((typeof lgPictureModesForSignal==='function')?lgPictureModesForSignal(signal):[]))
-  .filter(item=>meterFullAutoCalModeCalibratable(item[0]));
+  .filter(item=>meterFullAutoCalModeCalibratable(item[0],signal));
  select.textContent='';
  const blank=document.createElement('option');
  blank.value='';
@@ -8268,7 +8272,10 @@ function meterFullAutoCalPictureModeRender(){
  const label=select.value?((typeof lgPictureModeLabel==='function')?lgPictureModeLabel(select.value):select.value):'';
  const hint=document.getElementById('meterFullAutoCalPictureModeHint');
  if(hint){
-  hint.textContent=reportable===true
+  const signalLabel=({sdr:'SDR',hdr10:'HDR10',hlg:'HLG',dv:'Dolby Vision'})[signal]||String(signal).toUpperCase();
+  hint.textContent=!options.length
+   ? 'This TV has no picture mode that takes calibration data with a '+signalLabel+' signal, so Full Auto Cal cannot run in this signal mode.'
+   : reportable===true
    ? 'The calibration is saved into this picture mode. PGenerator+ reads the TV\'s mode before the reset and stops if it is different.'
    : 'The calibration is saved into this picture mode. This TV cannot report which mode it is in, so set the same mode on the TV with the remote.';
  }
