@@ -1982,7 +1982,7 @@ function diagAssetThumbElement(kind,filename){
  const box=document.createElement('span');
  box.className='diag-tile-thumb';
  box.dataset.kind=kind;
- box.textContent=kind==='video'?'Video':'Image';
+ box.textContent=kind==='video'?'Video':(kind==='builtin'?'Pattern':'Image');
  const img=document.createElement('img');
  img.alt='';
  img.loading='lazy';
@@ -1992,6 +1992,17 @@ function diagAssetThumbElement(kind,filename){
  img.src='/api/diagnostic/thumb/'+kind+'/'+encodeURIComponent(filename);
  box.appendChild(img);
  return box;
+}
+// Built-in pattern tiles get the same thumbnail box as added ones. The name
+// comes from the tile's own showPattern('...') call.
+function diagAddBuiltinThumbs(){
+ document.querySelectorAll('.diag-grid .diag-tile').forEach(btn=>{
+  if(btn.id==='diagAddTile'||btn.closest('.diag-custom-tile')||btn.querySelector('.diag-tile-thumb')) return;
+  const match=String(btn.getAttribute('onclick')||'').match(/showPattern\('([a-z0-9_]+)'/);
+  if(!match) return;
+  btn.classList.add('diag-thumb-tile');
+  btn.insertBefore(diagAssetThumbElement('builtin',match[1]),btn.firstChild);
+ });
 }
 function diagRenderCustomTiles(){
  const grid=document.getElementById('diagCustomGrid');
@@ -2590,6 +2601,7 @@ async function stopPattern(){
   body:JSON.stringify({name:'stop'})});
  if(r&&r.status==='ok') toast('Pattern stopped');
 }
+try{ diagAddBuiltinThumbs(); }catch(e){}
 document.getElementById('diagCustomFileInput').addEventListener('change',evt=>{
  const input=evt&&evt.target;
  if(input&&input.files&&input.files.length) diagHandleAssetUploads(input.files,input);

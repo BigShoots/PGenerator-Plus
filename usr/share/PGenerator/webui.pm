@@ -2659,7 +2659,7 @@ sub webui_handle_request (@) {
      my $len=length($result);
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
     }
-    elsif($path=~/^\/api\/diagnostic\/thumb\/(image|video)\/([^\/]{1,400})$/ && $method eq "GET") {
+    elsif($path=~/^\/api\/diagnostic\/thumb\/(image|video|builtin)\/([^\/]{1,400})$/ && $method eq "GET") {
      my ($thumb,$type)=&webui_diag_asset_thumb($1,$2);
      if($thumb ne "" && open(my $fh,"<:raw",$thumb)) {
       my $size=-s $thumb;
@@ -9389,25 +9389,93 @@ sub webui_diag_asset_list (@) {
  return '{"files":['.join(',',map { '"'.&_webui_json_escape($_).'"' } @files).']}';
 }
 
-# The picture shown on a "Your patterns" tile: the image itself, or the first
-# frame prepared from a video. Returns (path, content type), or ("","") when
-# there is nothing a browser can show (a .ppm, a video with no prepared frames).
+# Tile thumbnails. Small PNGs are kept in $var_dir/tmp/diag_thumbs, named by
+# what they were made from, so a replaced file gets a new thumbnail.
+my $_diag_thumb_dir="$var_dir/tmp/diag_thumbs";
+my $_DIAG_THUMB_W=480;
+my $_DIAG_THUMB_H=270;
+
+# A small PNG of $src, made once with ImageMagick. $key names it. Returns the
+# cached file, or "" when it cannot be made.
+sub _webui_diag_thumb_scaled (@) {
+ my ($src,$key)=@_;
+ return "" if($src eq "" || !-f $src || !$convert || !-x $convert);
+ $key=~s/[^A-Za-z0-9_-]+/_/g;
+ my @st=stat($src);
+ my $out="$_diag_thumb_dir/$key-$st[9]-$st[7].png";
+ return $out if(-s $out);
+ system("/bin/mkdir","-p",$_diag_thumb_dir) if(!-d $_diag_thumb_dir);
+ return "" if(!-d $_diag_thumb_dir);
+ unlink($_) foreach (glob("$_diag_thumb_dir/$key-*.png"));
+ my $tmp="$out.$$.tmp.png";
+ # [0]: the first frame of an animated GIF. The limits stop a huge image
+ # from exhausting the Pi's memory; a failure just means no thumbnail.
+ system($convert,"-limit","memory","192MiB","-limit","map","256MiB",$src."[0]","-thumbnail",$_DIAG_THUMB_W."x".$_DIAG_THUMB_H,"-strip","PNG24:$tmp");
+ if(!-s $tmp || !rename($tmp,$out)) { unlink($tmp); return ""; }
+ return $out;
+}
+
+# Thumbnail of a built-in pattern: a generated test image drawn small, or the
+# first frame of a bundled video's frame set.
+sub _webui_diag_builtin_thumb (@) {
+ my ($name)=@_;
+ return "" if($name !~ /^[a-z0-9_]{1,64}$/);
+ if($name =~ /^avs_hd_709_/) {
+  return "" if(&webui_pattern_diag_video_path($name) eq "");
+  foreach my $kind ("full","limited") {
+   my $frame=&webui_pattern_diag_video_sequence_dir($name,$kind)."/f001.png";
+   return &_webui_diag_thumb_scaled($frame,"builtin_$name") if(-f $frame);
+  }
+  return "";
+ }
+ my %render=(
+  black_clipping => sub { &webui_pattern_render_black_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
+  white_clipping => sub { &webui_pattern_render_white_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
+  color_bars => sub { &webui_pattern_render_color_bars($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
+  gray_ramp => sub { &webui_pattern_render_gray_ramp($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
+  overscan => sub { &webui_pattern_render_overscan($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H) },
+ );
+ return "" if(!$render{$name} || !$convert || !-x $convert);
+ my $out="$_diag_thumb_dir/builtin_$name-v1.png";
+ return $out if(-s $out);
+ system("/bin/mkdir","-p",$_diag_thumb_dir) if(!-d $_diag_thumb_dir);
+ return "" if(!-d $_diag_thumb_dir);
+ my $tmp="$out.$$.tmp.png";
+ my $ok=eval { $render{$name}->($tmp) };
+ if(!$ok || !-s $tmp || !rename($tmp,$out)) { unlink($tmp); return ""; }
+ return $out;
+}
+
+# The picture shown on a Diagnostic Patterns tile. kind "image"/"video" is a
+# file the user added (the image, or the first frame prepared from the video);
+# "builtin" is one of the built-in patterns. Returns (path, content type), or
+# ("","") when there is nothing to show.
 sub webui_diag_asset_thumb (@) {
  my ($kind,$name)=@_;
+ $kind=lc($kind || "");
  $name="" if(!defined $name);
  $name=~s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
  return ("","") if($name eq "" || $name =~ m{[/\\\x00]} || $name =~ /^\./);
+ if($kind eq "builtin") {
+  my $thumb=&_webui_diag_builtin_thumb($name);
+  return $thumb ne "" ? ($thumb,"image/png") : ("","");
+ }
  my ($dir,@files)=&_webui_diag_asset_files($kind);
  return ("","") if($dir eq "" || !grep { $_ eq $name } @files);
- if(lc($kind) eq "video") {
+ my ($src,$type)=("","");
+ if($kind eq "video") {
   my $seq_dir=&_webui_diag_asset_video_sequence_dir($name);
   return ("","") if($seq_dir eq "" || !-f "$seq_dir/f001.png");
-  return ("$seq_dir/f001.png","image/png");
+  ($src,$type)=("$seq_dir/f001.png","image/png");
+ } else {
+  my %types=(png=>"image/png",jpg=>"image/jpeg",jpeg=>"image/jpeg",bmp=>"image/bmp",gif=>"image/gif");
+  ($src,$type)=("$dir/$name",($name =~ /\.([^.]+)$/) ? ($types{lc($1)}||"") : "");
  }
- my %types=(png=>"image/png",jpg=>"image/jpeg",jpeg=>"image/jpeg",bmp=>"image/bmp",gif=>"image/gif");
- my $type=($name =~ /\.([^.]+)$/) ? ($types{lc($1)}||"") : "";
- return ("","") if($type eq "" || (-s "$dir/$name") > 32*1024*1024);
- return ("$dir/$name",$type);
+ my $small=&_webui_diag_thumb_scaled($src,$kind."_".$name);
+ return ($small,"image/png") if($small ne "");
+ # No ImageMagick: the browser scales the original, when it can show it.
+ return ("","") if($type eq "" || (-s $src) > 32*1024*1024);
+ return ($src,$type);
 }
 
 # One zip of every user-added image and video, for the Diagnostic Patterns
