@@ -15567,6 +15567,16 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 		# here at ~0.002 nits (under the ~0.003-nits colorimeter floor). Ramp
 		# the anchor's DPG up (gain 2,4,8,...) until the meter reads above the
 		# floor, then run the normal loop from that resolvable point.
+		#
+		# When no probe-up fires, nothing changes on the panel between this
+		# read and the loop's first read: the same patch on the same LUT was
+		# measured twice, at one pattern-insertion cycle each (about 10 s, and
+		# about 32 s at 5% and below). The loop's first iteration therefore
+		# starts from the probe read, but only to choose a correction. A probe
+		# read that is already inside the target is never used to finish the
+		# anchor: that still takes its own confirming read, as before.
+		my $probe_reuse_reading=undef;
+		my $probe_up_fired=0;
 		{
 			my ($probe_rd,$probe_err)=read_step($config,$rs,$state);
 			$_hdr_read_failure->($probe_err) if($probe_err || ref($probe_rd) ne "HASH");
@@ -15607,6 +15617,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			my $probeup_floor=$meter_floor*$floor_margin_multiple;
 			my $probe_lum=defined(luminance($probe_rd)) ? (luminance($probe_rd)+0) : undef;
 			if(!$probe_err && ref($probe_rd) eq "HASH" && defined($probe_lum) && $probe_lum+0 < $probe_target+0 && $probe_lum+0 < $probeup_floor+0) {
+				$probe_up_fired=1;
 				# Bracket-and-bisect probe-up. The old loop stopped at the FIRST
 				# doubling that exceeded target, which at steep low-IRE overshot
 				# ~5x (1.4%: one 2.0x step jumped 0.002 -> 0.31 vs target 0.06),
@@ -15687,6 +15698,10 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 				# under-target reads that don't need a probe-up.
 				log_line("HDR20 1D DPG greyscale: ".$label." probe-up skipped (initial read ".sprintf("%.5f",$probe_lum)." is below target ".sprintf("%.5f",$probe_target)." but above floor margin ".sprintf("%.5f",$probeup_floor)."; calibration will converge from here)");
 			}
+			my $reuse_probe_read=defined($config->{"lg_autocal_hdr20_dpg_reuse_probe_read"}) ? ($config->{"lg_autocal_hdr20_dpg_reuse_probe_read"} ? 1 : 0) : 1;
+			$probe_reuse_reading=$probe_rd
+			 if($reuse_probe_read && !$probe_up_fired && !$probe_err && ref($probe_rd) eq "HASH"
+			  && defined($probe_lum) && $probe_lum+0 > 0);
 		}
 		for(my $i=1;$i<=$budget;$i++) {
 			last if(cancelled() || $upload_failed);
@@ -15699,14 +15714,30 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			set_state_active_step($state,$rs,$target);
 			clear_state_step_measurements($state) if($i==1);
 			write_state($state);
-			my ($reading,$err)=read_step($config,$rs,$state);
+			my ($reading,$err);
+			my $reading_is_probe=0;
+			if($i==1 && ref($probe_reuse_reading) eq "HASH") {
+				my $probe_tl=$is_white ? luminance($probe_reuse_reading) : target_luminance_for_step($white_ref,$rs,"2.2","hdr10",undef);
+				$probe_tl=$white_ref if(!(defined($probe_tl) && $probe_tl+0 > 0));
+				my $probe_de=autocal_delta_e_for_step($config,$probe_reuse_reading,$rs,$white_ref,$target_x,$target_y,$probe_tl);
+				if(defined($probe_de) && defined($_effective_target_de) && $probe_de+0 > $_effective_target_de+0) {
+					$reading=$probe_reuse_reading;
+					$reading_is_probe=1;
+					log_line("HDR20 1D DPG greyscale: ".$label." first iteration uses the probe read (dE=".sprintf("%.4f",$probe_de)." > target ".sprintf("%.2f",$_effective_target_de)."; no LUT change since it was taken)");
+				} else {
+					log_line("HDR20 1D DPG greyscale: ".$label." probe read is inside the target (dE=".(defined($probe_de) ? sprintf("%.4f",$probe_de) : "n/a")."); taking a confirming read");
+				}
+			}
+			$probe_reuse_reading=undef;
+			($reading,$err)=read_step($config,$rs,$state) if(!$reading_is_probe);
 			if($err || ref($reading) ne "HASH") {
 				$_hdr_read_failure->($err);
 			}
 			$last_reading=$reading;
 			# A valid read proves the meter this pass (gates the near-black skip).
 			$state->{"hdr20_1d_dpg_saw_valid_read"}=1 if(ref($state) eq "HASH");
-			autocal_dpg_note_anchor_read(\@_anchor_reads,$current_dpg,$idx,$reading);
+			# The probe read was noted against this LUT state when it was taken.
+			autocal_dpg_note_anchor_read(\@_anchor_reads,$current_dpg,$idx,$reading) if(!$reading_is_probe);
 			# Target luminance per anchor on the 2.2 curve vs the peak white_ref,
 			# the SAME way for every anchor including 100% (where the target is
 			# white_ref, i.e. target_Yn=1.0). Luminance is reached purely by RGB
