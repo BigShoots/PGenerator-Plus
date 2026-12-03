@@ -28,8 +28,8 @@ PGenerator+ sends exact SDR, HDR10, HLG and Dolby Vision test patterns over HDMI
 - **Pattern generator** for Calman, ColourSpace, LightSpace, HCFR and DisplayCAL, with full control of resolution, bit depth, colour format and HDR metadata.
 - **Measurements in the browser** with a USB colorimeter or spectrophotometer: greyscale, ColorChecker and saturation series with live ΔE, gamma and CIE charts, and reports.
 - **Automatic calibration of LG TVs** in SDR, HDR10 and Dolby Vision: greyscale, 3D LUT and tone mapping, written straight to the TV. A queue can calibrate several picture modes unattended.
-- **3D LUTs** for madVR, Resolve and LUT boxes, built from your measurements.
-- **ICC display profiles** for Windows (including MHC2 and HDR), Linux and macOS.
+- **3D LUTs** for madVR, Resolve and LUT boxes, built from your measurements. PGenerator+ can measure through madVR's madTPG and load the LUT into madVR.
+- **ICC display profiles** for Windows (including MHC2 and HDR), Linux and macOS, with the companion [ICC Tools](https://github.com/BigShoots/Pgenerator_Plus_ICC_Tools) for the computer.
 - **Meter corrections:** more than 200 bundled CCSS profiles, and tools to create your own CCSS and CCMX.
 - **Easy to reach:** Ethernet, Wi-Fi, its own Wi-Fi access point or Bluetooth, with updates installed from the web page.
 
@@ -51,7 +51,7 @@ Everything is in the [wiki](https://github.com/BigShoots/PGenerator-Plus/wiki).
 | **Using it** | [Workflows](https://github.com/BigShoots/PGenerator-Plus/wiki/Workflows) · [Web interface tour](https://github.com/BigShoots/PGenerator-Plus/wiki/Web-UI-Tour) · [Output settings](https://github.com/BigShoots/PGenerator-Plus/wiki/Output-Settings) · [Calibration software](https://github.com/BigShoots/PGenerator-Plus/wiki/Calibration-Software) |
 | **Measuring** | [Measuring with a meter](https://github.com/BigShoots/PGenerator-Plus/wiki/Measuring-with-a-Meter) · [Calibrating colour](https://github.com/BigShoots/PGenerator-Plus/wiki/Calibrating-Colour) · [Recommended settings](https://github.com/BigShoots/PGenerator-Plus/wiki/Recommended-Settings) · [Calibration settings](https://github.com/BigShoots/PGenerator-Plus/wiki/Calibration-Settings) · [Meter profiles](https://github.com/BigShoots/PGenerator-Plus/wiki/Meter-Profiles) |
 | **LG TVs** | [LG TV control](https://github.com/BigShoots/PGenerator-Plus/wiki/LG-TV-Control) · [LG Auto Cal](https://github.com/BigShoots/PGenerator-Plus/wiki/LG-Auto-Cal) · [Automation](https://github.com/BigShoots/PGenerator-Plus/wiki/Automation) |
-| **Profiles and LUTs** | [3D LUT](https://github.com/BigShoots/PGenerator-Plus/wiki/3D-LUT) · [Display Profiler](https://github.com/BigShoots/PGenerator-Plus/wiki/Display-Profiler) |
+| **Profiles and LUTs** | [3D LUT](https://github.com/BigShoots/PGenerator-Plus/wiki/3D-LUT) · [Display Profiler](https://github.com/BigShoots/PGenerator-Plus/wiki/Display-Profiler) · [ICC Tools](https://github.com/BigShoots/PGenerator-Plus/wiki/ICC-Tools) · [madVR and madTPG](https://github.com/BigShoots/PGenerator-Plus/wiki/madVR-and-madTPG) |
 | **Maintenance** | [System and updates](https://github.com/BigShoots/PGenerator-Plus/wiki/System-and-Updates) · [Troubleshooting](https://github.com/BigShoots/PGenerator-Plus/wiki/Troubleshooting) |
 | **Technical** | [Architecture](https://github.com/BigShoots/PGenerator-Plus/wiki/Architecture) · [Configuration](https://github.com/BigShoots/PGenerator-Plus/wiki/Configuration) · [API reference](https://github.com/BigShoots/PGenerator-Plus/wiki/API-Reference) · [Building from source](https://github.com/BigShoots/PGenerator-Plus/wiki/Building-from-Source) |
 
