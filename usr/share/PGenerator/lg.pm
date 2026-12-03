@@ -1413,9 +1413,57 @@ sub lg_startup_scan_status (@) {
   my $raw="";
   if(open(my $fh,"<",$result_file)) { local $/; $raw=<$fh>; close($fh); }
   my $decoded=eval { JSON::PP::decode_json($raw) };
-  return &lg_encode_json($decoded) if(ref($decoded) eq "HASH");
+  return &lg_encode_json(&lg_startup_scan_reconcile_saved($decoded)) if(ref($decoded) eq "HASH");
  }
  return &lg_encode_json({status=>"idle",running=>JSON::PP::false,devices=>[]});
+}
+
+# The stored scan is a snapshot, but which TVs have a saved pairing changes
+# after it was taken (Forget, a new pairing). The browser loads this list on
+# every page load, so serving the snapshot as it was made a forgotten TV come
+# back marked "saved pairing" after a refresh. Take the saved entries from
+# the keyring as it is now and keep only what the scan itself discovered: an
+# entry that was listed just because a key was stored is no evidence the TV
+# is on the network once that key is gone.
+sub lg_startup_scan_reconcile_saved (@) {
+ my $scan=shift;
+ return $scan if(ref($scan) ne "HASH" || ref($scan->{"devices"}) ne "ARRAY");
+ my @devices=();
+ my %seen=();
+ &lg_add_saved_pairing_devices(\@devices,\%seen,undef);
+ foreach my $device (@{$scan->{"devices"}}) {
+  next if(ref($device) ne "HASH");
+  my $ip=$device->{"ip"}||"";
+  next if(!&lg_valid_ipv4($ip) || $seen{$ip});
+  next if(($device->{"source"}||"") =~ /^(?:paired-saved|saved-pairing)$/);
+  my %copy=%{$device};
+  delete($copy{"saved"});
+  push(@devices,\%copy);
+  $seen{$ip}=1;
+ }
+ my %out=%{$scan};
+ $out{"devices"}=\@devices;
+ $out{"count"}=scalar(@devices);
+ $out{"message"}="No LG WebOS TVs were found on the network scan." if(!@devices && ($out{"status"}||"") eq "ok");
+ return \%out;
+}
+
+# Keep the stored scan current: a full scan asked for from the page (Scan,
+# or the rescan after Forget) replaces the snapshot taken at startup.
+sub lg_startup_scan_store (@) {
+ my $result=shift;
+ return 0 if(ref($result) ne "HASH" || ($result->{"status"}||"") ne "ok" || ref($result->{"devices"}) ne "ARRAY");
+ my ($running,$result_file)=&lg_startup_scan_paths();
+ return 0 if(-f $running);
+ my $tmp=$result_file.".".$$.".".(eval { threads->tid() } || 0).".scan";
+ my $ok=0;
+ if(open(my $fh,">",$tmp)) {
+  $ok=(print $fh &lg_encode_json($result)) ? 1 : 0;
+  $ok=0 if(!close($fh));
+ }
+ $ok=0 if($ok && !rename($tmp,$result_file));
+ unlink($tmp) if(!$ok);
+ return $ok;
 }
 
 sub lg_target_ip (@) {
@@ -2242,7 +2290,9 @@ sub webui_lg_connect (@) {
 }
 
 sub webui_lg_scan (@) {
- return &lg_encode_json(&lg_scan_devices());
+ my $result=&lg_scan_devices();
+ &lg_startup_scan_store($result);
+ return &lg_encode_json($result);
 }
 
 sub webui_lg_calibration_mode (@) {
