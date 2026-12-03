@@ -748,6 +748,25 @@ transition:all .2s;line-height:1.2;font-weight:500;-webkit-tap-highlight-color:t
 .diag-tile-del:hover,.diag-tile-del:focus-visible{background:var(--red);color:#fff;outline:none}
 .diag-upload-status{font-size:.68rem;color:var(--text2);margin-top:8px}
 .diag-download-all{margin-left:auto;align-self:center;flex:none}
+.hdmi-port-visual{display:flex;align-items:center;gap:14px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface-inset)}
+.hdmi-port-visual[data-level="warn"]{border-color:var(--orange)}
+.hdmi-vis-drawing{flex:none;height:74px}
+.hdmi-vis-drawing svg{height:100%;width:auto;display:block;overflow:visible}
+.hdmi-vis-text{min-width:0}
+.hdmi-vis-title{font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;color:var(--text2);margin-bottom:2px}
+.hdmi-vis-status{font-size:.8rem;line-height:1.35;color:var(--text)}
+.hdmi-port-visual[data-level="warn"] .hdmi-vis-status{color:var(--orange)}
+.hdmi-port-visual[data-level="none"] .hdmi-vis-status{color:var(--text2)}
+.hdmi-vis-board{fill:var(--card);stroke:var(--border);stroke-width:1.5}
+.hdmi-vis-usbc{fill:var(--border);stroke:var(--text2);stroke-width:1}
+.hdmi-vis-port{fill:var(--border);stroke:var(--text2);stroke-width:1.5;stroke-linejoin:round}
+.hdmi-vis-port.is-absent{fill:none;stroke-dasharray:3 3}
+.hdmi-vis-port.is-connected{fill:var(--green);stroke:var(--green)}
+.hdmi-vis-port.is-connected.is-secondary{fill:var(--orange);stroke:var(--orange)}
+.hdmi-vis-cable{stroke:var(--green);stroke-width:9;stroke-linecap:butt;fill:none;opacity:.55}
+.hdmi-vis-cable.is-secondary{stroke:var(--orange)}
+.hdmi-vis-label{font-size:9px;fill:var(--text2);font-family:inherit}
+.hdmi-vis-label.is-on{fill:var(--text);font-weight:700}
 .diag-upload-mask{position:fixed;inset:0;z-index:9000;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(6,6,10,.66);backdrop-filter:blur(4px)}
 .diag-upload-list{display:flex;flex-direction:column;gap:10px;max-height:min(52vh,420px);overflow-y:auto;padding-right:2px}
 .diag-upload-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}

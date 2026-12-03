@@ -1652,6 +1652,7 @@ async function loadInfo(quiet){
    __PG_LG_LOAD_INFO__
  // HDMI port check
  if(info.hdmi_port) updateHdmiPortWarning(info.hdmi_port);
+ try{ updateHdmiPortVisual(info.hdmi_port,info.resolution); }catch(e){}
 }
 
 let _hdmiIgnored=false;
@@ -1713,6 +1714,68 @@ function uiSyncBodyScrollLock(){
  }
 }
 
+// Output workspace: a drawing of the board edge showing which HDMI port has a
+// display on it. hp is info.hdmi_port; resolution is the active mode text.
+function hdmiPortVisualModel(hp,resolution){
+ const ports=(hp&&hp.ports)||{};
+ const preferred=String((hp&&hp.preferred)||'HDMI-A-1');
+ const list=['HDMI-A-1','HDMI-A-2'].map((id,index)=>{
+  const raw=String(ports[id]||'absent');
+  const state=raw==='connected'?'connected':(raw==='absent'?'absent':'empty');
+  return {id,index,label:'HDMI '+index,state,preferred:id===preferred};
+ });
+ const connected=list.filter(p=>p.state==='connected');
+ const res=String(resolution||'').trim();
+ let text; let level='ok';
+ if(!connected.length){ text='No display detected on either HDMI port.'; level='none'; }
+ else if(connected.length===1&&connected[0].preferred) text='Display connected to '+connected[0].label+(res?' · '+res:'')+'.';
+ else if(connected.length===1){
+  const want=list.find(p=>p.preferred);
+  text='Display connected to '+connected[0].label+'. Move the cable to '+(want?want.label:'the other port')+' for full output control.';
+  level='warn';
+ }else{
+  const want=list.find(p=>p.preferred);
+  text='Displays connected to both ports. PGenerator+ drives '+(want?want.label:'HDMI 0')+(res?' · '+res:'')+'.';
+ }
+ const board=hp&&(hp.board==='pi4'||hp.board==='pi5')?hp.board:'other';
+ return {ports:list,text,level,board};
+}
+function hdmiPortVisualSvg(model){
+ const edge=model.board!=='other';
+ const x0=edge?74:26;
+ const width=edge?(model.board==='pi4'?236:196):148;
+ let svg='<svg viewBox="0 0 '+width+' 74" role="img" aria-label="'+model.text.replace(/"/g,'&quot;')+'">';
+ svg+='<rect class="hdmi-vis-board" x="4" y="4" width="'+(width-8)+'" height="30" rx="5"/>';
+ if(edge){
+  svg+='<rect class="hdmi-vis-usbc" x="22" y="26" width="26" height="12" rx="6"/>';
+  svg+='<text class="hdmi-vis-label" x="35" y="52" text-anchor="middle">Power</text>';
+ }
+ model.ports.forEach((p,i)=>{
+  const x=x0+i*56;
+  const cls='hdmi-vis-port is-'+p.state+(p.state==='connected'&&!p.preferred?' is-secondary':'');
+  if(p.state==='connected') svg+='<path class="hdmi-vis-cable'+(p.preferred?'':' is-secondary')+'" d="M'+(x+18)+' 40V74"/>';
+  svg+='<path class="'+cls+'" d="M'+x+' 24h36v9l-5 7h-26l-5-7z"/>';
+  svg+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="'+(p.state==='connected'?18:52)+'" text-anchor="middle">'+p.label+'</text>';
+ });
+ if(model.board==='pi4'){
+  svg+='<circle class="hdmi-vis-usbc" cx="204" cy="32" r="8"/>';
+  svg+='<text class="hdmi-vis-label" x="204" y="52" text-anchor="middle">AV</text>';
+ }
+ return svg+'</svg>';
+}
+function updateHdmiPortVisual(hp,resolution){
+ const host=document.getElementById('hdmiPortVisual');
+ if(!host) return;
+ if(!hp||!hp.ports){ host.style.display='none'; return; }
+ const model=hdmiPortVisualModel(hp,resolution);
+ const key=JSON.stringify(model);
+ if(host.dataset.key===key) return;
+ host.dataset.key=key;
+ host.dataset.level=model.level;
+ host.innerHTML='<div class="hdmi-vis-drawing">'+hdmiPortVisualSvg(model)+'</div><div class="hdmi-vis-text"><div class="hdmi-vis-title">Display port</div><div class="hdmi-vis-status"></div></div>';
+ host.querySelector('.hdmi-vis-status').textContent=model.text;
+ host.style.display='';
+}
 function updateHdmiPortWarning(hp){
  const overlay=document.getElementById('hdmiOverlay');
  const badge=document.getElementById('hdmiWarnBadge');

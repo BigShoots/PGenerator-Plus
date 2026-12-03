@@ -11713,7 +11713,21 @@ sub webui_hdmi_port_status (@) {
  }
  my $p1_st=$ports{$hdmi_1} || "absent";
  my $p2_st=$ports{$hdmi_2} || "absent";
- return "{\"preferred\":\"$preferred\",\"correct\":".($pref_ok?"true":"false").",\"wrong_port\":".($wrong_port?"true":"false").",\"ports\":{\"HDMI-A-1\":\"$p1_st\",\"HDMI-A-2\":\"$p2_st\"}}";
+ my $board=&webui_hdmi_port_board(&read_from_file("/proc/device-tree/model"));
+ return "{\"preferred\":\"$preferred\",\"correct\":".($pref_ok?"true":"false").",\"wrong_port\":".($wrong_port?"true":"false").",\"board\":\"$board\",\"ports\":{\"HDMI-A-1\":\"$p1_st\",\"HDMI-A-2\":\"$p2_st\"}}";
+}
+
+# Which port layout the Output workspace draws: "pi4" and "pi5" have USB-C
+# power, HDMI 0 and HDMI 1 in that order along one edge (the Pi 4 adds an AV
+# jack). Keyboard models and anything unrecognised get a plain two-port drawing.
+sub webui_hdmi_port_board (@) {
+ my $model=shift;
+ $model="" if(!defined $model);
+ $model=~s/\0//g;
+ return "other" if($model =~ /Raspberry Pi (?:400|500)/);
+ return "pi5" if($model =~ /Raspberry Pi 5|Compute Module 5/);
+ return "pi4" if($model =~ /Raspberry Pi 4|Compute Module 4/);
+ return "other";
 }
 
 sub webui_info_json (@) {
