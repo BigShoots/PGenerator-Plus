@@ -3652,6 +3652,24 @@ sub step_drives_light {
 # light after the TV's active 1D calibration has shaped that channel. Keep the
 # strict null guard for every normal patch, but allow these lowest nodes to be
 # confirmed against a visible neutral reference before treating zero as real.
+# Compact progress of the HDR shadow fix for the WebUI panel. It rides on the
+# status summary every poll, so it holds counters and per-pass lifts only.
+sub shadow_fix_progress {
+ my ($state,%set)=@_;
+ return if(ref($state) ne "HASH");
+ $state->{"shadow_fix_progress"}={} if(ref($state->{"shadow_fix_progress"}) ne "HASH");
+ my $progress=$state->{"shadow_fix_progress"};
+ foreach my $key (keys %set) { $progress->{$key}=$set{$key}; }
+ return $progress;
+}
+
+# True for a zero that read_step accepted as physical: the target patch read
+# all-zero again after a 25% neutral health check proved the meter responds.
+sub hdr20_postcal_probe_confirmed_zero {
+ my ($reading)=@_;
+ return (ref($reading) eq "HASH" && $reading->{"zero_confirmed_by_reference"}) ? 1 : 0;
+}
+
 sub step_may_measure_zero {
  my ($step)=@_;
  return 0 if(!step_drives_light($step));
@@ -4814,6 +4832,9 @@ sub run_hdr20_postcal_shadow_correction {
   $state->{"phase"}="postcal_shadow_bind";
   $state->{"current_name"}="HDR20 post-cal shadow BIND baseline";
   $state->{"message"}="Binding committed DPG (single socket, cal off) and reading anchors";
+  $state->{"shadow_fix_progress"}={};
+  shadow_fix_progress($state,stage=>"prepare",anchors=>[@anchor_ire],tol=>$tol+0,target_lift=>$target_lift+0,
+   max_passes=>$max_passes+0,pass=>0,lifts=>{});
   write_state($state);
   my ($bind_resp,$bound,$bind_msg)=$bind_dpg->($dpg_base);
   if(!$bound) {
@@ -4843,6 +4864,7 @@ sub run_hdr20_postcal_shadow_correction {
    $state->{"phase"}="postcal_shadow_probe";
    $state->{"current_name"}="HDR20 post-cal shadow zone probe";
    $state->{"message"}="Probing the panel's post-cal DPG sampling zones";
+   shadow_fix_progress($state,stage=>"probe",probe_step=>1,probe_steps=>scalar(@anchor_idx)+1,resolved=>[]);
    write_state($state);
    # Reference read per anchor on the bound base.
    my %probe_base_y;
@@ -4871,6 +4893,8 @@ sub run_hdr20_postcal_shadow_correction {
     my $X=$ladder[$li];
     my @todo=grep { !exists($resolved{$_}) && exists($probe_base_y{$_}) } (0..scalar(@anchor_steps)-1);
     last if(!scalar(@todo));
+    shadow_fix_progress($state,probe_step=>$li+2,probe_steps=>scalar(@ladder)+1,
+     resolved=>[map { $anchor_ire[$_]+0 } sort { $a <=> $b } keys %resolved]);
     die "cancelled\n" if(cancelled());
     my $shelf=hdr20_postcal_prefix_shelf($dpg_base,$X,$probe_depth);
     $shelf=hdr20_postcal_monotone_clamp($shelf) if($shelf);
@@ -4887,13 +4911,19 @@ sub run_hdr20_postcal_shadow_correction {
      next if($error || !$reading);
      my $xyz=reading_xyz($reading);
      my $y=(ref($xyz) eq "ARRAY") ? ($xyz->[1]+0) : 0;
-     next if($y <= 0);
+     # A shelf can crush a deep anchor below what the meter can read.
+     # read_step only returns that zero after a passed meter health
+     # check, so it is the strongest crush there is, not a failed read.
+     # Skipping it left the anchor unresolved, and every later shelf
+     # re-read it at about two minutes of zero re-reads each.
+     next if($y <= 0 && !hdr20_postcal_probe_confirmed_zero($reading));
      if($y < 0.88*$probe_base_y{$ai}) {
       $resolved{$ai}=$X;
       $bracket_lo{$ai}=$lo_prev;
      }
     }
     $lo_prev=$X;
+    shadow_fix_progress($state,resolved=>[map { $anchor_ire[$_]+0 } sort { $a <=> $b } keys %resolved]);
    }
    # Bracket refinement. One ladder shelf can crush two still-unresolved
    # anchors at once (the G3 put 10% and 15% in one bracket on 18 and 19
@@ -4946,7 +4976,7 @@ sub run_hdr20_postcal_shadow_correction {
       next if($error || !$reading);
       my $xyz=reading_xyz($reading);
       my $y=(ref($xyz) eq "ARRAY") ? ($xyz->[1]+0) : 0;
-      next if($y <= 0);
+      next if($y <= 0 && !hdr20_postcal_probe_confirmed_zero($reading));
       if($y < 0.88*$probe_base_y{$ai}) {
        $bracket_hi{$ai}=$mid;
        push @below, $ai;
@@ -5097,6 +5127,7 @@ sub run_hdr20_postcal_shadow_correction {
    $state->{"phase"}="postcal_shadow";
    $state->{"current_name"}="HDR20 post-cal shadow correction pass $pass";
    $state->{"message"}="Re-committing DPG before reading shadow anchors (pass $pass)";
+   shadow_fix_progress($state,stage=>"correct",pass=>$pass+0);
    write_state($state);
    my ($cand_resp,$cand_bound,$cand_msg)=$bind_dpg->($candidate);
    $state->{"postcal_shadow_pass_".$pass."_counts"}={ %counts };
@@ -5137,6 +5168,12 @@ sub run_hdr20_postcal_shadow_correction {
     my $excess=abs($lift-$target_lift);
     $worst=$excess if($excess > $worst);
     $state->{"postcal_shadow_pass_".$pass."_IRE_".$astep->{"ire"}."_lift"}=$lift;
+    my $progress=shadow_fix_progress($state);
+    if(ref($progress) eq "HASH") {
+     $progress->{"lifts"}={} if(ref($progress->{"lifts"}) ne "HASH");
+     $progress->{"lifts"}->{$pass}={} if(ref($progress->{"lifts"}->{$pass}) ne "HASH");
+     $progress->{"lifts"}->{$pass}->{$astep->{"ire"}}=sprintf("%.4f",$lift)+0;
+    }
    }
    # If any anchor failed to read, the inner loop bailed with $worst
    # reflecting only the partial set; treat as a hard fail for this
@@ -5491,6 +5528,7 @@ sub run_hdr20_postcal_shadow_correction {
   $status->{"note"}=($status->{"note"}||"")."re-establish reported failure; 3D profiling will likely fail.";
  }
  $state->{"hdr20_postcal_shadow"}=$status;
+ shadow_fix_progress($state,stage=>"finish");
  return $status;
 }
 

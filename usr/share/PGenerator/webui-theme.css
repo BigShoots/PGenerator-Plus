@@ -252,6 +252,22 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .meter-autocal-status{font-size:.82rem;color:var(--text2);line-height:1.4;margin-bottom:12px}
 .meter-autocal-progress{height:8px;border-radius:999px;background:#0d0d15;border:1px solid var(--border);overflow:hidden;margin-bottom:12px}
 .meter-autocal-progress-fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--green));transition:width .2s ease}
+.shadow-fix-panel{margin:0 0 8px 0;padding:10px 12px;border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:6px;background:var(--chart-bg)}
+.shadow-fix-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px}
+.shadow-fix-title{font-size:.9rem;font-weight:700;color:var(--text)}
+.shadow-fix-stage{font-size:.82rem;font-weight:600;color:var(--accent)}
+.shadow-fix-note{font-size:.76rem;line-height:1.45;color:var(--text2);margin-top:4px}
+.shadow-fix-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:6px;margin-top:8px}
+.shadow-fix-cells:empty{display:none}
+.shadow-fix-cell{border:1px solid var(--border);border-radius:6px;padding:6px 8px;min-width:0}
+.shadow-fix-cell-label{font-size:.7rem;color:var(--text2)}
+.shadow-fix-cell-value{font-size:1.02rem;font-weight:700;color:var(--text);line-height:1.25}
+.shadow-fix-cell-detail{font-size:.68rem;color:var(--text2)}
+.shadow-fix-cell.is-ok .shadow-fix-cell-value{color:var(--status-success)}
+.shadow-fix-cell.is-off .shadow-fix-cell-value{color:var(--orange)}
+.shadow-fix-cell.is-prev .shadow-fix-cell-value{opacity:.55}
+.shadow-fix-activity{font-size:.74rem;color:var(--text2);margin-top:8px}
+.shadow-fix-activity:empty{display:none}
 .meter-workflow-progress-wrap{display:grid;grid-template-columns:minmax(260px,.9fr) minmax(180px,2fr) auto;align-items:center;gap:10px}
 .meter-workflow-progress-label{display:flex;align-items:center;min-width:0;font-size:.75rem}
 .meter-workflow-progress-label span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

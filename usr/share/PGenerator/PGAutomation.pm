@@ -343,6 +343,7 @@ our @WORKER_STATUS_SUMMARY_KEYS = qw(
     upload_verified terminal_commit_verified tone_map_upload_status tone_map_upload_error_code
     ddc_upload_verified failure_detail upload_retry_available
     automation_processing_checks automation_processing_warnings
+    shadow_fix_progress
 );
 our $WORKER_ACTIVITY_EVENT_LIMIT = 64;
 

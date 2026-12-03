@@ -11030,10 +11030,101 @@ async function meterStopAutoCal(){
  toast(stopError||'LG Auto Cal stopped',!!stopError);
 }
 
+// --- Tone Mapping Shadow Fix panel -------------------------------------------
+// After an HDR 3D LUT upload the worker measures and trims the 5-30% greys for
+// roughly 20 minutes. No chart moves during it, so the run looked stalled at
+// "upload verified". This panel names the stage and shows its counters and
+// each grey's measured level against target, from the shadow_fix_progress
+// record on the status summary. A worker that does not publish the record
+// still gets the title, the explanation and the live message.
+function meterShadowFixActive(status){
+ return !!(status&&status.status==='running'&&/^postcal_shadow/.test(String(status.phase||'').toLowerCase()));
+}
+function meterShadowFixStageText(progress){
+ const p=progress||{};
+ const stage=String(p.stage||'');
+ const steps=Number(p.probe_steps)||0;
+ const maxPasses=Number(p.max_passes)||0;
+ if(stage==='prepare') return 'Preparing: loading the calibrated tone curve';
+ if(stage==='probe') return 'Step 1 of 2: finding the shadow zones of this panel'
+  +(steps?' (check '+Math.max(1,Math.min(Number(p.probe_step)||1,steps))+' of '+steps+')':'');
+ if(stage==='correct') return 'Step 2 of 2: correction pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
+ if(stage==='finish') return 'Saving the corrected tone curve to the TV';
+ return 'Measuring and trimming the shadow greys';
+}
+// One cell per shadow grey: {label,value,detail,state}. state is 'ok' inside
+// tolerance, 'off' outside it, 'prev' for a value carried from the pass before.
+function meterShadowFixCells(progress){
+ const p=progress||{};
+ const anchors=Array.isArray(p.anchors)?p.anchors.map(Number).filter(v=>isFinite(v)):[];
+ if(!anchors.length) return [];
+ const tol=Number(p.tol)>0?Number(p.tol):0.05;
+ const target=Number(p.target_lift)>0?Number(p.target_lift):1;
+ const stage=String(p.stage||'');
+ const pass=Number(p.pass)||0;
+ const lifts=(p.lifts&&typeof p.lifts==='object')?p.lifts:{};
+ const liftAt=(n,ire)=>{
+  const row=lifts[n]||lifts[String(n)];
+  const v=row?Number(row[ire]!=null?row[ire]:row[String(ire)]):NaN;
+  return (row&&isFinite(v))?v:null;
+ };
+ const resolved=new Set((Array.isArray(p.resolved)?p.resolved:[]).map(Number));
+ return anchors.map(ire=>{
+  const cell={label:ire+'% grey',value:'–',detail:'',state:''};
+  if(stage==='probe'||stage==='prepare'){
+   cell.value=resolved.has(ire)?'Zone found':'Waiting';
+   cell.state=resolved.has(ire)?'ok':'';
+   return cell;
+  }
+  let lift=liftAt(pass,ire), from=pass;
+  if(lift==null){for(let n=pass-1;n>=1&&lift==null;n--){lift=liftAt(n,ire);from=n;}}
+  if(lift==null){cell.detail=pass?'reading in pass '+pass:'';return cell;}
+  cell.value=Math.round(lift/target*100)+'% of target';
+  cell.state=Math.abs(lift-target)<=tol?'ok':'off';
+  if(from!==pass){cell.state='prev';cell.detail='from pass '+from;}
+  else cell.detail=cell.state==='ok'?'on target':'being trimmed';
+  return cell;
+ });
+}
+function meterShadowFixRender(status){
+ const panel=document.getElementById('meterShadowFixPanel');
+ if(!panel) return;
+ if(!meterShadowFixActive(status)){panel.style.display='none';return;}
+ const progress=(status.shadow_fix_progress&&typeof status.shadow_fix_progress==='object')?status.shadow_fix_progress:{};
+ const stageEl=document.getElementById('meterShadowFixStage');
+ if(stageEl) stageEl.textContent=meterShadowFixStageText(progress);
+ const cellsEl=document.getElementById('meterShadowFixCells');
+ if(cellsEl){
+  cellsEl.textContent='';
+  meterShadowFixCells(progress).forEach(cell=>{
+   const box=document.createElement('div');
+   box.className='shadow-fix-cell'+(cell.state?' is-'+cell.state:'');
+   [['shadow-fix-cell-label',cell.label],['shadow-fix-cell-value',cell.value],['shadow-fix-cell-detail',cell.detail]].forEach(part=>{
+    if(!part[1]) return;
+    const el=document.createElement('div');
+    el.className=part[0];
+    el.textContent=part[1];
+    box.appendChild(el);
+   });
+   cellsEl.appendChild(box);
+  });
+ }
+ const activity=document.getElementById('meterShadowFixActivity');
+ if(activity) activity.textContent=status.message?('Now: '+String(status.message)):'';
+ panel.style.display='';
+}
+
 function meterLg3dAutoCalSummary(status){
  if(!status) return '';
  const bits=[];
  if(status.method) bits.push(String(status.method).toUpperCase());
+ // After the LUT upload an HDR run can spend many minutes in the Tone Mapping
+ // Shadow Fix. With "upload verified" as the last words of the label that
+ // read as a stalled upload, so name the stage and show what it is doing.
+ if(/^postcal_shadow/.test(String(status.phase||'').toLowerCase())){
+  bits.push('Tone Mapping Shadow Fix');
+  return bits.join(' | ');
+ }
  const phase=String(status.phase||'').replace(/_/g,' ');
  if(phase){
   if(String(status.phase||'').toLowerCase()==='drift_anchor'){

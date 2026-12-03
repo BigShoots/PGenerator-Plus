@@ -17434,6 +17434,9 @@ function meterWorkflowPhaseFraction(status){
 function meterWorkflowStepText(status){
  if(!status) return '';
  const phase=String(status.phase||'').toLowerCase();
+ // The shadow fix has its own counters (see meterShadowFixRender); the
+ // profile's finished "5/5" beside its name read as a stage that had ended.
+ if(/^postcal_shadow/.test(phase)) return '';
  let total=Number(status.total_steps)||0;
  let current=Number(status.current_step)||0;
  if(status.autocal3d&&phase==='post_check'){
@@ -17581,6 +17584,9 @@ function meterSetWorkflowProgress(status,options){
  let text=opts.label||(status&&(status.current_name||status.message))||'Running...';
  if(workflow==='full') text='Full Auto Cal: '+meterFullAutoCalStageLabel()+(text?(' - '+text):'');
  if(stepText) text+=' '+stepText;
+ // The shadow fix panel belongs to one stage of the 3D LUT worker; any other
+ // progress update (or none) takes it down.
+ if(typeof meterShadowFixRender==='function') meterShadowFixRender(status);
  if(progress) progress.style.display='grid';
  if(label) label.textContent=text;
  if(pctText) pctText.textContent=Number.isFinite(pct)?Math.round(pct)+'%':'';
@@ -17613,6 +17619,7 @@ function meterClearWorkflowProgress(){
 function meterHideWorkflowProgress(){
  const progress=document.getElementById('meterProgress');
  if(progress) progress.style.display='none';
+ if(typeof meterShadowFixRender==='function') meterShadowFixRender(null);
  meterClearWorkflowProgress();
 }
 
