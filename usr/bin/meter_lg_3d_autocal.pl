@@ -4475,6 +4475,285 @@ sub hdr20_postcal_target5_for_step {
  return $target_nits;
 }
 
+# --- Mid-tone trim -------------------------------------------------------
+# The shadow correction above only pulls the 5-30% greys DOWN, to within 5%.
+# A C2 run on 3 December 2026 finished it "converged" and then verified
+# 2-3% low from 30% to 65% video (dE ITP 1.7-2.2 at 30/35/50/60%) and 2%
+# high at 25%, although the greyscale stage had left every anchor within
+# 0.7% in calibration mode. The trim below measures those greys once in PQ
+# mode, moves the tone curve, and measures the moved greys again.
+#
+# It needs no zone probe. The greyscale stage made the committed curve a 2.2
+# power of the DPG index (output = peak * (index/1023)^2.2), so a grey that
+# reads Y is being sampled at index 1023*(Y/peak)^(1/2.2), and the curve
+# value it needs is the one the committed curve holds at the index of its
+# target luminance. On that run the index found this way sat inside every
+# bracket the zone probe measured for 10% to 30%.
+
+# DPG index whose calibrated output is $y cd/m2 on a panel peaking at $peak.
+sub hdr20_postcal_trim_index {
+ my ($y,$peak)=@_;
+ return undef if(!defined($y) || !defined($peak) || $y+0 <= 0 || $peak+0 <= 0);
+ my $v=($y/$peak)**(1/2.2);
+ $v=1 if($v > 1);
+ return 1023*$v;
+}
+
+# Luminance where the TV's own highlight roll-off starts for content mastered
+# at $max_luma. The tone-map upload sends roll-off points of 70/60/50% of the
+# panel peak for 1000/4000/10000 cd/m2 masters (lg_hdr_tone_map_upload_workflow
+# in pgenerator-lg). Greys above it are shaped by that roll-off, which depends
+# on the content's mastering level; the DPG is shared by all content, so the
+# trim leaves them alone.
+sub hdr20_postcal_trim_ceiling_nits {
+ my ($peak,$max_luma)=@_;
+ $peak=defined($peak) ? $peak+0 : 0;
+ return 0 if($peak <= 0);
+ $max_luma=(defined($max_luma) && $max_luma+0 > 0) ? $max_luma+0 : 1000;
+ return $peak if($max_luma <= $peak);
+ my $pct=($max_luma <= 1000) ? 70 : (($max_luma <= 4000) ? 60 : 50);
+ return $peak*$pct/100;
+}
+
+# A grey probe step for $ire% video, built from the stage's 5% probe step.
+sub hdr20_postcal_grey_step {
+ my ($step,$ire,$name)=@_;
+ my $input_max=(defined($step->{"input_max"}) && $step->{"input_max"}+0 > 0) ? ($step->{"input_max"}+0) : 1023;
+ my $full=(defined($step->{"pattern_signal_range"}) && $step->{"pattern_signal_range"} eq "2") ? 1 : 0;
+ my $code;
+ if($input_max >= 1023) {
+  $code=$full ? int($ire/100*$input_max+0.5) : int(64 + $ire/100*876 + 0.5);
+ } else {
+  $code=$full ? int($ire/100*$input_max+0.5) : int(16 + $ire/100*219 + 0.5);
+ }
+ my $out={ %{$step} };
+ $out->{"r"}=$code; $out->{"g"}=$code; $out->{"b"}=$code;
+ $out->{"ire"}=$ire; $out->{"stimulus"}=$ire;
+ $out->{"signal_r_pct"}=$ire; $out->{"signal_g_pct"}=$ire; $out->{"signal_b_pct"}=$ire;
+ $out->{"name"}=$name;
+ $out->{"phase"}="postcal_shadow";
+ return $out;
+}
+
+# Resample a planar 3072-value DPG so that index j of each [j,u] node takes
+# the value the input holds at index u. Between nodes the index map is
+# linear; it is the identity at and below three quarters of the first node,
+# and at the top entry. Nodes that would make the map fold back are dropped,
+# so a rising curve stays rising. Returns a NEW array.
+sub hdr20_postcal_trim_warp {
+ my ($dpg,$nodes)=@_;
+ return undef if(ref($dpg) ne "ARRAY" || scalar(@{$dpg}) != 3072 || ref($nodes) ne "ARRAY");
+ my @sorted=sort { $a->[0] <=> $b->[0] }
+  grep { ref($_) eq "ARRAY" && defined($_->[0]) && defined($_->[1])
+   && $_->[0]+0 > 1 && $_->[0]+0 < 1022 && $_->[1]+0 > 1 && $_->[1]+0 < 1022 } @{$nodes};
+ return [ @{$dpg} ] if(!scalar(@sorted));
+ my $lo=int(0.75*$sorted[0]->[0]);
+ my @map=([$lo,$lo]);
+ foreach my $node (@sorted) {
+  next if($node->[0]+0 < $map[-1]->[0]+2 || $node->[1]+0 <= $map[-1]->[1]);
+  push @map,[$node->[0]+0,$node->[1]+0];
+ }
+ push @map,[1023,1023];
+ my @out=(0) x 3072;
+ my $seg=0;
+ for(my $k=0;$k<1024;$k++) {
+  my $w=$k;
+  if($k > $lo && $k < 1023) {
+   $seg++ while($seg < scalar(@map)-2 && $k > $map[$seg+1]->[0]);
+   my ($n0,$n1)=($map[$seg],$map[$seg+1]);
+   $w=$n0->[1]+($k-$n0->[0])*($n1->[1]-$n0->[1])/($n1->[0]-$n0->[0]);
+  }
+  $w=0 if($w < 0);
+  $w=1023 if($w > 1023);
+  my $i0=int($w);
+  my $i1=($i0 < 1023) ? $i0+1 : 1023;
+  my $f=$w-$i0;
+  for(my $channel=0;$channel<3;$channel++) {
+   my $base=$channel*1024;
+   $out[$base+$k]=int($dpg->[$base+$i0]+($dpg->[$base+$i1]-$dpg->[$base+$i0])*$f+0.5);
+  }
+ }
+ $out[0]=0; $out[1024]=0; $out[2048]=0;
+ return \@out;
+}
+
+# Next curve index to try for a grey sampled at index $j. $u_prev is the index
+# whose value it used for the latest read $y_prev; $y_first was read with the
+# untouched curve (u = j). Once the curve has moved far enough to measure it,
+# the local exponent comes from those two reads; before that it is the 2.2
+# the curve was calibrated to. The move is held within $limit of $j.
+sub hdr20_postcal_trim_next_index {
+ my ($j,$u_prev,$y_first,$y_prev,$target,$limit)=@_;
+ return $j if(!defined($j) || $j+0 <= 0 || !defined($y_prev) || $y_prev+0 <= 0 || !defined($target) || $target+0 <= 0);
+ $u_prev=$j if(!defined($u_prev) || $u_prev+0 <= 0);
+ my $g=2.2;
+ if(defined($y_first) && $y_first+0 > 0 && abs(log($u_prev/$j)) > 0.004) {
+  my $est=log($y_prev/$y_first)/log($u_prev/$j);
+  $g=$est if($est >= 1.2 && $est <= 4.0);
+ }
+ my $u=$u_prev*($target/$y_prev)**(1/$g);
+ $limit=0.06 if(!defined($limit) || $limit+0 <= 0);
+ $u=$j*(1+$limit) if($u > $j*(1+$limit));
+ $u=$j*(1-$limit) if($u < $j*(1-$limit));
+ return $u;
+}
+
+# Run the mid-tone trim on $a{dpg} (the curve the shadow correction settled
+# on). Returns ($dpg_out,$info): the trimmed curve when a measured pass beat
+# the starting point, otherwise the input. Never dies except on cancel.
+#   bind      => coderef($dpg) -> (resp,bound,msg), the stage's single-socket bind
+#   bound_dpg => curve currently bound on the panel, if known
+#   bound_y   => { ire => Y } read on bound_dpg in the last shadow pass
+sub hdr20_postcal_run_trim {
+ my (%arg)=@_;
+ my ($config,$state,$dpg,$peak)=($arg{"config"},$arg{"state"},$arg{"dpg"},$arg{"peak"});
+ my $info={ status => "skipped", passes => 0, anchors => [], note => "" };
+ return ($dpg,$info) if(ref($config) ne "HASH" || ref($dpg) ne "ARRAY" || scalar(@{$dpg}) != 3072 || ref($arg{"bind"}) ne "CODE");
+ my $enable=$config->{"lg_autocal_hdr20_postcal_trim_enable"};
+ $enable=1 if(!defined($enable) || $enable eq "");
+ if(!($enable+0)) { $info->{"note"}="disabled"; return ($dpg,$info); }
+ if(!defined($peak) || $peak+0 <= 0) { $info->{"note"}="no peak luminance"; return ($dpg,$info); }
+ my $tol=$config->{"lg_autocal_hdr20_postcal_trim_tol"};
+ $tol=0.01 if(!defined($tol) || $tol+0 <= 0);
+ $tol=$tol+0;
+ my $max_passes=$config->{"lg_autocal_hdr20_postcal_trim_max_passes"};
+ $max_passes=2 if(!defined($max_passes) || $max_passes+0 < 1);
+ $max_passes=int($max_passes+0);
+ $max_passes=4 if($max_passes > 4);
+ my $target_lift=(defined($arg{"target_lift"}) && $arg{"target_lift"}+0 > 0) ? $arg{"target_lift"}+0 : 1.0;
+ my $settle_ms=(defined($arg{"settle_ms"}) && $arg{"settle_ms"}+0 >= 100) ? $arg{"settle_ms"}+0 : 3500;
+ my $list=$config->{"lg_autocal_hdr20_postcal_trim_anchors"};
+ $list="20,25,30,35,40,45,50,55,60,65" if(!defined($list) || $list eq "");
+ my $ceiling=hdr20_postcal_trim_ceiling_nits($peak,$config->{"max_luma"});
+ my (@ires,%step,%tgt);
+ foreach my $raw (split(/,/,$list)) {
+  next if($raw !~ /^\s*(\d+(?:\.\d+)?)\s*$/);
+  my $ire=$1+0;
+  next if($ire < 15 || $ire > 95 || exists($step{$ire}));
+  my $s=hdr20_postcal_grey_step($arg{"probe_step"},$ire,"HDR20 post-cal mid-tone ".$ire."% grey");
+  my $nits=hdr20_postcal_target5_for_step($s,$peak);
+  next if($nits <= 0 || $nits > 0.95*$ceiling);
+  $step{$ire}=$s;
+  $tgt{$ire}=$nits*$target_lift;
+  push @ires,$ire;
+ }
+ @ires=sort { $a <=> $b } @ires;
+ if(!scalar(@ires)) { $info->{"note"}="no grey below the roll-off to trim"; return ($dpg,$info); }
+ $info->{"anchors"}=[ @ires ];
+ $info->{"tolerance"}=$tol;
+ my $publish=sub {
+  my ($pass,$lifts)=@_;
+  my $progress=shadow_fix_progress($state,stage=>"trim",steps_total=>3,anchors=>[ @ires ],tol=>$tol+0,
+   target_lift=>$target_lift+0,pass=>$pass+0,max_passes=>$max_passes+1);
+  if(ref($progress) eq "HASH" && ref($lifts) eq "HASH") {
+   $progress->{"lifts"}={} if(ref($progress->{"lifts"}) ne "HASH" || $pass == 1);
+   $progress->{"lifts"}->{$pass}={ map { $_ => sprintf("%.4f",$lifts->{$_})+0 } keys %{$lifts} };
+  }
+  write_state($state);
+ };
+ my $read=sub {
+  my ($ire)=@_;
+  die "cancelled\n" if(cancelled());
+  my ($reading,$error)=read_step($config,$step{$ire},$state);
+  die "cancelled\n" if(($error||"") eq "cancelled" || cancelled());
+  return undef if($error || !$reading);
+  my $xyz=reading_xyz($reading);
+  my $y=(ref($xyz) eq "ARRAY") ? ($xyz->[1]+0) : 0;
+  return ($y > 0) ? $y : undef;
+ };
+ $state->{"phase"}="postcal_shadow";
+ $state->{"current_name"}="HDR20 post-cal mid-tone trim";
+ $state->{"message"}="Reading the mid-tone greys against the PQ curve";
+ shadow_fix_progress($state,lifts=>{});
+ $publish->(1,{});
+
+ # First reads, on the curve as the shadow correction left it. The last
+ # shadow pass already read 20/25/30% on that curve when it is the one the
+ # panel still holds, so those are not read again.
+ my $bound_y=(ref($arg{"bound_y"}) eq "HASH" && ref($arg{"bound_dpg"}) eq "ARRAY"
+  && join(",",@{$arg{"bound_dpg"}}) eq join(",",@{$dpg})) ? $arg{"bound_y"} : undef;
+ if(!$bound_y) {
+  my ($resp,$bound,$msg)=$arg{"bind"}->($dpg);
+  if(!$bound) { $info->{"note"}="bind not real (".($msg||"").")"; return ($dpg,$info); }
+  select(undef,undef,undef,$settle_ms/1000.0);
+ }
+ my (%y_first,%y_last,%j,%u,%lift);
+ foreach my $ire (@ires) {
+  my $y=($bound_y && defined($bound_y->{$ire}) && $bound_y->{$ire}+0 > 0) ? $bound_y->{$ire}+0 : $read->($ire);
+  next if(!defined($y));
+  $y_first{$ire}=$y; $y_last{$ire}=$y;
+  $j{$ire}=hdr20_postcal_trim_index($y,$peak);
+  $u{$ire}=$j{$ire};
+  $lift{$ire}=$y/$tgt{$ire}*$target_lift;
+  $publish->(1,\%lift);
+ }
+ my @read_ok=grep { defined($y_first{$_}) } @ires;
+ my $err=sub { my ($ire)=@_; return abs($y_last{$ire}/$tgt{$ire}-1); };
+ # Greys more than 12% out are not a trim: something else is wrong there.
+ my @active=grep { $err->($_) > $tol && $err->($_) <= 0.12 } @read_ok;
+ $info->{"lifts_before"}={ map { $_ => sprintf("%.4f",$lift{$_})+0 } @read_ok };
+ my $worst=sub { my $w=0; foreach my $ire (@active) { my $e=$err->($ire); $w=$e if($e > $w); } return $w; };
+ my $worst_before=$worst->();
+ $info->{"worst_before"}=$worst_before;
+ log_line("HDR20 post-cal mid-tone trim: start ".join(" ",map { $_."%=".sprintf("%.3f",$lift{$_}) } @read_ok)
+  ." (tolerance ".sprintf("%.3f",$tol).", ".scalar(@active)." to trim)");
+ if(!scalar(@active)) {
+  $info->{"status"}="within_tolerance";
+  $info->{"worst_after"}=$worst_before;
+  return ($dpg,$info);
+ }
+ # Greys between half the tolerance and the tolerance get the same one-step
+ # move, so the curve does not kink around them, but they are not re-read:
+ # the move is under 1% and the greys beside them check the same model.
+ foreach my $ire (grep { $err->($_) > $tol/2 && $err->($_) <= $tol } @read_ok) {
+  $u{$ire}=hdr20_postcal_trim_next_index($j{$ire},$j{$ire},$y_first{$ire},$y_first{$ire},$tgt{$ire},0.06);
+ }
+ my $best_dpg=$dpg;
+ my $best_worst=$worst_before;
+ my @todo=@active;
+ for(my $pass=1; $pass<=$max_passes && scalar(@todo); $pass++) {
+  foreach my $ire (@todo) {
+   $u{$ire}=hdr20_postcal_trim_next_index($j{$ire},$u{$ire},$y_first{$ire},$y_last{$ire},$tgt{$ire},0.06);
+  }
+  my $candidate=hdr20_postcal_trim_warp($dpg,[ map { [$j{$_},$u{$_}] } @read_ok ]);
+  $candidate=hdr20_postcal_monotone_clamp($candidate) if($candidate);
+  last if(!$candidate);
+  $state->{"message"}="Re-committing the tone curve and re-reading ".scalar(@todo)." mid-tone greys (pass $pass)";
+  $publish->($pass+1,{});
+  my ($resp,$bound,$msg)=$arg{"bind"}->($candidate);
+  if(!$bound) { $info->{"note"}.="pass $pass: bind not real (".($msg||"")."); "; last; }
+  select(undef,undef,undef,$settle_ms/1000.0);
+  my $failed=0;
+  my %pass_lift;
+  foreach my $ire (@todo) {
+   my $y=$read->($ire);
+   if(!defined($y)) { $info->{"note"}.="pass $pass: ".$ire."% read failed; "; $failed=1; last; }
+   $y_last{$ire}=$y;
+   $pass_lift{$ire}=$y/$tgt{$ire}*$target_lift;
+   $publish->($pass+1,\%pass_lift);
+  }
+  last if($failed);
+  $info->{"passes"}=$pass;
+  my $w=$worst->();
+  log_line("HDR20 post-cal mid-tone trim: pass $pass ".join(" ",map { $_."%=".sprintf("%.3f",$pass_lift{$_}) } @todo)
+   ." worst ".sprintf("%.3f",$w)." (was ".sprintf("%.3f",$best_worst).")");
+  if($w < $best_worst) {
+   $best_worst=$w;
+   $best_dpg=$candidate;
+   $info->{"lifts_after"}={ map { $_ => sprintf("%.4f",$y_last{$_}/$tgt{$_}*$target_lift)+0 } @read_ok };
+  }
+  @todo=grep { $err->($_) > $tol } @todo;
+ }
+ $info->{"worst_after"}=$best_worst;
+ if($best_dpg == $dpg) {
+  $info->{"status"}="reverted";
+  $info->{"note"}.="no measured pass improved on the starting curve; kept it.";
+ } else {
+  $info->{"status"}=($best_worst <= $tol) ? "converged" : "best_effort";
+ }
+ return ($best_dpg,$info);
+}
+
 # The main HDR20 post-cal shadow correction subroutine. Runs early in the
 # 3D worker (right before reset_3d_lut_to_unity_before_profile) so the
 # corrected DPG is staged into the held cal session the 3D profiling +
@@ -4833,8 +5112,10 @@ sub run_hdr20_postcal_shadow_correction {
   $state->{"current_name"}="HDR20 post-cal shadow BIND baseline";
   $state->{"message"}="Binding committed DPG (single socket, cal off) and reading anchors";
   $state->{"shadow_fix_progress"}={};
+  my $trim_planned=$config->{"lg_autocal_hdr20_postcal_trim_enable"};
+  $trim_planned=1 if(!defined($trim_planned) || $trim_planned eq "");
   shadow_fix_progress($state,stage=>"prepare",anchors=>[@anchor_ire],tol=>$tol+0,target_lift=>$target_lift+0,
-   max_passes=>$max_passes+0,pass=>0,lifts=>{});
+   max_passes=>$max_passes+0,pass=>0,lifts=>{},steps_total=>($trim_planned+0 ? 3 : 2));
   write_state($state);
   my ($bind_resp,$bound,$bind_msg)=$bind_dpg->($dpg_base);
   if(!$bound) {
@@ -5097,6 +5378,10 @@ sub run_hdr20_postcal_shadow_correction {
   my %hold_counts;
   my %hold_lifts;
   my %confirm_streak;
+  # Curve bound by the last pass that read every anchor, and the
+  # luminance it read per IRE: the mid-tone trim starts from these.
+  my $last_pass_dpg;
+  my %last_pass_y;
 
   for(my $pass=1; $pass<=$max_passes; $pass++) {
    die "cancelled\n" if(cancelled());
@@ -5142,6 +5427,7 @@ sub run_hdr20_postcal_shadow_correction {
    select(undef,undef,undef,$settle_ms/1000.0);
    my $worst=0;
    my %lift_for;
+   my %pass_y;
    for(my $ai=0; $ai<scalar(@anchor_steps); $ai++) {
     my $astep=$anchor_steps[$ai];
     my $atarget=$anchor_targets[$ai];
@@ -5165,6 +5451,7 @@ sub run_hdr20_postcal_shadow_correction {
     # read.
     my $lift=($atarget > 0) ? ($y/$atarget) : 0;
     $lift_for{$anchor_idx[$ai]}=$lift;
+    $pass_y{$astep->{"ire"}}=$y;
     my $excess=abs($lift-$target_lift);
     $worst=$excess if($excess > $worst);
     $state->{"postcal_shadow_pass_".$pass."_IRE_".$astep->{"ire"}."_lift"}=$lift;
@@ -5185,6 +5472,8 @@ sub run_hdr20_postcal_shadow_correction {
    }
    $status->{"passes"}=$pass;
    $state->{"postcal_shadow_pass_".$pass."_worst"}=$worst;
+   $last_pass_dpg=$candidate;
+   %last_pass_y=%pass_y;
    # Per-anchor best pass: the counts whose lift came closest to the
    # target. A frozen anchor is parked here rather than at its last
    # (possibly overshooting) value.
@@ -5496,6 +5785,24 @@ sub run_hdr20_postcal_shadow_correction {
     $status->{"note"}=($status->{"note"}||"")."converged within tolerance (worst ".sprintf("%.3f",$best_worst).", tolerance ".sprintf("%.3f",$tol).", baseline ".sprintf("%.3f",$baseline_worst).").";
    } else {
     $status->{"note"}=($status->{"note"}||"")."best effort improved the worst anchor to ".sprintf("%.3f",$best_worst)." from ".sprintf("%.3f",$baseline_worst).", but did not meet the ".sprintf("%.3f",$tol)." tolerance.";
+   }
+  }
+  # Mid-tone trim, on whatever curve the shadow correction settled on.
+  # Skipped when a bind or a read already failed in this stage: the
+  # panel is then not in a state worth measuring further.
+  if(!cancelled() && ($status->{"passes"}||0) >= 1
+   && ($status->{"note"}||"") !~ /bind not real|read failed/) {
+   my ($trimmed,$trim)=hdr20_postcal_run_trim(
+    config=>$config,state=>$state,dpg=>$corrected,peak=>$peak,target_lift=>$target_lift,
+    probe_step=>$step,bind=>$bind_dpg,settle_ms=>$settle_ms,
+    bound_dpg=>$last_pass_dpg,bound_y=>{ %last_pass_y });
+   $status->{"trim"}=$trim;
+   $state->{"hdr20_postcal_trim"}=$trim;
+   if(ref($trimmed) eq "ARRAY" && scalar(@{$trimmed}) == 3072 && ref($trim) eq "HASH"
+    && (($trim->{"status"}||"") eq "converged" || ($trim->{"status"}||"") eq "best_effort")) {
+    $corrected=$trimmed;
+    $status->{"note"}=($status->{"note"}||"")." mid-tone trim: worst ".sprintf("%.3f",$trim->{"worst_before"}||0)
+     ." -> ".sprintf("%.3f",$trim->{"worst_after"}||0)." over ".join("/",@{$trim->{"anchors"}||[]})."%.";
    }
   }
   1;

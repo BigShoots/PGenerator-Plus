@@ -11045,10 +11045,15 @@ function meterShadowFixStageText(progress){
  const stage=String(p.stage||'');
  const steps=Number(p.probe_steps)||0;
  const maxPasses=Number(p.max_passes)||0;
+ const total=Number(p.steps_total)>2?Number(p.steps_total):2;
  if(stage==='prepare') return 'Preparing: loading the calibrated tone curve';
- if(stage==='probe') return 'Step 1 of 2: finding the shadow zones of this panel'
+ if(stage==='probe') return 'Step 1 of '+total+': finding the shadow zones of this panel'
   +(steps?' (check '+Math.max(1,Math.min(Number(p.probe_step)||1,steps))+' of '+steps+')':'');
- if(stage==='correct') return 'Step 2 of 2: correction pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
+ if(stage==='correct') return 'Step 2 of '+total+': correction pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
+ if(stage==='trim'){
+  const n=Number(p.pass)||1;
+  return 'Step 3 of 3: mid-tone trim, '+(n<=1?'measuring 20 to 65% grey':'re-reading the greys it moved (pass '+(n-1)+(maxPasses>1?' of up to '+(maxPasses-1):'')+')');
+ }
  if(stage==='finish') return 'Saving the corrected tone curve to the TV';
  return 'Measuring and trimming the shadow greys';
 }
@@ -11079,7 +11084,8 @@ function meterShadowFixCells(progress){
   let lift=liftAt(pass,ire), from=pass;
   if(lift==null){for(let n=pass-1;n>=1&&lift==null;n--){lift=liftAt(n,ire);from=n;}}
   if(lift==null){cell.detail=pass?'reading in pass '+pass:'';return cell;}
-  cell.value=Math.round(lift/target*100)+'% of target';
+  // A 1% tolerance needs a decimal: 98% and 99% would both read as a miss or both as a hit.
+  cell.value=(tol<0.02?(lift/target*100).toFixed(1):Math.round(lift/target*100))+'% of target';
   cell.state=Math.abs(lift-target)<=tol?'ok':'off';
   if(from!==pass){cell.state='prev';cell.detail='from pass '+from;}
   else cell.detail=cell.state==='ok'?'on target':'being trimmed';

@@ -7771,6 +7771,12 @@ sub webui_meter_lg_3d_autocal_start (@) {
    "lg_autocal_hdr20_postcal_shadow_target_lift" => ["num", 1.0],
    "lg_autocal_hdr20_postcal_shadow_zone_probe" => ["int", 1],
    "lg_autocal_hdr20_postcal_shadow_matrix_path" => ["str", "/etc/PGenerator/hdr20_postcal_shadow_matrix.json"],
+   # Mid-tone trim that follows the shadow correction (20% up to the
+   # TV's roll-off). 1% tolerance, at most two correction passes.
+   "lg_autocal_hdr20_postcal_trim_enable" => ["int", 1],
+   "lg_autocal_hdr20_postcal_trim_tol" => ["num", 0.01],
+   "lg_autocal_hdr20_postcal_trim_max_passes" => ["int", 2],
+   "lg_autocal_hdr20_postcal_trim_anchors" => ["str", "20,25,30,35,40,45,50,55,60,65"],
   );
   foreach my $k (sort keys %_hdr20_shadow_knobs) {
    next if($body =~ /"${k}"/);
