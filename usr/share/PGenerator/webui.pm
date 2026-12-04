@@ -15124,14 +15124,28 @@ sub webui_pattern_render_gray_ramp (@) {
  my $image=&webui_pattern_image_new($w,$h,0,0,0);
  my $peak_byte=&webui_pattern_peak_byte($signal_mode,$max_luma);
  my $ramp_h=int($h*0.68);
- my $row="";
- for(my $x=0;$x<$w;$x++) {
-  my $v=int($x*$peak_byte/($w-1) + 0.5);
-  $row.=pack("C3",$v,$v,$v);
+ # The image holds 8 bits per channel, so a plain ramp is at most 256 flat
+ # bands, each many pixels wide on a 4K raster and plainly visible. An 8x8
+ # ordered dither mixes the two nearest codes in proportion to the level in
+ # between, which reads as a continuous gradient (64 extra levels per step).
+ # Banding that remains is then the display's own.
+ my @bayer=(
+  [ 0,32, 8,40, 2,34,10,42],[48,16,56,24,50,18,58,26],[12,44, 4,36,14,46, 6,38],[60,28,52,20,62,30,54,22],
+  [ 3,35,11,43, 1,33, 9,41],[51,19,59,27,49,17,57,25],[15,47, 7,39,13,45, 5,37],[63,31,55,23,61,29,53,21]
+ );
+ my @rows;
+ foreach my $pattern (@bayer) {
+  my $row="";
+  for(my $x=0;$x<$w;$x++) {
+   my $v=int($x*$peak_byte/($w-1) + ($pattern->[$x % 8]+0.5)/64);
+   $v=$peak_byte if($v > $peak_byte);
+   $row.=pack("C3",$v,$v,$v);
+  }
+  push(@rows,$row);
  }
- my $row_len=bytes::length($row);
+ my $row_len=bytes::length($rows[0]);
  for(my $y=0;$y<$ramp_h;$y++) {
-  bytes::substr($image->{"buf"},$y*$row_len,$row_len,$row);
+  bytes::substr($image->{"buf"},$y*$row_len,$row_len,$rows[$y % 8]);
  }
  my $step_y=$ramp_h+int($h*0.05);
  my $steps=11;
