@@ -954,7 +954,8 @@ body.layout-desktop #sessionCard[data-desktop-active="true"]{border-bottom:0;pad
 .session-modal-or{margin:8px 0 2px;padding-top:10px;border-top:1px solid var(--border);font-size:.7rem;color:var(--text2);text-align:center}
 #pgSessionModalResume{display:flex;flex-direction:column;gap:6px}
 .session-modal .btn{align-self:flex-start}
-.session-modal input[type=text]{width:100%;box-sizing:border-box}
+.session-modal input[type=text]{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:.85rem}
+.session-history-actions .btn:disabled{opacity:.4;cursor:default}
 .session-format-note{margin-top:12px;color:var(--text2);font-size:.7rem;line-height:1.45}
 body.layout-tablet #sessionCard{grid-column:auto}
 body.layout-desktop #meterProfileCard[data-desktop-active="true"]{border-bottom:0}
