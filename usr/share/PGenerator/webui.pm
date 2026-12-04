@@ -2387,6 +2387,32 @@ sub webui_handle_request (@) {
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
+   elsif($path eq "/api/sessions" && $method eq "GET") {
+    my $result=&webui_session_list();
+    my $len=length($result);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
+   elsif($path eq "/api/sessions/data" && $method eq "GET") {
+    my $file=&webui_session_data_file($request_query);
+    if($file ne "" && open(my $fh,"<:raw",$file)) {
+     my $size=-s $file;
+     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: $size\r\n$cors\r\n";
+     while(read($fh,my $buf,65536)){ print $client $buf; }
+     close($fh);
+    } else {
+     my $result='{"status":"error","message":"Session not found"}';
+     print $client "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ".length($result)."\r\n$cors\r\n$result";
+    }
+   }
+   elsif($path=~m{\A/api/sessions/(save|rename|delete|current)\z} && $method eq "POST") {
+    my $action=$1;
+    my $result=$action eq "save" ? &webui_session_save($request_query,$body)
+     : $action eq "rename" ? &webui_session_rename($request_query)
+     : $action eq "delete" ? &webui_session_delete($request_query)
+     : &webui_session_set_current($request_query);
+    my $len=length($result);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
    elsif($path eq "/api/meter/clear" && $method eq "POST") {
     my $result=&webui_meter_clear();
     my $len=length($result);
@@ -8408,6 +8434,201 @@ sub webui_meter_stop_status (@) {
  my $workers_alive=&lg_autocal_worker_running(1)?1:0;
  my $stopping=($series_alive || $spotread_alive || $workers_alive) ? 1 : 0;
  return &webui_automation_json({status=>$stopping?"stopping":"stopped",series_alive=>$series_alive?JSON::PP::true:JSON::PP::false,spotread_alive=>$spotread_alive?JSON::PP::true:JSON::PP::false,calibration_workers_alive=>$workers_alive?JSON::PP::true:JSON::PP::false});
+}
+
+# ── Calibration sessions ──
+# A session is the set of measurement series an operator collected in one
+# sitting. The browser holds the working copy; it saves it here so sessions
+# outlive the browser, the appliance boot, and a change of computer.
+#   <id>.meta.json  small record shown in Session History
+#   <id>.data.json  the series, stored exactly as the browser sent them
+#   current         the ID of the session calibration is working in
+our $WEBUI_SESSION_DIR="/var/lib/PGenerator/sessions";
+our $WEBUI_SESSION_MAX_BYTES=24*1024*1024;
+
+sub _webui_session_id_ok (@) {
+ my ($id)=@_;
+ return (defined($id) && $id=~/\A[0-9]{8}-[0-9]{6}-[a-z0-9]{4,8}\z/) ? 1 : 0;
+}
+
+sub _webui_session_param (@) {
+ my ($query,$name)=@_;
+ return "" if(!defined($query) || $query!~/(?:^|&)\Q$name\E=([^&]*)/);
+ my $value=$1;
+ $value=~tr/+/ /;
+ $value=~s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+ return $value;
+}
+
+# Free text from the browser: valid UTF-8, one line, no control characters.
+sub _webui_session_text (@) {
+ my ($text,$max)=@_;
+ $text="" if(!defined($text));
+ require Encode;
+ my $chars=eval { Encode::decode("UTF-8",$text,Encode::FB_CROAK()|Encode::LEAVE_SRC()) };
+ return "" if(!defined($chars));
+ $chars=~s/[\x00-\x1f\x7f]+/ /g;
+ $chars=~s/\s+/ /g;
+ $chars=~s/^ | $//g;
+ $chars=substr($chars,0,$max) if(length($chars) > $max);
+ $chars=~s/ $//;
+ return Encode::encode("UTF-8",$chars);
+}
+
+sub _webui_session_read (@) {
+ my ($file)=@_;
+ open(my $fh,"<:raw",$file) or return "";
+ local $/;
+ my $text=<$fh>;
+ close($fh);
+ return defined($text) ? $text : "";
+}
+
+sub _webui_session_write (@) {
+ my ($file,$data)=@_;
+ system("mkdir","-p",$WEBUI_SESSION_DIR) if(!-d $WEBUI_SESSION_DIR);
+ my $tmp="$file.tmp.$$";
+ open(my $fh,">:raw",$tmp) or return 0;
+ my $ok=(print $fh $data) ? 1 : 0;
+ $ok=0 if(!close($fh));
+ $ok=0 if($ok && !rename($tmp,$file));
+ unlink($tmp) if(!$ok);
+ return $ok;
+}
+
+sub _webui_session_current (@) {
+ my $id=&_webui_session_read("$WEBUI_SESSION_DIR/current");
+ $id=~s/\s+//g;
+ return (&_webui_session_id_ok($id) && -f "$WEBUI_SESSION_DIR/$id.meta.json") ? $id : "";
+}
+
+# The monitor name from the EDID of the first connected HDMI output.
+sub _webui_session_edid_name (@) {
+ foreach my $file (sort glob("/sys/class/drm/card*-HDMI-A-*/edid")) {
+  my $edid=&_webui_session_read($file);
+  next if(length($edid) < 128);
+  foreach my $offset (54,72,90,108) {
+   my $block=substr($edid,$offset,18);
+   next if(substr($block,0,3) ne "\x00\x00\x00" || ord(substr($block,3,1)) != 0xFC);
+   my $name=substr($block,5,13);
+   $name=~s/\x0a.*\z//s;
+   $name=~s/[^\x20-\x7e]//g;
+   $name=~s/^\s+|\s+$//g;
+   return $name if($name ne "");
+  }
+ }
+ return "";
+}
+
+# The display to name a new session after: the paired LG TV when there is one,
+# otherwise whatever the connected display calls itself.
+sub _webui_session_display_name (@) {
+ my $model="";
+ $model=eval { &webui_lg_display_model_name({}) } || "" if(defined(&webui_lg_display_model_name));
+ if($model ne "") {
+  $model="LG $model" if($model!~/^LG\b/i);
+  return &_webui_session_text($model,40);
+ }
+ return &_webui_session_text(&_webui_session_edid_name(),40);
+}
+
+sub webui_session_list (@) {
+ my @rows;
+ foreach my $file (glob("$WEBUI_SESSION_DIR/*.meta.json")) {
+  my ($id)=$file=~m{/([^/]+)\.meta\.json\z};
+  next if(!&_webui_session_id_ok($id));
+  my $meta=&_webui_session_read($file);
+  next if($meta!~/\A\{.*\}\z/s);
+  my ($updated)=$meta=~/"updated":(\d+)/;
+  push @rows,[$updated||0,$meta];
+ }
+ my $list=join(",",map { $_->[1] } sort { $b->[0] <=> $a->[0] } @rows);
+ return '{"status":"ok","current":"'.&_webui_session_current().'","display":"'.&_webui_json_escape(&_webui_session_display_name()).'","sessions":['.$list.']}';
+}
+
+sub _webui_session_meta_json (@) {
+ my (%m)=@_;
+ return '{"id":"'.$m{id}.'","name":"'.&_webui_json_escape($m{name}).'","created":'.int($m{created}||0).',"updated":'.int($m{updated}||0)
+  .',"modes":"'.&_webui_json_escape($m{modes}).'","display":"'.&_webui_json_escape($m{display}).'","series":'.int($m{series}||0).',"bytes":'.int($m{bytes}||0).'}';
+}
+
+sub _webui_session_meta (@) {
+ my ($id)=@_;
+ my $meta=&_webui_session_read("$WEBUI_SESSION_DIR/$id.meta.json");
+ return undef if($meta!~/\A\{.*\}\z/s);
+ my $decoded=eval { JSON::PP->new->utf8->decode($meta) };
+ return undef if(ref($decoded) ne "HASH");
+ require Encode;
+ my %m=map { my $v=$decoded->{$_}; $_ => (defined($v) ? $v : "") } qw(id name created updated modes display series bytes);
+ foreach my $key (qw(name modes display)) { $m{$key}=Encode::encode("UTF-8",$m{$key}); }
+ return \%m;
+}
+
+# Create a session or replace what an existing one holds. The series arrive as
+# the request body and are stored untouched; everything shown in the history
+# list comes from the query string.
+sub webui_session_save (@) {
+ my ($query,$body)=@_;
+ my $id=&_webui_session_param($query,"id");
+ return '{"status":"error","message":"Invalid session ID"}' if(!&_webui_session_id_ok($id));
+ $body="{}" if(!defined($body) || $body eq "");
+ return '{"status":"error","message":"Session data is not a JSON object"}' if($body!~/\A\s*\{.*\}\s*\z/s);
+ return '{"status":"error","message":"Session is too large to save"}' if(length($body) > $WEBUI_SESSION_MAX_BYTES);
+ my $prior=&_webui_session_meta($id);
+ my $name=&_webui_session_text(&_webui_session_param($query,"name"),80);
+ $name=$prior->{name} if($name eq "" && $prior);
+ return '{"status":"error","message":"A session needs a name"}' if($name eq "");
+ my $now=time();
+ my $created=&_webui_session_param($query,"created");
+ $created=($created=~/\A\d{9,11}\z/) ? $created : $now;
+ $created=$prior->{created} if($prior && $prior->{created});
+ my $series=&_webui_session_param($query,"series");
+ my %meta=(id=>$id,name=>$name,created=>$created,updated=>$now,
+  modes=>&_webui_session_text(&_webui_session_param($query,"modes"),60),
+  display=>($prior && $prior->{display} ne "") ? $prior->{display} : &_webui_session_text(&_webui_session_param($query,"display"),40),
+  series=>($series=~/\A\d{1,5}\z/) ? $series : 0,bytes=>length($body));
+ return '{"status":"error","message":"Could not write the session"}' if(!&_webui_session_write("$WEBUI_SESSION_DIR/$id.data.json",$body));
+ return '{"status":"error","message":"Could not write the session"}' if(!&_webui_session_write("$WEBUI_SESSION_DIR/$id.meta.json",&_webui_session_meta_json(%meta)));
+ &_webui_session_write("$WEBUI_SESSION_DIR/current","$id\n") if(&_webui_session_param($query,"current") eq "1");
+ return '{"status":"ok","session":'.&_webui_session_meta_json(%meta).',"current":"'.&_webui_session_current().'"}';
+}
+
+sub webui_session_rename (@) {
+ my ($query)=@_;
+ my $id=&_webui_session_param($query,"id");
+ my $meta=&_webui_session_id_ok($id) ? &_webui_session_meta($id) : undef;
+ return '{"status":"error","message":"Session not found"}' if(!$meta);
+ my $name=&_webui_session_text(&_webui_session_param($query,"name"),80);
+ return '{"status":"error","message":"A session needs a name"}' if($name eq "");
+ $meta->{name}=$name;
+ return '{"status":"error","message":"Could not write the session"}' if(!&_webui_session_write("$WEBUI_SESSION_DIR/$id.meta.json",&_webui_session_meta_json(%$meta)));
+ return '{"status":"ok","session":'.&_webui_session_meta_json(%$meta).'}';
+}
+
+sub webui_session_delete (@) {
+ my ($query)=@_;
+ my $id=&_webui_session_param($query,"id");
+ return '{"status":"error","message":"Session not found"}' if(!&_webui_session_id_ok($id) || !-f "$WEBUI_SESSION_DIR/$id.meta.json");
+ return '{"status":"error","message":"The session in use cannot be deleted"}' if($id eq &_webui_session_current());
+ unlink("$WEBUI_SESSION_DIR/$id.meta.json","$WEBUI_SESSION_DIR/$id.data.json");
+ return '{"status":"ok"}';
+}
+
+sub webui_session_set_current (@) {
+ my ($query)=@_;
+ my $id=&_webui_session_param($query,"id");
+ return '{"status":"error","message":"Session not found"}' if(!&_webui_session_id_ok($id) || !-f "$WEBUI_SESSION_DIR/$id.meta.json");
+ return '{"status":"error","message":"Could not write the session"}' if(!&_webui_session_write("$WEBUI_SESSION_DIR/current","$id\n"));
+ return '{"status":"ok","current":"'.$id.'"}';
+}
+
+# Path of a stored session's series, or "" when there is none.
+sub webui_session_data_file (@) {
+ my ($query)=@_;
+ my $id=&_webui_session_param($query,"id");
+ return "" if(!&_webui_session_id_ok($id));
+ my $file="$WEBUI_SESSION_DIR/$id.data.json";
+ return (-f $file) ? $file : "";
 }
 
 sub webui_meter_clear (@) {

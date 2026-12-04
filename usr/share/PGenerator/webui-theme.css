@@ -935,6 +935,25 @@ body.layout-tablet #meter3dLutWorkspaceCard{display:none!important}
 body.layout-desktop #sessionCard[data-desktop-active="true"]{border-bottom:0;padding-right:48px;box-sizing:border-box}
 .session-actions{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
 .session-button-wrap{display:inline-flex;align-items:center;gap:5px}
+.session-current{font-size:.8rem;margin-bottom:10px}
+.session-history-list{display:flex;flex-direction:column;gap:6px}
+.session-history-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg)}
+.session-history-row.is-current{border-color:var(--accent)}
+.session-history-text{min-width:0;flex:1 1 240px}
+.session-history-name{font-size:.82rem;font-weight:600;overflow-wrap:anywhere}
+.session-history-badge{margin-left:8px;padding:1px 6px;border-radius:999px;background:var(--accent);color:#fff;font-size:.6rem;font-weight:600;text-transform:uppercase;vertical-align:middle}
+.session-history-meta{margin-top:2px;font-size:.7rem;color:var(--text2)}
+.session-history-actions{display:flex;gap:6px;flex-wrap:wrap}
+.session-modal{width:min(480px,100%);max-height:90vh;overflow-y:auto;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:16px;box-sizing:border-box;display:flex;flex-direction:column;gap:8px}
+.session-modal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.session-modal-title{font-size:.95rem;font-weight:700}
+.session-modal-label{font-size:.62rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em}
+.session-modal-name{font-size:.9rem;font-weight:600;overflow-wrap:anywhere}
+.session-modal-meta{font-size:.7rem;color:var(--text2)}
+.session-modal-or{margin:8px 0 2px;padding-top:10px;border-top:1px solid var(--border);font-size:.7rem;color:var(--text2);text-align:center}
+#pgSessionModalResume{display:flex;flex-direction:column;gap:6px}
+.session-modal .btn{align-self:flex-start}
+.session-modal input[type=text]{width:100%;box-sizing:border-box}
 .session-format-note{margin-top:12px;color:var(--text2);font-size:.7rem;line-height:1.45}
 body.layout-tablet #sessionCard{grid-column:auto}
 body.layout-desktop #meterProfileCard[data-desktop-active="true"]{border-bottom:0}

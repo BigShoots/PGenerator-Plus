@@ -1657,6 +1657,7 @@ async function loadInfo(quiet){
 
 let _hdmiIgnored=false;
 const uiBlockingOverlayIds=[
+ 'pgSessionModal',
  'meterGreyProfileModal','meterCustomSeriesModal','meterCustomSeriesManagerModal',
  'meterImportWizardModal','meterLutToolsModal','lutSolveProgressModal',
  'meterIccProfileModal','meterIccValidationModal','meterIccCubeModal','meterIccFineTuneModal',
@@ -4028,6 +4029,12 @@ function pgSelectDesktopWorkspace(workspace,options){
   meterActivateCcssEditorWorkspace();
  }
  if(workspace==='3d-lut'&&workspaceChanged&&document.body.classList.contains('layout-desktop')) meterActivate3dLutWorkspace();
+ if(document.body.classList.contains('layout-desktop')){
+  try{
+   if(workspace==='calibration'&&typeof pgSessionOnCalibrationEnter==='function') pgSessionOnCalibrationEnter();
+   if(workspace==='session'&&workspaceChanged&&typeof pgSessionFetchList==='function') pgSessionFetchList();
+  }catch(e){}
+ }
  if(workspace==='icc-profile'&&workspaceChanged&&document.body.classList.contains('layout-desktop')){
   meterPlaceIccWorkspaceForLayout();
   meterOpenIccProfileBuilder();
@@ -4378,6 +4385,8 @@ async function loadInfoframes(){
    // Backup & Logs was split out of Software Update. An order saved before
    // then does not list it, which would leave it ahead of every listed card;
    // put it straight after Software Update, where its buttons used to be.
+   const history=document.getElementById('sessionHistoryCard');
+   if(history&&history.parentNode===dash&&order.indexOf('session_history')<0) dash.insertBefore(history,(session&&session.parentNode===dash)?session.nextSibling:end);
    const backup=document.getElementById('backupCard');
    if(backup&&backup.parentNode===dash&&order.indexOf('backup')<0) dash.insertBefore(backup,(update&&update.parentNode===dash)?update.nextSibling:end);
   }catch(e){}
@@ -5411,6 +5420,8 @@ function meterPersistSeriesCache(reclaimed){
    if(!prev || !meterSeriesSnapshotCanRestore(meterSeriesCache[prev])) localStorage.removeItem(meterSeriesCacheKey('lastSeriesKey'));
   }
   dirty.forEach(key=>meterSeriesCacheDirtyKeys.delete(key));
+  // The named session on the appliance follows the browser copy.
+  try{ if(typeof pgSessionScheduleSave==='function') pgSessionScheduleSave(); }catch(e){}
  }catch(e){
   if(!reclaimed&&meterStorageQuotaError(e)&&meterSeriesCacheReclaimSpace(dirty)) return meterPersistSeriesCache(true);
   // Keys stay dirty and retry on the next flush; warn so a persistently

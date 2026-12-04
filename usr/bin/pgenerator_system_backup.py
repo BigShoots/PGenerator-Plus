@@ -85,6 +85,7 @@ BACKUP_SPECS = (
     ("file", "/etc/PGenerator/hdr20_postcal_shadow_matrix.json", "HDR calibration configuration"),
     ("file", "/var/lib/PGenerator/meter_settings.json", "meter and calibration settings"),
     ("dir", "/var/lib/PGenerator/custom-series", "custom measurement series"),
+    ("dir", "/var/lib/PGenerator/sessions", "calibration sessions"),
     ("dir", "/var/lib/PGenerator/ccss/custom", "custom meter profiles"),
     ("dir", "/var/lib/PGenerator/images", "custom diagnostic images"),
     ("dir", "/var/lib/PGenerator/video", "custom diagnostic videos"),

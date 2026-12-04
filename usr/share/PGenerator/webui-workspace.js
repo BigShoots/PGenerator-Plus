@@ -21533,15 +21533,388 @@ meterLgGreyState={status:'idle',picture:null,message:'',needsRepair:false};
  if(showToastMsg) toast('Chart data cleared');
 }
 
+// ── Calibration sessions ──
+// A session is every measurement series collected in one sitting. The page
+// keeps the working copy in the series cache; this block saves that copy to the
+// appliance under a name, asks on the way into Calibration whether to carry on
+// with the last session or start another, and lists the saved ones in Session
+// History.
+//  - "bound" is the session this browser's series cache belongs to. The cache
+//    is only ever saved to the session it is bound to, so a browser holding
+//    other data cannot overwrite a session it never opened.
+//  - "current" is the session the appliance says calibration is working in.
+const PG_SESSION_MODE_LABELS={sdr:'SDR',hdr10:'HDR10',hlg:'HLG',dv:'Dolby Vision'};
+const PG_SESSION_SAVE_DELAY_MS=15000;
+const PG_SESSION_SAVE_MIN_INTERVAL_MS=45000;
+let pgSessionState={loaded:false,current:'',display:'',sessions:[]};
+let pgSessionEntered=false;
+let pgSessionBusy=false;
+let pgSessionSaveTimer=null;
+let pgSessionLastSaveAt=0;
+let pgSessionSavedSignature='';
+let pgSessionModalMode='';
+
+function pgSessionBoundId(){
+ try{ return localStorage.getItem('pgen.session.bound')||''; }catch(e){ return ''; }
+}
+function pgSessionSetBound(id){
+ try{ if(id) localStorage.setItem('pgen.session.bound',id); else localStorage.removeItem('pgen.session.bound'); }catch(e){}
+}
+function pgSessionAskedId(){
+ try{ return sessionStorage.getItem('pgen.session.asked')||''; }catch(e){ return ''; }
+}
+function pgSessionSetAsked(id){
+ try{ sessionStorage.setItem('pgen.session.asked',id||''); }catch(e){}
+}
+function pgSessionPad(n){ return String(n).padStart(2,'0'); }
+function pgSessionNewId(now){
+ const d=now||new Date();
+ let tail='';
+ for(let i=0;i<4;i++) tail+='abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random()*36)];
+ return d.getFullYear()+pgSessionPad(d.getMonth()+1)+pgSessionPad(d.getDate())+'-'+pgSessionPad(d.getHours())+pgSessionPad(d.getMinutes())+pgSessionPad(d.getSeconds())+'-'+tail;
+}
+function pgSessionModeLabel(mode){
+ const key=String(mode||'sdr').toLowerCase();
+ return PG_SESSION_MODE_LABELS[key]||key.toUpperCase();
+}
+// "2026-12-03 HDR10 LG OLED65C2": the date, the output mode, and the display
+// when the appliance knows what is connected.
+function pgSessionDefaultName(now,mode,display){
+ const d=now||new Date();
+ const date=d.getFullYear()+'-'+pgSessionPad(d.getMonth()+1)+'-'+pgSessionPad(d.getDate());
+ return [date,pgSessionModeLabel(mode),String(display||'').trim()].filter(Boolean).join(' ').slice(0,80);
+}
+function pgSessionCleanName(name){
+ return String(name||'').replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80);
+}
+function pgSessionRunLabel(){
+ try{
+  if(typeof meterRunInProgressLabel==='function'){ const label=meterRunInProgressLabel(); if(label) return label; }
+  if(meterSeriesRunning) return 'Measurement series';
+ }catch(e){}
+ return '';
+}
+function pgSessionRestorableKeys(){
+ return Object.keys(meterSeriesCache||{}).filter(key=>!meterSeriesKeyIsIccWorkflow(key)&&meterSeriesSnapshotCanRestore(meterSeriesCache[key]));
+}
+// The series cache in the form it is stored in the browser, plus what the
+// history list shows about it.
+function pgSessionSerialize(){
+ const entries={};
+ const modes=new Set();
+ pgSessionRestorableKeys().forEach(key=>{
+  const entry=meterSeriesCacheNormalizeEntry(meterSeriesCache[key]);
+  entries[key]=entry;
+  Object.entries(entry.modes||{}).forEach(([mode,variant])=>{
+   const readings=variant&&entry.reading_sets?entry.reading_sets[variant.readings_ref]:null;
+   if(variant&&String(variant.status||'').toLowerCase()!=='cleared'&&Array.isArray(readings)&&readings.length) modes.add(mode);
+  });
+ });
+ let last='';
+ try{ last=(meterActiveSeriesKey&&entries[meterActiveSeriesKey])?meterActiveSeriesKey:(localStorage.getItem(meterSeriesCacheKey('lastSeriesKey'))||''); }catch(e){}
+ if(!entries[last]) last='';
+ const order=['sdr','hdr10','hlg','dv'];
+ const modeList=Array.from(modes).sort((a,b)=>(order.indexOf(a)+99)%99-(order.indexOf(b)+99)%99).map(pgSessionModeLabel);
+ return {body:JSON.stringify({schema:1,last:last,entries:entries}),series:Object.keys(entries).length,modes:modeList.join(', ')};
+}
+function pgSessionSignature(text){
+ let hash=5381;
+ for(let i=0;i<text.length;i++) hash=((hash<<5)+hash+text.charCodeAt(i))|0;
+ return text.length+':'+hash;
+}
+function pgSessionFind(id){
+ return (pgSessionState.sessions||[]).find(item=>item&&item.id===id)||null;
+}
+async function pgSessionFetchList(){
+ const r=await fetchJSON('/api/sessions',{_quiet:true,_timeoutMs:10000});
+ if(!r||r.status!=='ok') return null;
+ pgSessionState={loaded:true,current:String(r.current||''),display:String(r.display||''),sessions:Array.isArray(r.sessions)?r.sessions:[]};
+ pgSessionRenderHistory();
+ return pgSessionState;
+}
+// Save this browser's series into a session. Returns the stored record.
+async function pgSessionSave(id,options){
+ options=options||{};
+ if(!id||meterSeriesCachePersistSuspended>0) return null;
+ const data=options.empty?{body:'{"schema":1,"last":"","entries":{}}',series:0,modes:''}:pgSessionSerialize();
+ const params=new URLSearchParams({id:id,series:String(data.series),modes:data.modes,display:pgSessionState.display||''});
+ if(options.name) params.set('name',options.name);
+ if(options.created) params.set('created',String(options.created));
+ if(options.current) params.set('current','1');
+ const r=await fetchJSON('/api/sessions/save?'+params.toString(),{method:'POST',body:data.body,headers:{'Content-Type':'application/json'},_quiet:true,_timeoutMs:60000});
+ if(!r||r.status!=='ok') return null;
+ pgSessionLastSaveAt=Date.now();
+ pgSessionSavedSignature=id+'|'+pgSessionSignature(data.body);
+ return r.session||null;
+}
+// Called after the series cache is written to browser storage.
+function pgSessionScheduleSave(){
+ if(pgSessionBusy||pgSessionSaveTimer||!pgSessionBoundId()) return;
+ const wait=Math.max(PG_SESSION_SAVE_DELAY_MS,PG_SESSION_SAVE_MIN_INTERVAL_MS-(Date.now()-pgSessionLastSaveAt));
+ pgSessionSaveTimer=setTimeout(()=>{ pgSessionSaveTimer=null; pgSessionAutoSave(); },wait);
+}
+async function pgSessionAutoSave(){
+ const bound=pgSessionBoundId();
+ if(pgSessionBusy||!bound) return;
+ if(!pgSessionState.loaded&&!(await pgSessionFetchList())) return;
+ if(pgSessionBusy||bound!==pgSessionState.current||meterSeriesCachePersistSuspended>0) return;
+ const data=pgSessionSerialize();
+ if(pgSessionSavedSignature===bound+'|'+pgSessionSignature(data.body)) return;
+ const saved=await pgSessionSave(bound);
+ if(saved){
+  const index=pgSessionState.sessions.findIndex(item=>item&&item.id===saved.id);
+  if(index>=0) pgSessionState.sessions[index]=saved; else pgSessionState.sessions.unshift(saved);
+  pgSessionRenderHistory();
+ }
+}
+// Replace everything the series workspace holds with the given stored entries
+// (none for a new session), on screen and in browser storage.
+async function pgSessionReplaceWorkspace(entries,lastKey){
+ try{ await meterClearResults(); }catch(e){}
+ try{ if(typeof meterClearWorkflowProgress==='function') meterClearWorkflowProgress(); }catch(e){}
+ try{
+  const indexKey=meterSeriesCacheKey('seriesCache.v2.index');
+  const index=JSON.parse(localStorage.getItem(indexKey)||'null');
+  Object.keys((index&&index.entries)||{}).forEach(key=>localStorage.removeItem(meterSeriesCacheEntryStorageKey(meterSeriesCacheBootId,key)));
+  localStorage.removeItem(indexKey);
+  localStorage.removeItem(meterSeriesCacheKey('lastSeriesKey'));
+ }catch(e){}
+ meterSeriesCache={};
+ meterSeriesCacheDirtyKeys.clear();
+ const restored=[];
+ Object.entries(entries||{}).forEach(([key,stored])=>{
+  const snapshot=meterSeriesCacheRestoreEntry(stored);
+  if(!snapshot||meterSeriesKeyIsIccWorkflow(key)) return;
+  meterSeriesCache[key]=snapshot;
+  meterSeriesCacheDirtyKeys.add(key);
+  restored.push(key);
+ });
+ meterPersistSeriesCache();
+ let shown='';
+ const candidates=[lastKey].concat(restored.slice().sort((a,b)=>Number(meterSeriesCache[b].updated_at||0)-Number(meterSeriesCache[a].updated_at||0)))
+  .filter(key=>key&&meterSeriesSnapshotCanRestore(meterSeriesCache[key]));
+ for(const key of candidates){
+  let ok=false;
+  try{ ok=meterRestoreSeriesFromCache(key)||meterRestoreSeriesFromCache(key,{signalMode:meterSeriesSnapshotSignalMode(meterSeriesCache[key],'sdr')}); }catch(e){}
+  if(ok){ shown=key; break; }
+ }
+ try{
+  if(shown){
+   localStorage.setItem(meterSeriesCacheKey('lastSeriesKey'),shown);
+   localStorage.removeItem(meterSeriesCacheKey('lastSeriesCleared'));
+  }else{
+   localStorage.setItem(meterSeriesCacheKey('lastSeriesCleared'),'1');
+  }
+ }catch(e){}
+ return restored.length;
+}
+async function pgSessionSaveBoundBeforeSwitch(){
+ const bound=pgSessionBoundId();
+ if(!bound||bound!==pgSessionState.current||!pgSessionFind(bound)) return true;
+ return !!(await pgSessionSave(bound));
+}
+async function pgSessionStartNew(name){
+ const running=pgSessionRunLabel();
+ if(running){ toast('Stop the active measurement first','err'); return false; }
+ if(pgSessionBusy) return false;
+ pgSessionBusy=true;
+ try{
+  if(!pgSessionState.loaded&&!(await pgSessionFetchList())){ toast('Could not reach the session store','err'); return false; }
+  if(!(await pgSessionSaveBoundBeforeSwitch())){ toast('Could not save the current session; nothing was cleared','err'); return false; }
+  const now=new Date();
+  const id=pgSessionNewId(now);
+  const finalName=pgSessionCleanName(name)||pgSessionDefaultName(now,meterChartSignalMode(),pgSessionState.display);
+  const saved=await pgSessionSave(id,{name:finalName,created:Math.floor(now.getTime()/1000),current:true,empty:true});
+  if(!saved){ toast('Could not create the session','err'); return false; }
+  await pgSessionReplaceWorkspace({},'');
+  pgSessionSetBound(id);
+  pgSessionSetAsked(id);
+  await pgSessionFetchList();
+  toast('New session: '+finalName);
+  return true;
+ }finally{ pgSessionBusy=false; }
+}
+async function pgSessionOpen(id,quiet){
+ const running=pgSessionRunLabel();
+ if(running){ toast('Stop the active measurement first','err'); return false; }
+ if(pgSessionBusy) return false;
+ pgSessionBusy=true;
+ try{
+  if(!pgSessionState.loaded&&!(await pgSessionFetchList())){ toast('Could not reach the session store','err'); return false; }
+  const target=pgSessionFind(id);
+  if(!target){ toast('That session no longer exists','err'); await pgSessionFetchList(); return false; }
+  if(id!==pgSessionBoundId()&&!(await pgSessionSaveBoundBeforeSwitch())){ toast('Could not save the current session; nothing was changed','err'); return false; }
+  const data=await fetchJSON('/api/sessions/data?id='+encodeURIComponent(id),{_quiet:true,_timeoutMs:60000});
+  if(!data||data.status==='error'||typeof data!=='object'){ toast('Could not load the session','err'); return false; }
+  const switched=await fetchJSON('/api/sessions/current?id='+encodeURIComponent(id),{method:'POST',_quiet:true,_timeoutMs:10000});
+  if(!switched||switched.status!=='ok'){ toast('Could not switch session','err'); return false; }
+  const count=await pgSessionReplaceWorkspace(data.entries||{},String(data.last||''));
+  pgSessionSetBound(id);
+  pgSessionSetAsked(id);
+  pgSessionSavedSignature=id+'|'+pgSessionSignature(pgSessionSerialize().body);
+  await pgSessionFetchList();
+  if(!quiet) toast('Opened '+target.name+(count?' ('+count+' series). Its charts are in Calibration.':''));
+  return true;
+ }finally{ pgSessionBusy=false; }
+}
+async function pgSessionRename(id){
+ const target=pgSessionFind(id);
+ if(!target) return;
+ const name=pgSessionCleanName(window.prompt('Session name',target.name));
+ if(!name||name===target.name) return;
+ const r=await fetchJSON('/api/sessions/rename?'+new URLSearchParams({id:id,name:name}).toString(),{method:'POST',_quiet:true});
+ if(!r||r.status!=='ok'){ toast((r&&r.message)||'Could not rename the session','err'); return; }
+ await pgSessionFetchList();
+}
+async function pgSessionDelete(id){
+ const target=pgSessionFind(id);
+ if(!target) return;
+ if(!window.confirm('Delete the session "'+target.name+'"? Its measurements are removed from the PGenerator+.')) return;
+ const r=await fetchJSON('/api/sessions/delete?id='+encodeURIComponent(id),{method:'POST',_quiet:true});
+ if(!r||r.status!=='ok'){ toast((r&&r.message)||'Could not delete the session','err'); return; }
+ if(pgSessionBoundId()===id) pgSessionSetBound('');
+ await pgSessionFetchList();
+}
+function pgSessionWhen(seconds){
+ const d=new Date(Number(seconds||0)*1000);
+ if(!Number.isFinite(d.getTime())||!seconds) return '';
+ return d.getFullYear()+'-'+pgSessionPad(d.getMonth()+1)+'-'+pgSessionPad(d.getDate())+' '+pgSessionPad(d.getHours())+':'+pgSessionPad(d.getMinutes());
+}
+function pgSessionSummary(item){
+ const parts=[];
+ const count=Number(item.series)||0;
+ parts.push(count?count+' series':'No measurements');
+ if(item.modes) parts.push(item.modes);
+ if(item.display) parts.push(item.display);
+ const when=pgSessionWhen(item.updated);
+ if(when) parts.push('updated '+when);
+ return parts.join(' · ');
+}
+function pgSessionRenderHistory(){
+ const host=document.getElementById('sessionHistoryList');
+ const line=document.getElementById('sessionCurrentLine');
+ if(!host||!line) return;
+ const current=pgSessionFind(pgSessionState.current);
+ line.textContent=current?'Current session: '+current.name:'No session yet. One starts when you open Calibration.';
+ host.textContent='';
+ const button=(label,cls,title,handler,disabled)=>{
+  const b=document.createElement('button');
+  b.type='button'; b.className='btn btn-sm '+cls; b.textContent=label; b.title=title; b.disabled=!!disabled;
+  b.addEventListener('click',handler);
+  return b;
+ };
+ (pgSessionState.sessions||[]).forEach(item=>{
+  if(!item||!item.id) return;
+  const isCurrent=item.id===pgSessionState.current;
+  const row=document.createElement('div');
+  row.className='session-history-row'+(isCurrent?' is-current':'');
+  const text=document.createElement('div');
+  text.className='session-history-text';
+  const name=document.createElement('div');
+  name.className='session-history-name';
+  name.textContent=item.name||item.id;
+  if(isCurrent){ const badge=document.createElement('span'); badge.className='session-history-badge'; badge.textContent='Current'; name.appendChild(badge); }
+  const meta=document.createElement('div');
+  meta.className='session-history-meta';
+  meta.textContent=pgSessionSummary(item);
+  text.appendChild(name); text.appendChild(meta);
+  const actions=document.createElement('div');
+  actions.className='session-history-actions';
+  actions.appendChild(button('Open','btn-primary',isCurrent?'This session is already open':'Save the current session and open this one',()=>pgSessionOpen(item.id),isCurrent&&pgSessionBoundId()===item.id));
+  actions.appendChild(button('Rename','btn-secondary','Change the session name',()=>pgSessionRename(item.id)));
+  actions.appendChild(button('Delete','btn-danger',isCurrent?'The session in use cannot be deleted':'Delete this session',()=>pgSessionDelete(item.id),isCurrent));
+  row.appendChild(text); row.appendChild(actions);
+  host.appendChild(row);
+ });
+}
+function pgSessionShowModal(mode){
+ const modal=meterEnsureModalOnBody(document.getElementById('pgSessionModal'));
+ if(!modal) return;
+ pgSessionModalMode=mode;
+ const current=pgSessionFind(pgSessionState.current);
+ const resume=document.getElementById('pgSessionModalResume');
+ resume.style.display=(mode==='enter'&&current)?'':'none';
+ if(current){
+  document.getElementById('pgSessionModalCurrentName').textContent=current.name;
+  document.getElementById('pgSessionModalCurrentMeta').textContent=pgSessionSummary(current);
+ }
+ document.getElementById('pgSessionModalTitle').textContent=mode==='enter'?'Calibration session':'New session';
+ document.getElementById('pgSessionModalClose').textContent=mode==='enter'?'Decide later':'Cancel';
+ const input=document.getElementById('pgSessionModalName');
+ input.value=pgSessionDefaultName(new Date(),meterChartSignalMode(),pgSessionState.display);
+ modal.style.display='flex';
+ try{ uiSyncBodyScrollLock(); }catch(e){}
+ try{ (mode==='enter'&&current?document.getElementById('pgSessionModalContinueBtn'):input).focus(); if(mode!=='enter') input.select(); }catch(e){}
+}
+function pgSessionHideModal(){
+ const modal=document.getElementById('pgSessionModal');
+ if(modal) modal.style.display='none';
+ try{ uiSyncBodyScrollLock(); }catch(e){}
+}
+// Closing the question without answering leaves everything as it is and asks
+// again the next time Calibration is opened.
+function pgSessionModalDismiss(){
+ if(pgSessionModalMode==='enter') pgSessionEntered=false;
+ pgSessionHideModal();
+}
+async function pgSessionModalContinue(){
+ const id=pgSessionState.current;
+ pgSessionHideModal();
+ if(!id) return;
+ if(pgSessionBoundId()!==id){ if(!(await pgSessionOpen(id,true))){ pgSessionEntered=false; return; } }
+ pgSessionSetAsked(id);
+}
+async function pgSessionModalStartNew(){
+ const name=document.getElementById('pgSessionModalName').value;
+ const mode=pgSessionModalMode;
+ pgSessionHideModal();
+ if(!(await pgSessionStartNew(name))&&mode==='enter') pgSessionEntered=false;
+}
+// On the way into Calibration: the first time ever, name a session for
+// whatever this browser already holds; after that, ask whether to carry on with
+// the last session or start another. A reload of the same tab is not asked
+// again, and nothing is asked while a measurement is running.
+async function pgSessionOnCalibrationEnter(){
+ if(pgSessionEntered) return;
+ pgSessionEntered=true;
+ for(let i=0;i<40&&!meterSeriesCacheBootId;i++) await new Promise(resolve=>setTimeout(resolve,250));
+ if(!meterSeriesCacheBootId||!(await pgSessionFetchList())){ pgSessionEntered=false; return; }
+ const current=pgSessionFind(pgSessionState.current);
+ if(pgSessionRunLabel()) return;
+ if(!current){
+  if(pgSessionBusy) { pgSessionEntered=false; return; }
+  pgSessionBusy=true;
+  try{
+   const now=new Date();
+   const id=pgSessionNewId(now);
+   const saved=await pgSessionSave(id,{name:pgSessionDefaultName(now,meterChartSignalMode(),pgSessionState.display),created:Math.floor(now.getTime()/1000),current:true});
+   if(!saved){ pgSessionEntered=false; return; }
+   pgSessionSetBound(id);
+   pgSessionSetAsked(id);
+   await pgSessionFetchList();
+  }finally{ pgSessionBusy=false; }
+  return;
+ }
+ const bound=pgSessionBoundId();
+ if(bound===current.id&&pgSessionAskedId()===current.id) return;
+ if(bound===current.id&&!(Number(current.series)||0)&&pgSessionRestorableKeys().length===0){ pgSessionSetAsked(current.id); return; }
+ pgSessionShowModal('enter');
+}
 function meterNewSession(){
- if(meterAutoCalRunning||meterLg3dAutoCalRunning||meterFullAutoCalRunning||meterSeriesRunning){
+ if(pgSessionRunLabel()){
   toast('Stop the active measurement first','err');
   return;
  }
- if(!window.confirm('Start a new session? This clears all chart data and series.')) return;
- try{ meterClearResults(); }catch(e){}
- try{ if(typeof meterClearWorkflowProgress==='function') meterClearWorkflowProgress(); }catch(e){}
- toast('New session — charts cleared');
+ pgSessionFetchList().then(state=>{
+  if(!state){ toast('Could not reach the session store','err'); return; }
+  pgSessionShowModal('new');
+ });
+}
+if(typeof document!=='undefined'&&document.addEventListener){
+ document.addEventListener('keydown',event=>{
+  const modal=document.getElementById('pgSessionModal');
+  if(event.key==='Escape'&&modal&&modal.style.display==='flex') pgSessionModalDismiss();
+ });
 }
 
 async function meterClearResults(){
@@ -23104,6 +23477,8 @@ async function loadMeterSettings(attempt){
  const s=requests[0];
  const customSeriesPayload=requests[1];
  try{ meterSetSeriesCacheBootId(s.boot_id||''); }catch(e){}
+ // Tablet has no workspaces to enter: settle the session once the cache is known.
+ try{ if(!document.body.classList.contains('layout-desktop')) pgSessionOnCalibrationEnter(); }catch(e){}
  // Apply any locally-cached color prefs first — server values below will
  // overwrite them on first sync, but this keeps the UI warm during a brief
  // daemon outage.

@@ -1681,8 +1681,8 @@ __PG_LOGO_DARK__
   <h2><span class="drag-handle">&#9776;</span>Session</h2>
   <div class="session-actions">
    <span class="session-button-wrap">
-    <button class="btn btn-sm btn-warning" type="button" onclick="meterNewSession()" title="Clear all chart series and start a fresh measurement session">New Session</button>
-    <span class="meter-help-tip" tabindex="0" title="Clears all chart measurements and series so you can start a clean session. Does not change generator output or TV calibration." aria-label="New session help">?</span>
+    <button class="btn btn-sm btn-warning" type="button" onclick="meterNewSession()" title="Save the current session to Session History and start a new, named one with empty charts">New Session</button>
+    <span class="meter-help-tip" tabindex="0" title="Saves the current session to Session History, then starts a new named session with empty charts. Does not change generator output or TV calibration." aria-label="New session help">?</span>
    </span>
    <span class="session-button-wrap">
     <button class="btn btn-sm btn-primary" type="button" onclick="meterExportHcfrChc()">Export</button>
@@ -1695,6 +1695,33 @@ __PG_LOGO_DARK__
    </span>
   </div>
   <div class="session-format-note" id="meterHcfrSessionStatus">HCFR v17 export; supported historical CHC versions can be imported. Output changes are never applied automatically.</div>
+ </div>
+
+ <!-- Saved calibration sessions, and the question asked on the way into Calibration. -->
+ <div class="card" id="sessionHistoryCard" data-widget="session_history" data-collapse-key="session_history" data-desktop-workspace="session" data-desktop-order="20" draggable="true">
+  <h2><span class="drag-handle">&#9776;</span>Session History</h2>
+  <div class="session-current" id="sessionCurrentLine">No session yet. One starts when you open Calibration.</div>
+  <div class="session-history-list" id="sessionHistoryList"></div>
+  <div class="session-format-note">Sessions are kept on the PGenerator+ and are included in system exports. Opening one saves the current session first.</div>
+  <div id="pgSessionModal" role="dialog" aria-modal="true" aria-labelledby="pgSessionModalTitle" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10000;align-items:center;justify-content:center;padding:18px;box-sizing:border-box">
+   <div class="meter-modal-scroll session-modal">
+    <div class="session-modal-head">
+     <div class="session-modal-title" id="pgSessionModalTitle">Calibration session</div>
+     <button class="btn btn-sm btn-secondary" type="button" id="pgSessionModalClose" onclick="pgSessionModalDismiss()">Decide later</button>
+    </div>
+    <div id="pgSessionModalResume">
+     <div class="session-modal-label">Last session</div>
+     <div class="session-modal-name" id="pgSessionModalCurrentName"></div>
+     <div class="session-modal-meta" id="pgSessionModalCurrentMeta"></div>
+     <button class="btn btn-primary" type="button" id="pgSessionModalContinueBtn" onclick="pgSessionModalContinue()">Continue this session</button>
+     <div class="session-modal-or">or start a new one</div>
+    </div>
+    <label class="session-modal-label" for="pgSessionModalName">New session name</label>
+    <input type="text" id="pgSessionModalName" maxlength="80" autocomplete="off" spellcheck="false" onkeydown="if(event.key==='Enter'){pgSessionModalStartNew();}">
+    <div class="session-modal-meta">The current session is saved to Session History first, then the charts are cleared.</div>
+    <button class="btn btn-warning" type="button" id="pgSessionModalNewBtn" onclick="pgSessionModalStartNew()">Start new session</button>
+   </div>
+  </div>
  </div>
 
  <!-- Desktop consolidates profiling-series selection, LUT generation, solved
