@@ -1753,9 +1753,8 @@ function hdmiPortVisualSvg(model){
  model.ports.forEach((p,i)=>{
   const x=x0+i*56;
   const cls='hdmi-vis-port is-'+p.state+(p.state==='connected'&&!p.preferred?' is-secondary':'');
-  if(p.state==='connected') svg+='<path class="hdmi-vis-cable'+(p.preferred?'':' is-secondary')+'" d="M'+(x+18)+' 40V74"/>';
   svg+='<path class="'+cls+'" d="M'+x+' 24h36v9l-5 7h-26l-5-7z"/>';
-  svg+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="'+(p.state==='connected'?18:52)+'" text-anchor="middle">'+p.label+'</text>';
+  svg+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="52" text-anchor="middle">'+p.label+'</text>';
  });
  if(model.board==='pi4'){
   svg+='<circle class="hdmi-vis-usbc" cx="204" cy="32" r="8"/>';

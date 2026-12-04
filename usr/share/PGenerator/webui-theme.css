@@ -763,8 +763,6 @@ transition:all .2s;line-height:1.2;font-weight:500;-webkit-tap-highlight-color:t
 .hdmi-vis-port.is-absent{fill:none;stroke-dasharray:3 3}
 .hdmi-vis-port.is-connected{fill:var(--green);stroke:var(--green)}
 .hdmi-vis-port.is-connected.is-secondary{fill:var(--orange);stroke:var(--orange)}
-.hdmi-vis-cable{stroke:var(--green);stroke-width:9;stroke-linecap:butt;fill:none;opacity:.55}
-.hdmi-vis-cable.is-secondary{stroke:var(--orange)}
 .hdmi-vis-label{font-size:9px;fill:var(--text2);font-family:inherit}
 .hdmi-vis-label.is-on{fill:var(--text);font-weight:700}
 .diag-upload-mask{position:fixed;inset:0;z-index:9000;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(6,6,10,.66);backdrop-filter:blur(4px)}
