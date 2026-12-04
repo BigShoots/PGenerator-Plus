@@ -1737,30 +1737,40 @@ function hdmiPortVisualModel(hp,resolution){
   const want=list.find(p=>p.preferred);
   text='Displays connected to both ports. PGenerator+ drives '+(want?want.label:'HDMI 0')+(res?' · '+res:'')+'.';
  }
- const board=hp&&(hp.board==='pi4'||hp.board==='pi5')?hp.board:'other';
+ const board=hp&&['pi4','pi5','pi400','pi500'].includes(hp.board)?hp.board:'other';
  return {ports:list,text,level,board};
 }
 function hdmiPortVisualSvg(model){
- const edge=model.board!=='other';
- const x0=edge?74:26;
- const width=edge?(model.board==='pi4'?236:196):148;
- let svg='<svg viewBox="0 0 '+width+' 74" role="img" aria-label="'+model.text.replace(/"/g,'&quot;')+'">';
- svg+='<rect class="hdmi-vis-board" x="4" y="4" width="'+(width-8)+'" height="30" rx="5"/>';
- if(edge){
-  svg+='<rect class="hdmi-vis-usbc" x="22" y="26" width="26" height="12" rx="6"/>';
-  svg+='<text class="hdmi-vis-label" x="35" y="52" text-anchor="middle">Power</text>';
- }
- model.ports.forEach((p,i)=>{
-  const x=x0+i*56;
-  const cls='hdmi-vis-port is-'+p.state+(p.state==='connected'&&!p.preferred?' is-secondary':'');
-  svg+='<path class="'+cls+'" d="M'+x+' 24h36v9l-5 7h-26l-5-7z"/>';
-  svg+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="52" text-anchor="middle">'+p.label+'</text>';
+ // Ports in the order they sit along the board edge (Pi 4, Pi 5) or along the
+ // back of the keyboard seen from behind (Pi 400, Pi 500). On a Pi 400 HDMI 0
+ // is the port beside the microSD slot, away from the power socket.
+ const layouts={pi4:['power','hdmi','hdmi','av'],pi5:['power','hdmi','hdmi'],pi400:['sd','hdmi','hdmi','power'],pi500:['sd','power','hdmi','hdmi'],other:['hdmi','hdmi']};
+ const layout=layouts[model.board]||layouts.other;
+ let body=''; let x=22; let port=0;
+ layout.forEach(kind=>{
+  if(kind==='power'){
+   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="26" width="26" height="12" rx="6"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+13)+'" y="52" text-anchor="middle">Power</text>';
+   x+=48;
+  }else if(kind==='sd'){
+   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="29" width="30" height="7" rx="2"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+15)+'" y="52" text-anchor="middle">microSD</text>';
+   x+=52;
+  }else if(kind==='av'){
+   body+='<circle class="hdmi-vis-usbc" cx="'+(x+8)+'" cy="32" r="8"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+8)+'" y="52" text-anchor="middle">AV</text>';
+   x+=36;
+  }else{
+   const p=model.ports[port++];
+   if(!p) return;
+   const cls='hdmi-vis-port is-'+p.state+(p.state==='connected'&&!p.preferred?' is-secondary':'');
+   body+='<path class="'+cls+'" d="M'+x+' 24h36v9l-5 7h-26l-5-7z"/>';
+   body+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="52" text-anchor="middle">'+p.label+'</text>';
+   x+=56;
+  }
  });
- if(model.board==='pi4'){
-  svg+='<circle class="hdmi-vis-usbc" cx="204" cy="32" r="8"/>';
-  svg+='<text class="hdmi-vis-label" x="204" y="52" text-anchor="middle">AV</text>';
- }
- return svg+'</svg>';
+ const width=x+2;
+ return '<svg viewBox="0 0 '+width+' 74" role="img" aria-label="'+model.text.replace(/"/g,'&quot;')+'"><rect class="hdmi-vis-board" x="4" y="4" width="'+(width-8)+'" height="30" rx="5"/>'+body+'</svg>';
 }
 function updateHdmiPortVisual(hp,resolution){
  const host=document.getElementById('hdmiPortVisual');

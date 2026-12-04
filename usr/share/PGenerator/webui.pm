@@ -11792,9 +11792,11 @@ sub webui_hdmi_port_board (@) {
  my $model=shift;
  $model="" if(!defined $model);
  $model=~s/\0//g;
- return "other" if($model =~ /Raspberry Pi (?:400|500)/);
- return "pi5" if($model =~ /Raspberry Pi 5|Compute Module 5/);
- return "pi4" if($model =~ /Raspberry Pi 4|Compute Module 4/);
+ return "pi400" if($model =~ /Raspberry Pi 400/);
+ return "pi500" if($model =~ /Raspberry Pi 500/);
+ return "other" if($model =~ /Compute Module/);
+ return "pi5" if($model =~ /Raspberry Pi 5/);
+ return "pi4" if($model =~ /Raspberry Pi 4/);
  return "other";
 }
 
