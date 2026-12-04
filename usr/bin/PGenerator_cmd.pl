@@ -192,16 +192,66 @@ sub pgen_system_quiet(@) {
   exit 127;
  }
  waitpid($pid,0);
+ # A child killed by a signal (a timeout, for one) has no exit status; report
+ # it as a failure instead of 0.
+ return 128+($? & 127) if($? & 127);
  return $? >> 8;
+}
+
+# True while this helper runs inside rcPGenerator.service, the boot unit that
+# is ordered before the network. A unit started from there with a plain
+# "systemctl restart" is itself ordered after the network, so the call can
+# only wait until something times out.
+my $pgen_in_rc_boot_cache;
+sub pgen_in_rc_boot_service(@) {
+ return $pgen_in_rc_boot_cache if(defined $pgen_in_rc_boot_cache);
+ $pgen_in_rc_boot_cache=0;
+ if(open(my $fh,"<","/proc/self/cgroup")) {
+  while(my $line=<$fh>) {
+   if($line=~m{(?:^|/)rcPGenerator\.service(?:/|\s|$)}) { $pgen_in_rc_boot_cache=1; last; }
+  }
+  close($fh);
+ }
+ return $pgen_in_rc_boot_cache;
+}
+
+# A real (not masked) systemd unit file for the service.
+sub pgen_systemd_unit_file(@) {
+ my $service=shift;
+ return 0 if(!defined $service || $service eq "");
+ my $unit=($service=~/\.service$/) ? $service : "$service.service";
+ foreach my $dir ("/etc/systemd/system","/lib/systemd/system","/usr/lib/systemd/system") {
+  my $file="$dir/$unit";
+  next if(!-e $file);
+  my $target=readlink($file);
+  return 0 if(defined $target && $target eq "/dev/null");
+  return 1;
+ }
+ return 0;
+}
+
+sub pgen_systemctl_action(@) {
+ my ($service,$verb)=@_;
+ my @args=();
+ # From the boot unit, queue the job and return: systemd runs it once its
+ # ordering allows.
+ push(@args,"--no-block") if(defined $verb && $verb=~/^(?:start|restart|reload)$/ && &pgen_in_rc_boot_service());
+ return &pgen_system_quiet($systemctl,@args,$verb,$service);
 }
 
 sub pgen_service_action(@) {
  my ($init,$service,$verb)=@_;
+ my $have_systemctl=(defined $systemctl && &pgen_cmd_exists($systemctl) && defined $service && $service ne "") ? 1 : 0;
+ # With a unit file the init script only forwards to systemctl, and cannot
+ # pass --no-block; call systemctl directly.
+ if($have_systemctl && &pgen_systemd_unit_file($service)) {
+  return &pgen_systemctl_action($service,$verb);
+ }
  if(defined $init && $init ne "" && -x $init) {
   return &pgen_system_quiet($init,$verb);
  }
- if(defined $systemctl && &pgen_cmd_exists($systemctl) && defined $service && $service ne "") {
-  return &pgen_system_quiet($systemctl,$verb,$service);
+ if($have_systemctl) {
+  return &pgen_systemctl_action($service,$verb);
  }
  if(defined $service_cmd && &pgen_cmd_exists($service_cmd) && defined $service && $service ne "") {
   return &pgen_system_quiet($service_cmd,$service,$verb);
@@ -301,7 +351,8 @@ sub ensure_wlan_client_ready(@) {
  &ensure_wifi_conf();
  # Honor the persisted radio-off intent: do NOT unblock here. This runs on every
  # status poll and would otherwise clobber a user's wifi_radio=0 toggle.
- &pgen_system_quiet($rfkill,"unblock","wifi") if(defined $rfkill && &pgen_cmd_exists($rfkill) && !&wifi_radio_user_disabled());
+ # Skip the call when the kernel already reports the radio unblocked.
+ &pgen_system_quiet($rfkill,"unblock","wifi") if(defined $rfkill && &pgen_cmd_exists($rfkill) && !&wifi_radio_user_disabled() && !&wifi_rfkill_soft_unblocked());
  &pgen_system_quiet($ip,"link","set",$interface,"up") if(defined $ip && &pgen_cmd_exists($ip));
  &pgen_service_action("","wpa_supplicant","start");
  if(defined $wpa_supplicant && &pgen_cmd_exists($wpa_supplicant) && !-S "$dir_wpa/$interface") {
@@ -582,13 +633,21 @@ sub update_hostapd_conf(@) {
  return "OK";
 }
 
+# One interface's DHCP block. The router and DNS options carry the
+# interface's tag: untagged, dnsmasq applies the last file it read to every
+# interface, and Wi-Fi AP clients were handed the Bluetooth PAN gateway.
+sub dnsmasq_dhcp_conf(@) {
+ my ($interface,$net)=@_;
+ return "interface=$interface\nbind-dynamic\ndhcp-range=$net.50,$net.150,255.255.255.0,12h\ndhcp-option=tag:$interface,3,$net.1\ndhcp-option=tag:$interface,6,$net.1\n";
+}
+
 sub configure_dnsmasq_ap(@) {
  my ($interface,$ap_net)=@_;
  return 1 if(!defined $dnsmasq_bin || !&pgen_cmd_exists($dnsmasq_bin));
  my $dir="/etc/dnsmasq.d";
  mkpath($dir) if(!-d $dir);
  my $conf="$dir/pgenerator-ap.conf";
- my $content="interface=$interface\nbind-dynamic\ndhcp-range=$ap_net.50,$ap_net.150,255.255.255.0,12h\ndhcp-option=3,$ap_net.1\ndhcp-option=6,$ap_net.1\n";
+ my $content=&dnsmasq_dhcp_conf($interface,$ap_net);
  if(open(my $fh,">",$conf)) {
   print $fh $content;
   close($fh);
@@ -845,6 +904,29 @@ sub wifi_rfkill_sysfs_node (@) {
   return "$base/$n" if($type eq "wlan");
  }
  return "";
+}
+
+# 1 when sysfs shows every wlan radio soft-unblocked; 0 when one is blocked
+# or the state cannot be read.
+sub wifi_rfkill_soft_unblocked (@) {
+ my $base="/sys/class/rfkill";
+ return 0 if(!-d $base);
+ opendir(my $dh,$base) or return 0;
+ my @nodes=grep { /^rfkill\d+$/ } readdir($dh);
+ closedir($dh);
+ my $seen=0;
+ foreach my $n (@nodes) {
+  my $type=&read_from_file("$base/$n/type");
+  $type="" if(!defined $type);
+  chomp($type);
+  next if($type ne "wlan");
+  my $soft=&read_from_file("$base/$n/soft");
+  $soft="" if(!defined $soft);
+  chomp($soft);
+  return 0 if($soft ne "0");
+  $seen=1;
+ }
+ return $seen;
 }
 
 sub wifi_radio (@) {
@@ -1792,7 +1874,7 @@ sub bt_restart_pan (@) {
    my $dir="/etc/dnsmasq.d";
    mkpath($dir) if(!-d $dir);
    if(open(my $fh,">","$dir/pgenerator-bt-pan.conf")) {
-    print $fh "interface=pan0\nbind-dynamic\ndhcp-range=$pan_net.50,$pan_net.150,255.255.255.0,12h\ndhcp-option=3,$pan_net.1\ndhcp-option=6,$pan_net.1\n";
+    print $fh &dnsmasq_dhcp_conf("pan0",$pan_net);
     close($fh);
    }
    &pgen_service_action("","dnsmasq","restart");

@@ -12271,7 +12271,7 @@ sub webui_create_logs_bundle (@) {
  push @out, "", "--- System Info ---";
  push @out, `uptime 2>/dev/null`; chomp($out[$#out]);
  push @out, `cat /proc/version 2>/dev/null`; chomp($out[$#out]);
- my $model=`cat /proc/device-tree/model 2>/dev/null`; chomp($model);
+ my $model=`cat /proc/device-tree/model 2>/dev/null`; $model=~s/\0//g; chomp($model);
  push @out, "Model: $model" if($model);
  my $mem=`grep -E 'MemTotal|MemAvailable' /proc/meminfo 2>/dev/null`; chomp($mem);
  push @out, $mem;

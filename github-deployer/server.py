@@ -132,7 +132,10 @@ def run(
         raise AppError(f"Command timed out after {timeout} seconds", HTTPStatus.GATEWAY_TIMEOUT) from exc
     if result.returncode:
         detail = (result.stderr or result.stdout).strip()
-        if "Permission denied" in detail:
+        # Only ssh's own refusal ("Permission denied (publickey,password).",
+        # exit 255) is a login failure; a remote command can print the same
+        # words for an unrelated reason.
+        if result.returncode == 255 and re.search(r"Permission denied \(.*\)\.", detail):
             detail = "SSH authentication failed"
         elif "Host key verification failed" in detail:
             # StrictHostKeyChecking=yes refusal (issue #51): show the operator
@@ -1078,7 +1081,7 @@ while [ "$i" -lt 45 ]; do
   i=$((i + 1))
 done
 echo "PGenerator did not answer /api/ping within 45 seconds" >&2
-tail -n 5 /tmp/PGenerator-restart.log 2>/dev/null >&2
+tail -n 5 /tmp/PGenerator-restart.log >&2 2>/dev/null
 exit 1
 """.strip()
     output = ssh(connection, command, timeout=70)
