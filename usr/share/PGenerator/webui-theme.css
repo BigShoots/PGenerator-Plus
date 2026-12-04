@@ -719,6 +719,7 @@ transition:all .2s;line-height:1.2;font-weight:500;-webkit-tap-highlight-color:t
    with Stop, and the operator's own images/videos as tiles. */
 .diag-intro{font-size:.68rem;color:var(--text2);margin-bottom:8px;line-height:1.45}
 .diag-now{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid transparent;border-radius:6px;background:#0d0d15;margin-bottom:6px;min-height:36px;box-sizing:border-box}
+.diag-now-global{margin-bottom:12px;flex:0 0 auto}
 .diag-now-dot{width:8px;height:8px;border-radius:50%;background:var(--text-disabled,#666675);flex:0 0 auto}
 .diag-now[data-state="showing"]{border-color:var(--accent)}
 .diag-now[data-state="showing"] .diag-now-dot{background:var(--green)}

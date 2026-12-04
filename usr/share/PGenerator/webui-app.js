@@ -1973,6 +1973,21 @@ function diagSetNow(label){
  now.dataset.state=label?'showing':'idle';
  if(name) name.textContent=label||'No diagnostic pattern';
  if(stop) stop.disabled=!label;
+ try{ diagSyncGlobalNow(); }catch(e){}
+}
+// The same bar at the top of every other desktop workspace, only while a
+// pattern is up. The Patterns workspace has the bar in its own card, and the
+// tablet page shows that card all the time.
+function diagSyncGlobalNow(){
+ const bar=document.getElementById('diagNowGlobal');
+ const now=document.getElementById('diagNow');
+ if(!bar||!now) return;
+ const showing=now.dataset.state==='showing';
+ const name=document.getElementById('diagNowName');
+ const text=document.getElementById('diagNowGlobalName');
+ if(text&&name) text.textContent=showing?name.textContent:'';
+ const elsewhere=document.body.classList.contains('layout-desktop')&&typeof pgDesktopWorkspace!=='undefined'&&pgDesktopWorkspace!=='patterns';
+ bar.style.display=(showing&&elsewhere)?'':'none';
 }
 function diagTileLabel(btn){
  if(!btn||!btn.querySelector) return '';
@@ -3820,6 +3835,7 @@ function pgPanelBelongsToActiveWorkspace(panel){
  return available&&((workspace===pgDesktopWorkspace)||!!globalPanel);
 }
 function pgSyncDesktopPanels(){
+ try{ diagSyncGlobalNow(); }catch(e){}
  // Tablet order is the DOM order the operator drags into place. Writing the
  // desktop order here too reshuffled the phone layout on every automation
  // poll, and each viewport resize cleared it again.
