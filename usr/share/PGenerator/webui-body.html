@@ -1949,10 +1949,11 @@ __PG_AUTOMATION_CARD__
   <div id="updateContent">
    <div class="info-grid">
     <div class="info-item"><div class="label">Current</div><div class="value" id="updateCurrent">-</div></div>
-    <div class="info-item"><div class="label">Latest</div><div class="value" id="updateLatest">-</div></div>
+    <div class="info-item update-latest-item"><div class="label">Latest</div><div class="update-latest-row"><div class="value" id="updateLatest">-</div><span class="meter-help-tip" id="updateNotesTip" role="button" tabindex="0" aria-label="Release notes" aria-expanded="false" aria-controls="updateChangelog" style="display:none" onclick="toggleUpdateNotes(event)" onkeydown="if(event.key==='Enter'||event.key===' '){toggleUpdateNotes(event);}else if(event.key==='Escape'){closeUpdateNotes();}">?</span></div>
+     <div id="updateChangelog" class="update-notes-pop" role="tooltip"><div id="updateChangelogText"></div><a id="updateChangelogLink" target="_blank" rel="noopener" style="display:none">Full release notes</a></div>
+    </div>
     <div class="info-item"><div class="label">Published</div><div class="value" id="updatePublished">-</div></div>
    </div>
-   <div id="updateChangelog" style="margin-top:8px;font-size:.75rem;color:var(--text2);max-height:80px;overflow-y:auto"></div>
    <div class="field" style="margin-top:10px;max-width:520px">
     <label for="otaRepo">Update Source Repo</label>
     <input type="text" id="otaRepo" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off" spellcheck="false"
@@ -1963,16 +1964,23 @@ __PG_AUTOMATION_CARD__
     <button class="btn btn-sm btn-secondary" onclick="checkUpdate()">Check for Updates</button>
     <button class="btn btn-sm btn-success" id="saveOtaRepoBtn" onclick="saveOtaRepo()">Save Repo</button>
     <button class="btn btn-sm btn-success" id="applyUpdateBtn" style="display:none" onclick="applyUpdate()">Install Update</button>
-    <button class="btn btn-sm btn-secondary" id="submitLogsBtn" onclick="submitLogs()" title="Download a diagnostic log bundle">&#128230; Submit Logs</button>
-    <button class="btn btn-sm btn-secondary" id="exportSystemSettingsBtn" onclick="exportSystemSettings()" title="Download PGenerator+ settings, profiles, calibration history and custom diagnostic media">Export System Settings</button>
-    <button class="btn btn-sm btn-secondary" id="importSystemSettingsBtn" onclick="selectSystemSettingsImport()" title="Restore PGenerator+ settings, profiles, calibration history and custom diagnostic media">Import System Settings</button>
-    <button class="btn btn-sm btn-secondary" id="usbExportSystemSettingsBtn" onclick="usbExportSystemSettings()" title="Write a backup to a blank USB drive, or refresh one this button wrote. A drive holding any other files is left untouched. A re-flashed device restores it automatically on first boot.">Backup to USB</button>
-    <input type="file" id="systemSettingsImportFile" aria-label="Import system settings backup" accept=".pgbackup,application/gzip" style="display:none" onchange="importSystemSettingsFile(this.files&&this.files[0])">
    </div>
    <div id="updateStatus" style="margin-top:6px;font-size:.7rem;color:var(--text2)"></div>
-   <div id="systemBackupStatus" style="margin-top:6px;font-size:.7rem;color:var(--text2)"></div>
-   <div style="margin-top:6px;font-size:.7rem;color:var(--text2)">System exports include PGenerator+ configuration, custom series, custom meter and ICC profiles, calibration history, LUTs, Dolby Vision configurations, reports, and user-added diagnostic images and videos. Built-in media, caches, logs, hardware identity, and Companion pairing data are excluded.</div>
   </div>
+ </div>
+
+ <!-- Backup and logs -->
+ <div class="card span2" data-widget="backup" data-desktop-workspace="system" data-desktop-order="40" draggable="true" id="backupCard">
+  <h2><span class="drag-handle">&#9776;</span>Backup &amp; Logs</h2>
+  <div class="btn-row">
+   <button class="btn btn-sm btn-secondary" id="submitLogsBtn" onclick="submitLogs()" title="Download a diagnostic log bundle">&#128230; Submit Logs</button>
+   <button class="btn btn-sm btn-secondary" id="exportSystemSettingsBtn" onclick="exportSystemSettings()" title="Download PGenerator+ settings, profiles, calibration history and custom diagnostic media">Export System Settings</button>
+   <button class="btn btn-sm btn-secondary" id="importSystemSettingsBtn" onclick="selectSystemSettingsImport()" title="Restore PGenerator+ settings, profiles, calibration history and custom diagnostic media">Import System Settings</button>
+   <button class="btn btn-sm btn-secondary" id="usbExportSystemSettingsBtn" onclick="usbExportSystemSettings()" title="Write a backup to a blank USB drive, or refresh one this button wrote. A drive holding any other files is left untouched. A re-flashed device restores it automatically on first boot.">Backup to USB</button>
+   <input type="file" id="systemSettingsImportFile" aria-label="Import system settings backup" accept=".pgbackup,application/gzip" style="display:none" onchange="importSystemSettingsFile(this.files&&this.files[0])">
+  </div>
+  <div id="systemBackupStatus" style="margin-top:6px;font-size:.7rem;color:var(--text2)"></div>
+  <div style="margin-top:6px;font-size:.7rem;color:var(--text2)">System exports include PGenerator+ configuration, custom series, custom meter and ICC profiles, calibration history, LUTs, Dolby Vision configurations, reports, and user-added diagnostic images and videos. Built-in media, caches, logs, hardware identity, and Companion pairing data are excluded.</div>
  </div>
 
 </div>

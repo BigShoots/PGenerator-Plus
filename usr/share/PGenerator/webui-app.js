@@ -4375,6 +4375,11 @@ async function loadInfoframes(){
    // draggable. Put that newly introduced widget at the default end once;
    // the next drag save includes it and preserves the operator's placement.
    if((uiSettings&&order.indexOf('ui_settings')<0)||(session&&order.indexOf('session')<0)) placeBottomPair();
+   // Backup & Logs was split out of Software Update. An order saved before
+   // then does not list it, which would leave it ahead of every listed card;
+   // put it straight after Software Update, where its buttons used to be.
+   const backup=document.getElementById('backupCard');
+   if(backup&&backup.parentNode===dash&&order.indexOf('backup')<0) dash.insertBefore(backup,(update&&update.parentNode===dash)?update.nextSibling:end);
   }catch(e){}
  }
  function clearDragState(){
@@ -4517,9 +4522,7 @@ async function checkUpdate(){
  document.getElementById('updateCurrent').textContent='v'+r.current;
  document.getElementById('updateLatest').textContent='v'+r.latest;
  document.getElementById('updatePublished').textContent=r.published?r.published.split('T')[0]:'-';
- if(r.changelog){
-  document.getElementById('updateChangelog').textContent=r.changelog;
- }
+ setUpdateNotes(r.changelog,r.repo,r.latest);
  if(r.update_available){
   document.getElementById('applyUpdateBtn').style.display='';
   document.getElementById('updateBtn').style.display='';
@@ -4532,6 +4535,48 @@ async function checkUpdate(){
  }
 }
 let _updateChecked=false;
+// Release notes arrive as the first 2000 characters of the release's Markdown.
+// Shown as plain text: heading, emphasis and quote marks are dropped.
+function updateNotesPlainText(md){
+ let t=String(md||'').replace(/\r/g,'');
+ const cut=t.length>=2000;
+ t=t.split('\n').filter(l=>!/^\s*OTA-Family:/i.test(l)).map(l=>l.replace(/^\s*(?:>\s?)+/,'').replace(/^#{1,6}\s*/,'').replace(/\*\*(.+?)\*\*/g,'$1').replace(/`([^`]*)`/g,'$1').replace(/^(\s*)[-*]\s+/,'$1\u2022 ')).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+ if(cut&&t) t=t.replace(/\s+\S*$/,'')+' \u2026';
+ return t;
+}
+function setUpdateNotes(changelog,repo,latest){
+ const pop=document.getElementById('updateChangelog');
+ const tip=document.getElementById('updateNotesTip');
+ if(!pop||!tip) return;
+ const text=updateNotesPlainText(changelog);
+ document.getElementById('updateChangelogText').textContent=text;
+ const link=document.getElementById('updateChangelogLink');
+ const ok=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repo||''))&&/^[0-9A-Za-z.+-]+$/.test(String(latest||''));
+ if(ok) link.href='https://github.com/'+repo+'/releases/tag/v'+latest;
+ link.style.display=(ok&&text)?'':'none';
+ pop.classList.toggle('has-notes',!!text);
+ tip.style.display=text?'':'none';
+ if(!text) closeUpdateNotes();
+}
+function closeUpdateNotes(){
+ const pop=document.getElementById('updateChangelog');
+ const tip=document.getElementById('updateNotesTip');
+ if(pop) pop.classList.remove('is-open');
+ if(tip) tip.setAttribute('aria-expanded','false');
+}
+function toggleUpdateNotes(ev){
+ if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+ const pop=document.getElementById('updateChangelog');
+ const tip=document.getElementById('updateNotesTip');
+ if(!pop||!tip) return;
+ const open=!pop.classList.contains('is-open');
+ pop.classList.toggle('is-open',open);
+ tip.setAttribute('aria-expanded',open?'true':'false');
+}
+document.addEventListener('click',ev=>{
+ const pop=document.getElementById('updateChangelog');
+ if(pop&&pop.classList.contains('is-open')&&!pop.contains(ev.target)) closeUpdateNotes();
+});
 function showUpdateCard(){
  document.getElementById('updateCard').style.display='';
  if(document.body.classList.contains('layout-desktop')) pgSelectDesktopWorkspace('system');
