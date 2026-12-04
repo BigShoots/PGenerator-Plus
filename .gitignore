@@ -59,3 +59,7 @@ tools-testing/
 
 # Test suite stays local only
 /t/
+
+# Local working notes: only README files are published
+/AGENTS.md
+/TESTING.md
