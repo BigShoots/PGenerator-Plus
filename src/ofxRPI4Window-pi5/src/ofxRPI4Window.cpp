@@ -1434,15 +1434,62 @@ bool ofxRPI4Window::InitDRM()
     drmModeEncoder* encoder = NULL;
     drmModeFreeCrtc(crtc);
     
+    uint32_t pickedCrtcId = 0;
     if (connector->encoder_id)
     {
         encoder = drmModeGetEncoder(device, connector->encoder_id);
 		ofLog() << "DRM: Using ENCODER_ID: " << connector->encoder_id;
+        if (encoder != NULL)
+            pickedCrtcId = encoder->crtc_id;
 
     }
+
+    /* Nothing drives the connector: connector->encoder_id (or the encoder's
+     * crtc_id) is 0 when no client left the output lit, e.g. the kernel
+     * console lost the display while the TV was off and the previous
+     * renderer has since exited. The renderer used to stop here with
+     * "Unable to get encoder" until the next reboot. Pick an encoder the
+     * connector supports and a CRTC that encoder can drive and no other
+     * encoder is using; the first atomic commit does the modeset. */
+    if (pickedCrtcId == 0)
+    {
+        for (int e = 0; e < connector->count_encoders && pickedCrtcId == 0; e++)
+        {
+            drmModeEncoder* candidate = drmModeGetEncoder(device, connector->encoders[e]);
+            if (candidate == NULL)
+                continue;
+            for (int c = 0; c < resources->count_crtcs && pickedCrtcId == 0; c++)
+            {
+                if (!(candidate->possible_crtcs & (1u << c)))
+                    continue;
+                bool busy = false;
+                for (int o = 0; o < resources->count_encoders; o++)
+                {
+                    drmModeEncoder* other = drmModeGetEncoder(device, resources->encoders[o]);
+                    if (other == NULL)
+                        continue;
+                    if (other->encoder_id != candidate->encoder_id && other->crtc_id == resources->crtcs[c])
+                        busy = true;
+                    drmModeFreeEncoder(other);
+                }
+                if (!busy)
+                    pickedCrtcId = resources->crtcs[c];
+            }
+            if (pickedCrtcId != 0)
+            {
+                if (encoder != NULL)
+                    drmModeFreeEncoder(encoder);
+                encoder = candidate;
+                ofLog() << "DRM: connector had no active CRTC; using ENCODER_ID: " << encoder->encoder_id << " CRTC_ID: " << pickedCrtcId;
+            }
+            else
+            {
+                drmModeFreeEncoder(candidate);
+            }
+        }
+    }
     
-    
-    if (encoder == NULL)
+    if (encoder == NULL || pickedCrtcId == 0)
     {
         ofLogError() << "DRM: Unable to get encoder";
         
@@ -1452,7 +1499,7 @@ bool ofxRPI4Window::InitDRM()
 
 
 		
-        crtc = drmModeGetCrtc(device, encoder->crtc_id);
+        crtc = drmModeGetCrtc(device, pickedCrtcId);
 		for (int i = 0; i < resources->count_crtcs; i++) {
 			if (resources->crtcs[i] == crtc->crtc_id) {
 				crtc_index = i;
