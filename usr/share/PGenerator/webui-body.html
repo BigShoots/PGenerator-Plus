@@ -1956,13 +1956,15 @@ __PG_AUTOMATION_CARD__
    </div>
    <div class="field" style="margin-top:10px;max-width:520px">
     <label for="otaRepo">Update Source Repo</label>
-    <input type="text" id="otaRepo" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off" spellcheck="false"
-     title="GitHub repo used for OTA updates and new release notifications. Leave as default to track official releases. Clear to restore the default.">
+    <div style="display:flex;gap:8px;align-items:center">
+     <input type="text" id="otaRepo" style="flex:1;min-width:0" placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off" spellcheck="false"
+      title="GitHub repo used for OTA updates and new release notifications. Leave as default to track official releases. Clear to restore the default.">
+     <button class="btn btn-sm btn-success" id="saveOtaRepoBtn" onclick="saveOtaRepo()" title="Save the update source repo">Save</button>
+    </div>
     <div style="margin-top:4px;font-size:.68rem;color:var(--text2)" id="otaRepoNote">Checking update source…</div>
    </div>
    <div class="btn-row" style="margin-top:10px">
     <button class="btn btn-sm btn-secondary" onclick="checkUpdate()">Check for Updates</button>
-    <button class="btn btn-sm btn-success" id="saveOtaRepoBtn" onclick="saveOtaRepo()">Save Repo</button>
     <button class="btn btn-sm btn-success" id="applyUpdateBtn" style="display:none" onclick="applyUpdate()">Install Update</button>
    </div>
    <div id="updateStatus" style="margin-top:6px;font-size:.7rem;color:var(--text2)"></div>
