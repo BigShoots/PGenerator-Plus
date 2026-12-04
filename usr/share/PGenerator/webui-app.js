@@ -1749,28 +1749,28 @@ function hdmiPortVisualSvg(model){
  let body=''; let x=22; let port=0;
  layout.forEach(kind=>{
   if(kind==='power'){
-   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="26" width="26" height="12" rx="6"/>';
-   body+='<text class="hdmi-vis-label" x="'+(x+13)+'" y="52" text-anchor="middle">Power</text>';
+   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="20" width="26" height="12" rx="6"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+13)+'" y="62" text-anchor="middle">Power</text>';
    x+=48;
   }else if(kind==='sd'){
-   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="29" width="30" height="7" rx="2"/>';
-   body+='<text class="hdmi-vis-label" x="'+(x+15)+'" y="52" text-anchor="middle">microSD</text>';
+   body+='<rect class="hdmi-vis-usbc" x="'+x+'" y="23" width="30" height="7" rx="2"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+15)+'" y="62" text-anchor="middle">microSD</text>';
    x+=52;
   }else if(kind==='av'){
-   body+='<circle class="hdmi-vis-usbc" cx="'+(x+8)+'" cy="32" r="8"/>';
-   body+='<text class="hdmi-vis-label" x="'+(x+8)+'" y="52" text-anchor="middle">AV</text>';
+   body+='<circle class="hdmi-vis-usbc" cx="'+(x+8)+'" cy="26" r="8"/>';
+   body+='<text class="hdmi-vis-label" x="'+(x+8)+'" y="62" text-anchor="middle">AV</text>';
    x+=36;
   }else{
    const p=model.ports[port++];
    if(!p) return;
    const cls='hdmi-vis-port is-'+p.state+(p.state==='connected'&&!p.preferred?' is-secondary':'');
-   body+='<path class="'+cls+'" d="M'+x+' 24h36v9l-5 7h-26l-5-7z"/>';
-   body+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="52" text-anchor="middle">'+p.label+'</text>';
+   body+='<path class="'+cls+'" d="M'+x+' 18h36v9l-5 7h-26l-5-7z"/>';
+   body+='<text class="hdmi-vis-label'+(p.state==='connected'?' is-on':'')+'" x="'+(x+18)+'" y="62" text-anchor="middle">'+p.label+'</text>';
    x+=56;
   }
  });
  const width=x+2;
- return '<svg viewBox="0 0 '+width+' 74" role="img" aria-label="'+model.text.replace(/"/g,'&quot;')+'"><rect class="hdmi-vis-board" x="4" y="4" width="'+(width-8)+'" height="30" rx="5"/>'+body+'</svg>';
+ return '<svg viewBox="0 0 '+width+' 68" role="img" aria-label="'+model.text.replace(/"/g,'&quot;')+'"><rect class="hdmi-vis-board" x="4" y="4" width="'+(width-8)+'" height="44" rx="5"/>'+body+'</svg>';
 }
 function updateHdmiPortVisual(hp,resolution){
  const host=document.getElementById('hdmiPortVisual');
