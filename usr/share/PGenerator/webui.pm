@@ -14804,15 +14804,28 @@ sub webui_pattern_pq_image_byte (@) {
  return int($pq*255+0.5);
 }
 
-# HDR10 bar levels for White Clipping, in nits. Each bar is drawn inside a
-# block of peak white (10000 nits), which is how HDR clipping patterns are
-# usually built: a bar the display still resolves is darker than its block, and
-# a bar at or above the clip point merges into it. The steps are 100 nits wide
-# from 100 to 1500 nits, the range where consumer panels and projectors run
-# out, and wider above it up to the 4000-nit and 10000-nit mastering levels.
-# Returns [code, nits] pairs.
+# HDR10 bar levels for White Clipping, in nits. The bars sit on a field of
+# peak white (10000 nits), which is how HDR clipping patterns are usually
+# built: a bar the display still resolves is darker than the field, and a bar
+# at or above the clip point merges into it. The steps are 50 nits wide from
+# 100 to 1500 nits, the range where consumer panels and projectors run out, and
+# wider above it up to 9000. A level whose 8-bit PQ code is the same as the
+# one before it is left out (the rounder of the two labels is kept). Returns
+# [code, nits] pairs.
 sub webui_pattern_white_clipping_pq_levels (@) {
- return map { [&webui_pattern_pq_image_byte($_),$_] } (100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500,1750,2000,2500,3000,3500,4000,5000,6000,8000);
+ my @levels;
+ my $last=-1;
+ foreach my $nits ((map { $_*50 } 2..30),1625,1750,1875,2000,2250,2500,2750,3000,3250,3500,3750,4000,4500,5000,5500,6000,7000,8000,9000) {
+  my $code=&webui_pattern_pq_image_byte($nits);
+  if($code <= $last) {
+   # Two levels share a code: keep the rounder label.
+   $levels[-1][1]=$nits if(@levels && $nits % 100 == 0 && $levels[-1][1] % 100 != 0);
+   next;
+  }
+  push(@levels,[$code,$nits]);
+  $last=$code;
+ }
+ return @levels;
 }
 
 sub webui_pattern_render_white_clipping (@) {
@@ -14861,12 +14874,10 @@ sub webui_pattern_render_white_clipping (@) {
  return &webui_pattern_image_save($image,$file);
 }
 
-# HDR10 White Clipping: three rows of peak-white blocks on black, each holding a
-# bar at the level printed under it. The highest-numbered bar that can still
-# be told from its block is where the display stops resolving highlights. The
-# blocks are kept small so the lit area stays near a 10 % window and an OLED's
-# brightness limiter does not dim the pattern. Labels stay at a fixed mid grey
-# so they read without being highlights themselves.
+# HDR10 White Clipping: rows of bars on a peak-white (10000 nits) field, each
+# bar at the level printed under it in black. The highest-numbered bar that
+# can still be told from the field is where the display stops resolving
+# highlights.
 sub webui_pattern_render_white_clipping_pq (@) {
  my $file=shift;
  my $w=int(shift);
@@ -14874,29 +14885,27 @@ sub webui_pattern_render_white_clipping_pq (@) {
  my $max_luma=shift;
  my @levels=&webui_pattern_white_clipping_pq_levels($max_luma);
  return 0 if(!@levels);
- my $image=&webui_pattern_image_new($w,$h,0,0,0);
  my $peak=&webui_pattern_pq_image_byte(10000);
- my $label_grey=&webui_pattern_pq_image_byte(100);
+ my $black=&webui_pattern_pq_image_byte(0);
+ my $image=&webui_pattern_image_new($w,$h,0,0,0);
+ &webui_pattern_image_rect($image,0,0,$w-1,$h-1,$peak,$peak,$peak);
  my $scale=&webui_pattern_label_scale($h);
- my $columns=8;
+ my $columns=12;
  my $rows=int((scalar(@levels)+$columns-1)/$columns);
- my $pitch=int($w*0.11);
- my $block_w=int($w*0.055);
- my $block_h=int($h*0.12);
- my $inset_x=int($block_w*0.27);
- my $inset_y=int($block_h*0.16);
- my $row_pitch=int($h*($rows > 2 ? 0.27 : 0.36));
- my $left=int(($w-$columns*$pitch)/2);
- my $top=int(($h-(($rows-1)*$row_pitch+$block_h+int($h*0.07)))/2);
+ my $left=int($w*0.05);
+ my $top=int($h*0.06);
+ my $slot_w=int(($w-2*$left)/$columns);
+ my $row_h=int(($h-2*$top)/$rows);
+ my $bar_w=int($slot_w*0.62);
+ my $bar_h=int($row_h*0.62);
  for(my $i=0;$i<scalar(@levels);$i++) {
   my ($v,$nits)=@{$levels[$i]};
-  my $slot_x1=$left+($i % $columns)*$pitch;
-  my $slot_x2=$slot_x1+$pitch-1;
-  my $x1=$slot_x1+int(($pitch-$block_w)/2);
-  my $y1=$top+int($i/$columns)*$row_pitch;
-  &webui_pattern_image_rect($image,$x1,$y1,$x1+$block_w-1,$y1+$block_h-1,$peak,$peak,$peak);
-  &webui_pattern_image_rect($image,$x1+$inset_x,$y1+$inset_y,$x1+$block_w-1-$inset_x,$y1+$block_h-1-$inset_y,$v,$v,$v);
-  &webui_pattern_image_text_center($image,"$nits",$slot_x1,$slot_x2,$y1+$block_h+int($h*0.03),$scale,$label_grey,$label_grey,$label_grey);
+  my $slot_x1=$left+($i % $columns)*$slot_w;
+  my $slot_x2=$slot_x1+$slot_w-1;
+  my $x1=$slot_x1+int(($slot_w-$bar_w)/2);
+  my $y1=$top+int($i/$columns)*$row_h+int($row_h*0.06);
+  &webui_pattern_image_rect($image,$x1,$y1,$x1+$bar_w-1,$y1+$bar_h-1,$v,$v,$v);
+  &webui_pattern_image_text_center($image,"$nits",$slot_x1,$slot_x2,$y1+$bar_h+int($row_h*0.07),$scale,$black,$black,$black);
  }
  return &webui_pattern_image_save($image,$file);
 }
