@@ -14808,11 +14808,11 @@ sub webui_pattern_pq_image_byte (@) {
 # block of peak white (10000 nits), which is how HDR clipping patterns are
 # usually built: a bar the display still resolves is darker than its block, and
 # a bar at or above the clip point merges into it. The steps are 100 nits wide
-# through the range where consumer panels and projectors run out, and wider
-# above it up to the 4000-nit and 10000-nit mastering levels. Returns
-# [code, nits] pairs.
+# from 100 to 1500 nits, the range where consumer panels and projectors run
+# out, and wider above it up to the 4000-nit and 10000-nit mastering levels.
+# Returns [code, nits] pairs.
 sub webui_pattern_white_clipping_pq_levels (@) {
- return map { [&webui_pattern_pq_image_byte($_),$_] } (200,300,400,500,600,700,800,900,1000,1200,1500,2000,3000,4000,6000,8000);
+ return map { [&webui_pattern_pq_image_byte($_),$_] } (100,200,300,400,500,600,700,800,900,1000,1100,1200,1300,1400,1500,1750,2000,2500,3000,3500,4000,5000,6000,8000);
 }
 
 sub webui_pattern_render_white_clipping (@) {
@@ -14861,7 +14861,7 @@ sub webui_pattern_render_white_clipping (@) {
  return &webui_pattern_image_save($image,$file);
 }
 
-# HDR10 White Clipping: two rows of peak-white blocks on black, each holding a
+# HDR10 White Clipping: three rows of peak-white blocks on black, each holding a
 # bar at the level printed under it. The highest-numbered bar that can still
 # be told from its block is where the display stops resolving highlights. The
 # blocks are kept small so the lit area stays near a 10 % window and an OLED's
@@ -14881,11 +14881,11 @@ sub webui_pattern_render_white_clipping_pq (@) {
  my $columns=8;
  my $rows=int((scalar(@levels)+$columns-1)/$columns);
  my $pitch=int($w*0.11);
- my $block_w=int($w*0.062);
- my $block_h=int($h*0.14);
+ my $block_w=int($w*0.055);
+ my $block_h=int($h*0.12);
  my $inset_x=int($block_w*0.27);
  my $inset_y=int($block_h*0.16);
- my $row_pitch=int($h*0.36);
+ my $row_pitch=int($h*($rows > 2 ? 0.27 : 0.36));
  my $left=int(($w-$columns*$pitch)/2);
  my $top=int(($h-(($rows-1)*$row_pitch+$block_h+int($h*0.07)))/2);
  for(my $i=0;$i<scalar(@levels);$i++) {
@@ -14947,12 +14947,60 @@ sub webui_pattern_render_apl_clipping (@) {
  return &webui_pattern_image_save($image,$file);
 }
 
+# HDR10 bar levels for Black Clipping: thirteen steps just above black
+# that an 8-bit image can hold, which are 10-bit codes 68 to 160 on a
+# limited-range link (64 is black), about 0.0006 to 0.4 nits, closest together at the bottom. Returns
+# [byte, label] pairs; the label is the 10-bit code on the wire.
+sub webui_pattern_black_clipping_pq_levels (@) {
+ my $limited=($webui_pattern_image_source_range eq "LIMITED") ? 1 : 0;
+ return map { $limited ? [16+$_,64+4*$_] : [int($_*255/219+0.5),int($_*1023/219+0.5)] } (1,2,3,4,5,6,8,10,12,14,16,20,24);
+}
+
+# HDR10 Black Clipping. The SDR bars are 8-bit levels 2 to 25; scaled to a PQ
+# peak they all landed at or below video black, so the plate was plain black.
+# These bars are PQ steps just above black instead, labelled with their 10-bit
+# code. Every bar should be visible, the lowest ones only just. Labels and the
+# frame stay dim so they do not lift the picture.
+sub webui_pattern_render_black_clipping_pq (@) {
+ my $file=shift;
+ my $w=int(shift);
+ my $h=int(shift);
+ my @levels=&webui_pattern_black_clipping_pq_levels();
+ my $image=&webui_pattern_image_new($w,$h,0,0,0);
+ my $panel_x=int($w*0.06);
+ my $panel_y=int($h*0.18);
+ my $panel_w=$w-$panel_x*2;
+ my $panel_h=int($h*0.48);
+ my $footer_y=$panel_y+$panel_h+int($h*0.05);
+ my $footer_h=int($h*0.11);
+ my $gap=int($panel_w/(scalar(@levels)*10));
+ my $scale=&webui_pattern_label_scale($h);
+ my $bar_y1=$panel_y+int($panel_h*0.08);
+ my $bar_y2=$panel_y+$panel_h-int($panel_h*0.08)-1;
+ my $label_grey=&webui_pattern_pq_image_byte(20);
+ $gap=2 if($gap < 2);
+ for(my $i=0;$i<scalar(@levels);$i++) {
+  my $slot_x1=$panel_x+int($i*$panel_w/scalar(@levels));
+  my $slot_x2=$panel_x+int((($i+1)*$panel_w)/scalar(@levels))-1;
+  $slot_x2=$panel_x+$panel_w-1 if($i == scalar(@levels)-1);
+  my $x1=$slot_x1+$gap;
+  my $x2=$slot_x2-$gap;
+  my ($v,$label)=@{$levels[$i]};
+  $x1=$slot_x1 if($x1 > $x2);
+  $x2=$slot_x2 if($x2 < $x1);
+  &webui_pattern_image_rect($image,$x1,$bar_y1,$x2,$bar_y2,$v,$v,$v);
+  &webui_pattern_image_text_center($image,"$label",$slot_x1,$slot_x2,$footer_y+int(($footer_h-5*$scale)/2),$scale,$label_grey,$label_grey,$label_grey);
+ }
+ return &webui_pattern_image_save($image,$file);
+}
+
 sub webui_pattern_render_black_clipping (@) {
  my $file=shift;
  my $w=int(shift);
  my $h=int(shift);
  my $signal_mode=shift;
  my $max_luma=shift;
+ return &webui_pattern_render_black_clipping_pq($file,$w,$h) if(lc($signal_mode || "") eq "hdr10");
  my $image=&webui_pattern_image_new($w,$h,0,0,0);
  my @levels=(2,4,6,8,10,12,14,16,18,20,22,24,25);
  my @labels=@levels;
