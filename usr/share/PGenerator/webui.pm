@@ -14555,6 +14555,11 @@ sub webui_pattern_legacy_byte (@) {
 }
 
 our $webui_pattern_image_source_range="FULL";
+# Whether the link carries limited-range codes (black 64, white 940 at 10
+# bits). That is every YCbCr output and limited-range RGB; only full-range RGB
+# does not. It is separate from the source range above: a YCbCr output takes a
+# full-range image and the renderer converts it.
+our $webui_pattern_image_wire_limited=1;
 
 sub webui_pattern_image_source_byte (@) {
  my $value=int(shift);
@@ -14956,13 +14961,19 @@ sub webui_pattern_render_apl_clipping (@) {
  return &webui_pattern_image_save($image,$file);
 }
 
-# HDR10 bar levels for Black Clipping: thirteen steps just above black
-# that an 8-bit image can hold, which are 10-bit codes 68 to 160 on a
-# limited-range link (64 is black), about 0.0006 to 0.4 nits, closest together at the bottom. Returns
-# [byte, label] pairs; the label is the 10-bit code on the wire.
+# HDR10 bar levels for Black Clipping: thirteen steps just above black that an
+# 8-bit image can hold, closest together at the bottom, about 0.0006 to 0.4
+# nits. Returns [byte, label] pairs. The byte is in the range the image is
+# authored in; the label is the 10-bit code the bar has on the wire, which is
+# 68 to 160 on a limited-range link (64 is black) and 5 to 112 on full-range
+# RGB (0 is black).
 sub webui_pattern_black_clipping_pq_levels (@) {
- my $limited=($webui_pattern_image_source_range eq "LIMITED") ? 1 : 0;
- return map { $limited ? [16+$_,64+4*$_] : [int($_*255/219+0.5),int($_*1023/219+0.5)] } (1,2,3,4,5,6,8,10,12,14,16,20,24);
+ my $limited_source=($webui_pattern_image_source_range eq "LIMITED") ? 1 : 0;
+ return map {
+  my $byte=$limited_source ? 16+$_ : int($_*255/219+0.5);
+  my $full=$limited_source ? ($byte-16)*255/219 : $byte;
+  [$byte,$webui_pattern_image_wire_limited ? int(64+$full*876/255+0.5) : int($full*1023/255+0.5)];
+ } (1,2,3,4,5,6,8,10,12,14,16,20,24);
 }
 
 # HDR10 Black Clipping. The SDR bars are 8-bit levels 2 to 25; scaled to a PQ
@@ -15361,6 +15372,7 @@ sub webui_pattern (@) {
 	 # components; transport_signal_range remains the wire setting.
 	 my $source_range=($signal_mode eq "dv" || int($pattern_signal_range || 0) == 1) ? "LIMITED" : "FULL";
 	 local $webui_pattern_image_source_range=($pattern_color_format == 0) ? $source_range : "FULL";
+	 local $webui_pattern_image_wire_limited=($pattern_color_format != 0 || $source_range eq "LIMITED") ? 1 : 0;
 	 my $w=$w_s || 1920; my $h=$h_s || 1080;
  my $pat=""; my $img=&webui_pattern_diag_image_file($name); my $pat_bits=&webui_pattern_effective_bits("",$signal_mode);
  my ($idle_card_shown,$idle_card_file,$idle_card_image);
