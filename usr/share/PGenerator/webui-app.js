@@ -16,6 +16,15 @@ let toastHideTimer=0;
 function toast(msg,err){
  const t=document.getElementById('toast');
  if(!t)return;
+ // A message must stay readable over any dialog. The toast sits above every
+ // overlay (their backdrops blur and dim whatever is beneath them), and it is
+ // kept directly on the page body so no dimmed or filtered container holds it
+ // in a lower layer.
+ // A native modal dialog is drawn in the browser's top layer, above any
+ // z-index; while one is open the toast has to live inside it.
+ let host=document.body;
+ try{ const dialogs=document.querySelectorAll('dialog:modal'); if(dialogs.length) host=dialogs[dialogs.length-1]; }catch(e){}
+ if(host&&t.parentElement!==host) host.appendChild(t);
  if(toastHideTimer)clearTimeout(toastHideTimer);
  t.textContent=msg;t.className='toast'+(err?' error':'')+' show';
  // Success messages stay visible for 8 seconds; warnings and errors get 12.

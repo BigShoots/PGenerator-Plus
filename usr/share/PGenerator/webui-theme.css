@@ -590,7 +590,7 @@ font-weight:600;transition:all .2s;display:flex;align-items:center;gap:4px;white
 .chart-expand-btn svg{display:block;width:15px;height:15px;pointer-events:none}
 .toast{position:fixed;bottom:20px;right:20px;background:var(--green);color:#fff;
 padding:10px 16px;border-radius:6px;font-size:.85rem;opacity:0;transform:translateY(20px);
-transition:all .3s;z-index:999;pointer-events:none}
+transition:all .3s;z-index:2147483000;pointer-events:none}
 .toast.show{opacity:1;transform:translateY(0)}
 .toast.error{background:var(--red)}
 /* Apply Settings modal: full-screen mask with a small centered card.
