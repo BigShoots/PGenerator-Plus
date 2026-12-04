@@ -5386,7 +5386,7 @@ function meterAutoCalSetupOverlayActive(){
  if(meterFullAutoCalConfirmOverlayActive()) return true;
  const phase=String(meterAutoCalPhase||'');
  if(phase==='running'||phase==='complete'||phase==='error') return false;
- return !!(meterAutoCalPendingConfig||meterAutoCalResetInProgress||meterAutoCalLuminanceSetupActive||phase==='options'||phase==='disclaimer'||phase==='preflight'||phase==='luminance'||phase==='confirm'||phase==='usecase'||phase==='gammatarget');
+ return !!(meterAutoCalPendingConfig||meterAutoCalResetInProgress||meterAutoCalLuminanceSetupActive||phase==='options'||phase==='disclaimer'||phase==='preflight'||phase==='luminance'||phase==='confirm'||phase==='usecase'||phase==='gammatarget'||phase==='displaytype');
 }
 
 function meterAutoCalRequiresLuminanceSetup(){
@@ -9024,6 +9024,9 @@ async function meterStartFullAutoCal(){
  const dvSignal=(String(getVal('signal_mode')||'').toLowerCase()==='dv');
  // HDR: Calman only supports matrix 3D LUT — restore old wizard (no type picker).
  const hdrMatrixOnly=(signalMode==='hdr10');
+ // Display type / meter profile first: the pre-cal report readings below
+ // are taken with it.
+ if(!(await meterAutoCalAskDisplayTypeFirst())) return;
 	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
@@ -10415,39 +10418,70 @@ async function meterStartAutoCal(options){
  // (showComplete) reads from these.
  meterAutoCalCapturedMeasurementPort=meterAutoCalPendingConfig.measurementMeterPort||'';
  meterAutoCalCapturedMeasurementLabel=meterAutoCalPendingConfig.measurementMeterLabel||'';
- // HDR10 + DV both skip the gamma step (their 2.2 target is fixed, not
- // operator-selectable). The collapse forced DV into the SDR wizard copy
- // (operator-reported 2026-07-24). Read the live signal mode.
- const useCaseSigMode=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
- const hdrWorkflowLocal=(useCaseSigMode==='hdr10'||useCaseSigMode==='dv');
  meterAutoCalPendingNextEntry=fullWorkflow?'disclaimer':'options';
- // DV's transport is entirely pinned (8-bit RGB Full, see
- // meterSetLgAutoCalTransportValues()) -- none of the PC/TV/Console output
- // choices below apply (they are all 10-bit), and picking one would push
- // the wrong bit depth onto a DV signal. Skip straight to Display Type,
- // same as meterAutoCalUseCaseContinue()'s tail for a normal choice
- // (operator-reported 2026-07-24: the use-case step showed up for DV runs).
- if(useCaseSigMode==='dv'){
-  window._meterAutoCalUseCaseChoice='keep';
-  meterAutoCalDisplayTypePopulate();
-  meterAutoCalPhase='displaytype';
-  meterAutoCalSetOverlay(true,{phase:'displaytype',current_name:'Display Type',message:'Select the panel type / meter profile.'});
-  meterActionPending=true;
-  meterUpdateReadButtons();
-  return true;
- }
- // Both SDR and HDR10 wizards start with the use-case (output format) step,
- // then display type. HDR10 skips the gamma step - its target curve is fixed
- // (2.2 cal-time / PQ verify) and is not operator-selectable.
- {
-  const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
-  if(hdrNote) hdrNote.style.display=hdrWorkflowLocal?'':'none';
- }
- meterAutoCalPhase='usecase';
- meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
+ // The display type / meter profile step comes first in every mode: it sets
+ // the meter correction, so it has to be answered before anything is
+ // measured. Full Auto Cal asks it before its pre-cal report readings
+ // (meterAutoCalAskDisplayTypeFirst), so the step is not repeated here.
  meterActionPending=true;
  meterUpdateReadButtons();
+ if(fullWorkflow&&meterAutoCalDisplayTypeAnswered){
+  meterAutoCalDisplayTypeAnswered=false;
+  meterAutoCalAfterDisplayType();
+  return true;
+ }
+ meterAutoCalDisplayTypeAnswered=false;
+ meterAutoCalDisplayTypePopulate();
+ meterAutoCalPhase='displaytype';
+ meterAutoCalSetOverlay(true,{phase:'displaytype',current_name:'Display Type',message:'Select the panel type / meter profile.'});
  return true;
+}
+
+// Step after the display type. SDR and HDR10 go on to the use-case (output
+// format) step. Dolby Vision's transport is pinned (8-bit RGB Full), so none
+// of the PC/TV/Console output choices apply and it goes straight on.
+function meterAutoCalAfterDisplayType(){
+ const mode=String(getVal('signal_mode')||'').toLowerCase();
+ if(mode==='dv'){
+  window._meterAutoCalUseCaseChoice='keep';
+  meterAutoCalGammaTargetProceed();
+  return;
+ }
+ const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
+ if(hdrNote) hdrNote.style.display=(mode==='hdr10')?'':'none';
+ meterAutoCalPhase='usecase';
+ meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
+}
+
+// Full Auto Cal measures a pre-cal report before the greyscale wizard opens.
+// Those readings depend on the display type and meter profile, so the step is
+// shown on its own first. Resolves true on Continue, false on Stop.
+let meterAutoCalEarlyDisplayTypeResolver=null;
+let meterAutoCalDisplayTypeAnswered=false;
+function meterAutoCalEarlyDisplayTypeResolve(ok){
+ const resolver=meterAutoCalEarlyDisplayTypeResolver;
+ meterAutoCalEarlyDisplayTypeResolver=null;
+ if(resolver) resolver(!!ok);
+}
+async function meterAutoCalAskDisplayTypeFirst(){
+ meterAutoCalEarlyDisplayTypeResolve(false);
+ meterAutoCalDisplayTypeAnswered=false;
+ meterAutoCalStopRequested=false;
+ try{ await meterAutoCalDisplayTypePopulate(); }catch(e){}
+ meterAutoCalPhase='displaytype';
+ meterAutoCalSetOverlay(true,{phase:'displaytype',current_name:'Display Type',message:'Select the panel type / meter profile.'});
+ meterActionPending=true;
+ meterUpdateReadButtons();
+ const ok=await new Promise(resolve=>{ meterAutoCalEarlyDisplayTypeResolver=resolve; });
+ if(ok){
+  // Continue: hand the overlay back so the Full Auto Cal dialogs can use it.
+  meterAutoCalPhase='';
+  meterAutoCalSetOverlay(false,null);
+  meterActionPending=false;
+  meterUpdateReadButtons();
+  meterAutoCalDisplayTypeAnswered=true;
+ }
+ return ok;
 }
 
 const METER_AUTOCAL_USECASE_OUTPUT={
@@ -10506,14 +10540,27 @@ async function meterAutoCalUseCaseContinue(){
    if(btn) btn.disabled=false;
   }
  }
- // Store the operator's use-case choice for the Display Type / Gamma Target steps
- // (e.g. window._meterAutoCalUseCaseChoice === 'pc' picks 2.2 as the recommended
- // SDR gamma in DisplayTypeContinue). 'keep' falls through to the existing
- // dropdown value.
+ // Store the operator's use-case choice for the Gamma Target step (e.g. 'pc'
+ // picks 2.2 as the recommended SDR gamma). 'keep' falls through to the
+ // existing dropdown value.
  window._meterAutoCalUseCaseChoice=choice;
- meterAutoCalDisplayTypePopulate();
- meterAutoCalPhase='displaytype';
- meterAutoCalSetOverlay(true,{phase:'displaytype',current_name:'Display Type',message:'Select the panel type / meter profile.'});
+ meterAutoCalAfterUseCase();
+}
+// Step after the use case. SDR picks its gamma target, pre-selected from the
+// use-case choice (or the existing dropdown value as the fallback). HDR10
+// keeps its pinned 2.2 target and goes straight on.
+function meterAutoCalAfterUseCase(){
+ const mode=String(getVal('signal_mode')||'').toLowerCase();
+ if(mode==='hdr10'||mode==='dv'){
+  meterAutoCalGammaTargetProceed();
+  return;
+ }
+ const rec=METER_AUTOCAL_USECASE_GAMMA[window._meterAutoCalUseCaseChoice]||String(getVal('meterTargetGamma')||'bt1886');
+ const target=['bt1886','2.2','srgb'].includes(rec)?rec:'bt1886';
+ const radio=document.querySelector('input[name="meterAutoCalGammaTarget"][value="'+target+'"]');
+ if(radio) radio.checked=true;
+ meterAutoCalPhase='gammatarget';
+ meterAutoCalSetOverlay(true,{phase:'gammatarget',current_name:'Gamma Target',message:'Pick the curve the greyscale will be calibrated to.'});
 }
 // OLED vs LCD classification for the LG AutoCal guide mappings (OLED: 10%
 // window + pattern insertion; QNED/LCD: 10% APL, no insertion).
@@ -10629,29 +10676,11 @@ function meterAutoCalDisplayTypeContinue(){
   }
   if(typeof saveMeterSettings==='function') saveMeterSettings();
  }
- // meterLgAutoCalRequestedSignalMode() only distinguishes hdr10 vs
- // everything-else, so it collapses dv into "sdr" here (operator-reported
- // bug 2026-07-24: the wizard showed the SDR "Choose the gamma target"
- // step, with BT.1886/2.2/sRGB radio choices, for a Dolby Vision run --
- // none of which are meaningful for DV, which pins 2.2 automatically the
- // same way HDR10 does). Check the live signal mode directly instead.
- const requestedSignalMode=String(getVal('signal_mode')||'').toLowerCase();
- const sdrWizard=(requestedSignalMode!=='hdr10'&&requestedSignalMode!=='dv');
- if(sdrWizard){
-  // SDR runs walk through the gamma target step too. Pre-select the radio
-  // from the earlier use-case choice (window._meterAutoCalUseCaseChoice) or
-  // the existing dropdown value as the fallback.
-  const rec=METER_AUTOCAL_USECASE_GAMMA[window._meterAutoCalUseCaseChoice]||String(getVal('meterTargetGamma')||'bt1886');
-  const target=['bt1886','2.2','srgb'].includes(rec)?rec:'bt1886';
-  const radio=document.querySelector('input[name="meterAutoCalGammaTarget"][value="'+target+'"]');
-  if(radio) radio.checked=true;
-  meterAutoCalPhase='gammatarget';
-  meterAutoCalSetOverlay(true,{phase:'gammatarget',current_name:'Gamma Target',message:'Pick the curve the greyscale will be calibrated to.'});
- } else {
-  // HDR10 and DV both keep their pinned gamma (2.2); skip the gamma step
-  // and proceed straight through.
-  meterAutoCalGammaTargetProceed();
+ if(meterAutoCalEarlyDisplayTypeResolver){
+  meterAutoCalEarlyDisplayTypeResolve(true);
+  return;
  }
+ meterAutoCalAfterDisplayType();
 }
 function meterAutoCalGammaTargetContinue(){
  const sel=document.querySelector('input[name="meterAutoCalGammaTarget"]:checked');
@@ -10975,6 +11004,8 @@ async function meterAutoCalConfirmAndStart(){
 }
 
 async function meterStopAutoCal(){
+ meterAutoCalEarlyDisplayTypeResolve(false);
+ meterAutoCalDisplayTypeAnswered=false;
  const wasDvSignal=!!(meterFullAutoCalConfig&&String(meterFullAutoCalConfig.signalMode||'').toLowerCase()==='dv');
  meterAutoCalWizardContextActive=false;
  if(meterAutoCalSpectroSetupActive){
