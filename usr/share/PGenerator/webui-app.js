@@ -6142,6 +6142,7 @@ function meterColorUnreadDetailFromStep(step){
   r_code:(step.r_code!=null?step.r_code:step.r),
   g_code:(step.g_code!=null?step.g_code:step.g),
   b_code:(step.b_code!=null?step.b_code:step.b),
+  input_max:step.input_max,
   target_x:step.target_x,target_y:step.target_y,target_Yn:step.target_Yn,
   custom_target_nits:step.custom_target_nits,
   signal_r_pct:step.signal_r_pct,signal_g_pct:step.signal_g_pct,signal_b_pct:step.signal_b_pct,
@@ -16537,16 +16538,28 @@ function meterLiveRgbMarkup(values){
 function meterLiveWireRgbCodes(src){
  if(!src) return null;
  const step=(typeof meterCanonicalSeriesStep==='function')?(meterCanonicalSeriesStep(src)||src):src;
- const numeric=value=>{ const n=Number(value); return Number.isFinite(n)?n:null; };
- let r=numeric(src.r_code),g=numeric(src.g_code),b=numeric(src.b_code);
+ const numeric=value=>{
+  if(value==null||(typeof value==='string'&&!value.trim())) return null;
+  const n=Number(value);
+  return Number.isFinite(n)?n:null;
+ };
+ const stepCodes=['r','g','b'].map(ch=>numeric(step[ch+'_code']??step[ch]));
+ let [r,g,b]=['r_code','g_code','b_code'].map(ch=>numeric(src[ch]));
  let domain=numeric(src.input_max);
  if(r==null||g==null||b==null){
-  const stepCode=ch=>{ const v=(step[ch+'_code']!=null)?step[ch+'_code']:step[ch]; return numeric(v); };
-  r=stepCode('r'); g=stepCode('g'); b=stepCode('b');
-  domain=numeric(step.input_max)!=null?numeric(step.input_max):domain;
+  [r,g,b]=stepCodes;
+  domain=numeric(step.input_max)??domain;
  }
  if(r==null||g==null||b==null) return null;
- if(domain==null||domain<=0) domain=Math.max(r,g,b)>255?1023:255;
+ const highestCode=Math.max(r,g,b);
+ // Older detail snapshots can omit the wire domain. Use the matching step
+ // when possible, then the smallest supported domain that holds the codes.
+ if((domain==null||domain<=0||domain<highestCode)&&stepCodes[0]===r&&stepCodes[1]===g&&stepCodes[2]===b){
+  domain=numeric(step.input_max);
+ }
+ if(domain==null||domain<=0||domain<highestCode){
+  domain=highestCode<=255?255:(highestCode<=1023?1023:(highestCode<=4095?4095:Math.ceil(highestCode)));
+ }
  const bits=domain===1023?'10-bit':(domain===4095?'12-bit':(domain===255?'8-bit':('0-'+domain)));
  return {codes:[Math.round(r),Math.round(g),Math.round(b)],bits:bits};
 }
