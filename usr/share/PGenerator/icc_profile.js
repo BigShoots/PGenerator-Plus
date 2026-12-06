@@ -2368,6 +2368,27 @@ async function meterIccStartClosedLoopFineTune(file,button,profile,source){
  }
 }
 
+// Use the same peak margin and PQ shoulder as the correction engine.
+function meterIccFineTuneHdrProbes(readings,steps,mastering,baseline){
+ const samples=steps.map(step=>readings.find(r=>r&&Number(r.ire)===step.ire
+  &&Number(r.r_code)===step.r&&Number(r.g_code)===step.g&&Number(r.b_code)===step.b));
+ if(samples.some(r=>!r)) return null;
+ const nits=samples.map(r=>r.error?NaN:Number(r.Y??r.luminance));
+ const invalid=nits.findIndex(y=>!Number.isFinite(y)||y<=0);
+ if(invalid>=0) return {problem:'The '+steps[invalid].ire+'% HDR grey check did not return a usable luminance reading.'};
+ for(let i=0;i<steps.length;i++){
+  const level=steps[i].ire;
+  if(baseline){
+   if(nits[i]<baseline[i]*0.90) return {problem:'The display pipeline degraded between passes ('+level+'% grey fell from '+baseline[i].toFixed(0)+' to '+nits[i].toFixed(0)+' cd/m²). Keeping the best measured pass.'};
+  }else if(i>0){
+   const source=Math.min(meterChartPqDecodeNormalized(steps[i].r/steps[i].input_max),mastering);
+   const expected=bt2390Tonemap(source,mastering,0.995*nits[0]);
+   if(Math.abs(nits[i]/expected-1)>0.12) return {problem:'The '+level+'% grey check read '+nits[i].toFixed(0)+' cd/m². The PQ roll-off target is '+expected.toFixed(0)+' cd/m² with the measured '+nits[0].toFixed(0)+' cd/m² peak and '+mastering+' cd/m² mastering level.'};
+  }
+ }
+ return {nits};
+}
+
 async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  if(!meterIccCompanionConnected){ toast('Start Patch Companion on the target computer first',true); return; }
  if(meterIccRunning||meterSeriesRunning){ toast('Wait for the active meter work to finish first',true); return; }
@@ -2388,7 +2409,8 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  let currentFile=file;
  let sessionStarted=false;
  let finalized=false;
- let sessionAnchorY=0;
+ let hdrProbeBaseline=null;
+ const hdrTune=(tuneMode||'hdr10')==='hdr10';
  const mhc2Path=tuneMhc2===true;
  const tuneWindowOverride=mhc2Path?'fullscreen':undefined;
  const tuneCorrectionOverride=mhc2Path?'system':undefined;
@@ -2400,16 +2422,6 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  meterIccFineTuneCancelRequested=false;
  meterIccFineTuneProgressOpen(file,TUNE_COLOR,MAX_PASSES);
  const cancelCheck=()=>{ if(meterIccFineTuneCancelRequested) throw new Error('Fine-tune cancelled'); };
- const anchorProblem=(anchorY,pass)=>{
-  if(!(anchorY>0)) return 'The 66% pipeline canary did not return a usable luminance reading';
-  if(pass===1){
-   sessionAnchorY=anchorY;
-   if(Math.abs(anchorY/429-1)>0.12) return 'The display pipeline is tone-mapping (66% grey read '+anchorY.toFixed(0)+' cd/m², expected ~429). The presentation path is not suitable for fine-tuning.';
-  }else if(sessionAnchorY>0&&anchorY<sessionAnchorY*0.90){
-   return 'The display pipeline degraded between passes (66% grey fell from '+sessionAnchorY.toFixed(0)+' to '+anchorY.toFixed(0)+' cd/m²). Keeping the best measured pass.';
-  }
-  return '';
- };
  const installOnTarget=async targetFile=>{
   const queued=await fetchJSON('/api/icc/companion/profile-install',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({file:targetFile})});
   if(!queued||queued.status!=='ok'||!queued.job) throw new Error(queued&&queued.message||'Could not queue profile installation');
@@ -2442,13 +2454,13 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
    // presented the calibrated frame again.
    meterIccFineTuneProgressStep('apply','done','Installed '+currentFile+'; confirming the calibrated HDR response with the first measurement patch');
    meterIccFineTuneProgressStep('grey','active','Starting the grey ladder reads...');
-   // Measure the 66% pipeline canary first. DXGI can report "composed" on a
-   // healthy AMD HDR path, so the measured PQ response is authoritative. A
-   // genuinely tone-mapped path is rejected after one read instead of after
-   // most of the ladder. The tuner keys samples by code and does not depend
-   // on acquisition order.
-   const percents=[66,0,5,10,15,20,25,30,40,50,55,58,60,62,64,68,70,72,74,75,76,78,80,85,90,95,100];
+   // Read peak white and two HDR greys early so an unsuitable response can
+   // stop the worker without waiting for the rest of the ladder.
+   const ladder=[66,0,5,10,15,20,25,30,40,50,55,58,60,62,64,68,70,72,74,75,76,78,80,85,90,95,100];
+   const probes=[100,50,66];
+   const percents=hdrTune?[...probes,...ladder.filter(p=>!probes.includes(p))]:ladder;
    const steps=percents.map(pct=>({ire:pct,r:Math.round(pct*1023/100),g:Math.round(pct*1023/100),b:Math.round(pct*1023/100),input_max:1023}));
+   const probeSteps=steps.slice(0,probes.length);
    const body=meterMeasurementSignalContext({
     type:'colors',points:990001,custom_series:true,custom_steps:steps,
     display_type:String((document.getElementById('meterIccDisplayType')||{}).value||getEffectiveDisplayType()),
@@ -2465,41 +2477,36 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
    body.target_black_use_measured=false;
    body.series_has_saved_white_reference=true;
    body.series_has_saved_black_reference=true;
-   body.signal_mode=(tuneMode||'hdr10')==='hdr10'?'hdr10':'sdr';
+   body.signal_mode=hdrTune?'hdr10':'sdr';
    if(body.signal_mode==='hdr10'){ body.signal_range='2'; body.pattern_signal_range='2'; body.transport_signal_range='2'; body.max_luma='1000'; }
    const started=await fetchJSON('/api/meter/series',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),_timeoutMs:12000});
    if(!started||started.status!=='started') throw new Error(started&&started.message||'Could not start the fine-tune reads');
    let readings=null;
-   let anchorChecked=false;
+   let probesChecked=false;
    for(let i=0;i<600;i++){
     await new Promise(resolve=>setTimeout(resolve,2000));
     cancelCheck();
     const state=await fetchJSON('/api/meter/series/status',{_quiet:true,_timeoutMs:120000});
     if(button) button.textContent='Pass '+pass+': reading '+(state&&state.current_step||0)+'/'+steps.length;
     meterIccFineTuneProgressStep('grey','active','Reading level '+(state&&state.current_step||0)+'/'+steps.length);
-    if(body.signal_mode==='hdr10'&&!anchorChecked&&state&&Array.isArray(state.readings)){
-     const liveAnchor=state.readings.find(r=>Number(r&&r.ire)===66&&r.r_code===r.g_code&&r.g_code===r.b_code);
-     if(liveAnchor){
-      const liveAnchorY=Number(liveAnchor.Y||liveAnchor.luminance||0);
-      const problem=anchorProblem(liveAnchorY,pass);
-      if(problem){
-       await fetchJSON('/api/meter/stop',{method:'POST',_quiet:true,_timeoutMs:5000});
-       throw new Error(problem);
+    if(hdrTune&&!probesChecked&&state&&Array.isArray(state.readings)){
+     const check=meterIccFineTuneHdrProbes(state.readings,probeSteps,Number(body.max_luma),hdrProbeBaseline);
+     if(check){
+      if(check.problem){
+       if(state.status!=='complete') await fetchJSON('/api/meter/stop',{method:'POST',_quiet:true,_timeoutMs:5000});
+       throw new Error(check.problem);
       }
-      anchorChecked=true;
-      meterIccFineTuneProgressNote('Pass '+pass+': 66% pipeline canary '+liveAnchorY.toFixed(1)+' cd/m²');
+      if(!hdrProbeBaseline) hdrProbeBaseline=check.nits;
+      probesChecked=true;
+      const [white,mid,high]=check.nits.map(y=>y.toFixed(1));
+      meterIccFineTuneProgressNote('Pass '+pass+' HDR grey checks. White '+white+', 50% '+mid+', 66% '+high+' cd/m².');
      }
     }
     if(state&&state.status==='complete'){ readings=state.readings||[]; break; }
     if(state&&(state.status==='error'||state.status==='stopped')) throw new Error('Fine-tune reads did not complete');
    }
    if(!readings||!readings.length) throw new Error('Fine-tune reads did not complete');
-   if(body.signal_mode==='hdr10'&&!anchorChecked){
-    const anchor=readings.find(r=>Number(r&&r.ire)===66&&r.r_code===r.g_code&&r.g_code===r.b_code);
-    const anchorY=anchor?Number(anchor.Y||anchor.luminance||0):0;
-    const problem=anchorProblem(anchorY,pass);
-    if(problem) throw new Error(problem);
-   }
+   if(hdrTune&&!probesChecked) throw new Error('The HDR grey checks did not finish.');
    meterIccFineTuneProgressStep('grey','done','Measured '+readings.length+' grey levels');
    // Colour patches through the same applied profile. The chart carries the
    // server's absolute targets per patch, so the tuner can correct the cLUT
