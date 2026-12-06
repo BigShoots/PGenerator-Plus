@@ -1998,7 +1998,16 @@ sub webui_handle_request (@) {
    elsif($path eq "/api/wifi/ap" && $method eq "POST") {
     my $result=&webui_wifi_ap_apply($body);
     my $len=length($result);
-    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\nConnection: close\r\n$cors\r\n$result";
+    if($result=~/^\{"status":"ok",/) {
+     # Commit the response while an AP client still has Wi-Fi. A failure to
+     # deliver it must not leave the saved credentials unapplied.
+     shutdown($client,1);
+     select(undef,undef,undef,0.5);
+     my $restart=&sudo("WIFI_AP_ENABLE","wlan0");
+     &log($restart=~/^OK/ ? "WebUI: WiFi AP restarted after settings save"
+                          : "WebUI: WiFi AP restart after settings save failed");
+    }
    }
    elsif($path eq "/api/wifi/ap/status" && $method eq "GET") {
     my $json=&webui_wifi_ap_status_json();
@@ -12986,10 +12995,10 @@ sub webui_wifi_ap_apply (@) {
  if(bytes::length($pass)<8) {
   return '{"status":"error","message":"Password must be at least 8 characters"}';
  }
- my $raw=&sudo("WIFI_AP_APPLYCONF","$ssid","$pass");
+ my $raw=&sudo("WIFI_AP_APPLYCONF","$ssid","$pass","save-only");
  chomp($raw);
  if($raw=~/^OK/) {
-  return '{"status":"ok","message":"WiFi AP updated and restarted"}';
+  return '{"status":"ok","message":"AP settings saved. If connected to the access point, reconnect using the new settings after it restarts."}';
  }
  $raw=~s/^ERR:?//;
  $raw=&_webui_json_escape($raw||"WiFi AP apply failed");

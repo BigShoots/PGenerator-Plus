@@ -3315,10 +3315,16 @@ async function applyAP(){
  const password=document.getElementById('apPass').value;
  if(!ssid){toast('SSID is required','err');return;}
  if(password.length<8){toast('Password must be at least 8 characters','err');return;}
- const r=await fetchJSON('/api/wifi/ap',{method:'POST',
+ const status=document.getElementById('apApplyStatus');
+ if(status) status.textContent='';
+ const r=await fetchJSON('/api/wifi/ap',{method:'POST',_quiet:true,_timeoutMs:17000,
   headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid,password})});
- if(r&&r.status==='ok'){toast('AP settings saved');loadAP();}
- else toast(r&&(r.message||r.error)?(r.message||r.error):'AP apply failed','err');
+ if(r&&r.status==='ok'){
+  if(status) status.textContent=r.message;
+  else toast(r.message);
+ }else{
+  toast(r&&(r.message||r.error)?(r.message||r.error):'Could not confirm that AP settings were saved','err');
+ }
 }
 
 async function controlAP(action){

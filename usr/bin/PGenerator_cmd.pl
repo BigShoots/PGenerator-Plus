@@ -630,6 +630,7 @@ sub update_hostapd_conf(@) {
  $content=&normalize_hostapd_ap_security($content);
  mkpath(dirname($hostapd_conf)) if(!-d dirname($hostapd_conf));
  &write_file("$hostapd_conf.tmp",$hostapd_conf,$content);
+ return "ERR:Could not save AP settings" if(&read_from_file($hostapd_conf) ne $content);
  return "OK";
 }
 
@@ -726,6 +727,8 @@ sub wifi_ap_apply_conf (@) {
  my $interface=&hostapd_conf_value("interface","wlan0");
  my $written=&update_hostapd_conf($ssid,$password,$interface);
  return print $written if($written!~/^OK/);
+ # The Web UI acknowledges the saved settings before initiating the restart.
+ return print "OK" if(($ARGV[3]||"") eq "save-only");
  my $restart=&wifi_ap_enable_impl("wlan0");
  if($restart !~ /^OK/) {
   print $restart;
