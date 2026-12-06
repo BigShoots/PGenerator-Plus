@@ -1414,24 +1414,32 @@ find_port() {
  fi
  local help_out
  help_out=$(timeout 5 "$SPOTREAD_BIN" -? 2>&1 || true)
- # Resolve by USB vid:pid first: the spotread -c index is enumeration order
- # and shifts when meters come and go, so a remembered index can silently
- # land on the WRONG meter. The vid:pid identifies the physical device.
+ # VID:PID identifies a meter model. Prefer the requested Argyll index
+ # within that model and only rebase an old index when the match is unique.
  if [[ -n "$requested_usb_id" ]]; then
   local lsusb_out
   lsusb_out=$(lsusb 2>/dev/null)
   local _line _pnum _bus _dev
+  local -a matching_ports=()
   while IFS= read -r _line; do
    if [[ "$_line" =~ ^[[:space:]]*([0-9]+)[[:space:]]*=[[:space:]]*\'/dev/bus/usb/([0-9]+)/([0-9]+) ]]; then
     _pnum="${BASH_REMATCH[1]}"; _bus="${BASH_REMATCH[2]}"; _dev="${BASH_REMATCH[3]}"
     if printf '%s\n' "$lsusb_out" | grep -qiE "^Bus[[:space:]]+${_bus}[[:space:]]+Device[[:space:]]+${_dev}:[[:space:]]+ID[[:space:]]+${requested_usb_id}\b"; then
-     echo "$_pnum" > "$cache"
-     sleep 2
-     echo "$_pnum"
-     return
+     if [[ "$_pnum" == "$requested_port" ]]; then
+      matching_ports=("$_pnum")
+      break
+     fi
+     matching_ports+=("$_pnum")
     fi
    fi
   done <<< "$help_out"
+  if (( ${#matching_ports[@]} == 1 )); then
+   echo "${matching_ports[0]}" > "$cache"
+   sleep 2
+   echo "${matching_ports[0]}"
+  fi
+  # An explicit model must never fall through to the generic port cache.
+  return
  fi
  if [[ -n "$requested_port" ]]; then
   if printf '%s\n' "$help_out" | grep -qE "^[[:space:]]*${requested_port}[[:space:]]*=[[:space:]]*'/dev/bus/usb/"; then

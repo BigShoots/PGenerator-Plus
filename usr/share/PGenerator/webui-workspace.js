@@ -3410,11 +3410,9 @@ function meterMeasurementSignalContext(payload){
   if(measurementPort) body.measurement_meter_port=measurementPort;
  }
  if(body.measurement_meter_usb_id==null&&body.measurement_meter_port!=null){
-  // Pin the read to the physical meter, not just its spotread index: the
-  // -c index is enumeration order and silently shifts when meters are
-  // plugged/unplugged, which made a stale index land on the WRONG meter
-  // (e.g. the colorimeter despite the spectro being selected). The scripts
-  // resolve the current index from this usb_id at read time.
+  // Send both the Argyll index and its USB model ID. The meter workers
+  // can verify the selected port and recover a shifted index if the model
+  // is unique among the currently connected meters.
   const selectedMeter=meterFindByPort(body.measurement_meter_port);
   if(selectedMeter&&selectedMeter.usb_id) body.measurement_meter_usb_id=String(selectedMeter.usb_id);
  }
