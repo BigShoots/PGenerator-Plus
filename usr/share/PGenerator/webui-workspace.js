@@ -14439,43 +14439,47 @@ meterBindThumbDragSelection();
 // touch devices wait until pointerup proves the gesture was a tap. Deselecting
 // on the initial touch restyles the patch strip and resets the pattern, which
 // stalls the first frame of a page-scroll gesture over a chart.
-let meterPatchDeselectTouch=null;
-function meterPatchDeselectIgnoreTarget(target){
+let meterPatchDeselectPointer=null;
+function meterPatchDeselectIgnoreTarget(event){
+ const {target,clientX,clientY}=event;
+ const root=document.documentElement;
+ // Native scrollbars can deliver pointer events on the viewport or on the
+ // scroll container itself, with no DOM element for the scrollbar.
+ if(clientX>=root.clientWidth||clientY>=root.clientHeight) return true;
  if(!target||!target.closest) return false;
- if(target.closest('#meterPatchThumbs')) return true;
- // Measurement actions operate on the selected patch. Do not let the
- // click-away handler clear it before their click handlers run.
- return !!target.closest('#meterReadBtnRow');
+ if(target.closest('#meterPatchThumbs,#meterReadBtnRow')) return true;
+ if(target!==root&&(target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth)){
+  const bounds=target.getBoundingClientRect();
+  const innerLeft=bounds.left+target.clientLeft;
+  const innerTop=bounds.top+target.clientTop;
+  const style=getComputedStyle(target);
+  if(/auto|scroll|overlay/.test(style.overflowY)&&
+     (clientX>=innerLeft+target.clientWidth||clientX<innerLeft)) return true;
+  if(/auto|scroll|overlay/.test(style.overflowX)&&clientY>=innerTop+target.clientHeight) return true;
+ }
+ return false;
 }
 document.addEventListener('pointerdown',event=>{
- if(meterPatchDisplayLockedForRead()||meterSelectedThumbIre==null) return;
- if(meterPatchDeselectIgnoreTarget(event.target)) return;
- if(event.pointerType==='touch'||event.pointerType==='pen'){
-  meterPatchDeselectTouch={
-   pointerId:event.pointerId,
-   x:event.clientX,
-   y:event.clientY,
-   moved:false
-  };
-  return;
- }
- try{ meterDeselectCurrentPatch(); }catch(e){}
+ if(event.button!==0||meterPatchDisplayLockedForRead()||meterSelectedThumbIre==null) return;
+ if(meterPatchDeselectIgnoreTarget(event)) return;
+ // A drag or touch scroll may start on ordinary workspace content.
+ meterPatchDeselectPointer={pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
 },true);
 document.addEventListener('pointermove',event=>{
- const pending=meterPatchDeselectTouch;
+ const pending=meterPatchDeselectPointer;
  if(!pending||pending.pointerId!==event.pointerId||pending.moved) return;
  if(Math.abs(event.clientX-pending.x)>8||Math.abs(event.clientY-pending.y)>8) pending.moved=true;
 },true);
 document.addEventListener('pointerup',event=>{
- const pending=meterPatchDeselectTouch;
+ const pending=meterPatchDeselectPointer;
  if(!pending||pending.pointerId!==event.pointerId) return;
- meterPatchDeselectTouch=null;
+ meterPatchDeselectPointer=null;
  if(pending.moved||meterPatchDisplayLockedForRead()||meterSelectedThumbIre==null) return;
- if(meterPatchDeselectIgnoreTarget(event.target)) return;
+ if(meterPatchDeselectIgnoreTarget(event)) return;
  try{ meterDeselectCurrentPatch(); }catch(e){}
 },true);
 document.addEventListener('pointercancel',event=>{
- if(meterPatchDeselectTouch&&meterPatchDeselectTouch.pointerId===event.pointerId) meterPatchDeselectTouch=null;
+ if(meterPatchDeselectPointer&&meterPatchDeselectPointer.pointerId===event.pointerId) meterPatchDeselectPointer=null;
 },true);
 
 // Pre-populate ALL charts with grids and placeholder points before readings
