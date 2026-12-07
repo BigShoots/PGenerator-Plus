@@ -9658,15 +9658,19 @@ sub _webui_diag_builtin_thumb (@) {
   }
   return "";
  }
+ # The preview uses full-span RGB for browser display. The diagnostic
+ # still uses the current HDMI transport's code range when played.
  my %render=(
   black_clipping => sub { &webui_pattern_render_black_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
   white_clipping => sub { &webui_pattern_render_white_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
+  hdr10_black_clipping => sub { &webui_pattern_render_black_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"hdr10",1000) },
+  hdr10_white_clipping => sub { &webui_pattern_render_white_clipping($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"hdr10",1000) },
   color_bars => sub { &webui_pattern_render_color_bars($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
   gray_ramp => sub { &webui_pattern_render_gray_ramp($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H,"sdr",100) },
   overscan => sub { &webui_pattern_render_overscan($_[0],$_DIAG_THUMB_W,$_DIAG_THUMB_H) },
  );
  return "" if(!$render{$name} || !$convert || !-x $convert);
- my $out="$_diag_thumb_dir/builtin_$name-v1.png";
+ my $out="$_diag_thumb_dir/builtin_$name-v2.png";
  return $out if(-s $out);
  system("/bin/mkdir","-p",$_diag_thumb_dir) if(!-d $_diag_thumb_dir);
  return "" if(!-d $_diag_thumb_dir);
@@ -14567,15 +14571,17 @@ sub webui_pattern_legacy_byte (@) {
 our $webui_pattern_image_source_range="FULL";
 # Whether the link carries limited-range codes (black 64, white 940 at 10
 # bits). That is every YCbCr output and limited-range RGB; only full-range RGB
-# does not. It is separate from the source range above: a YCbCr output takes a
-# full-range image and the renderer converts it.
+# does not.
 our $webui_pattern_image_wire_limited=1;
+# Clipping plates carry link-domain grey codes, including footroom/headroom
+# on transports that preserve them. Other procedural images use normalization.
+our $webui_pattern_image_keep_codes=0;
 
 sub webui_pattern_image_source_byte (@) {
  my $value=int(shift);
  $value=0 if($value < 0);
  $value=255 if($value > 255);
- return $value if($webui_pattern_image_source_range ne "LIMITED");
+ return $value if($webui_pattern_image_keep_codes || $webui_pattern_image_source_range ne "LIMITED");
  my $normalized=int((($value - 16) * 255) / 219 + 0.5);
  $normalized=0 if($normalized < 0);
  $normalized=255 if($normalized > 255);
@@ -14808,7 +14814,9 @@ sub webui_pattern_image_pattern (@) {
  my $w=int(shift);
  my $h=int(shift);
  my $img=shift;
- return "DRAW=IMAGE\nDIM=$w,$h\nRGB=0,0,0\nBG=0,0,0\nPOSITION=0,0\nIMAGE=$img\nEND=1\n";
+ my $range=shift;
+ my $source=defined($range) ? "SOURCE_RANGE=$range\n" : "";
+ return "DRAW=IMAGE\nDIM=$w,$h\nRGB=0,0,0\nBG=0,0,0\nPOSITION=0,0\nIMAGE=$img\n${source}END=1\n";
 }
 
 # 8-bit PQ code for a light level, in the range the IMAGE path expects its
@@ -14843,6 +14851,15 @@ sub webui_pattern_white_clipping_pq_levels (@) {
  return @levels;
 }
 
+sub webui_pattern_clipping_black_byte (@) {
+ return ($webui_pattern_image_keep_codes && $webui_pattern_image_source_range eq "LIMITED") ? 16 : 0;
+}
+
+sub webui_pattern_white_clipping_byte_levels (@) {
+ return (226,230,232,234,235,236,238,240,244,248,252,254,255) if(&webui_pattern_clipping_black_byte());
+ return (232,234,236,238,240,242,244,246,248,250,252,254,255);
+}
+
 sub webui_pattern_render_white_clipping (@) {
  my $file=shift;
  my $w=int(shift);
@@ -14850,8 +14867,9 @@ sub webui_pattern_render_white_clipping (@) {
  my $signal_mode=shift;
  my $max_luma=shift;
  return &webui_pattern_render_white_clipping_pq($file,$w,$h,$max_luma) if(lc($signal_mode || "") eq "hdr10");
- my $image=&webui_pattern_image_new($w,$h,0,0,0);
- my @levels=(232,234,236,238,240,242,244,246,248,250,252,254,255);
+ my $black=&webui_pattern_clipping_black_byte();
+ my $image=&webui_pattern_image_new($w,$h,$black,$black,$black);
+ my @levels=&webui_pattern_white_clipping_byte_levels();
  my @labels=@levels;
  my $panel_x=int($w*0.06);
  my $panel_y=int($h*0.15);
@@ -14859,7 +14877,7 @@ sub webui_pattern_render_white_clipping (@) {
  my $panel_h=int($h*0.52);
  my $footer_y=$panel_y+$panel_h+int($h*0.045);
  my $footer_h=int($h*0.11);
- my $panel_bg=235;
+ my $panel_bg=($signal_mode eq "sdr" && !$black) ? 255 : 235;
  my $frame_t=int($h/360);
  my $gap=int($panel_w/(scalar(@levels)*10));
  my $scale=&webui_pattern_label_scale($h);
@@ -14871,7 +14889,7 @@ sub webui_pattern_render_white_clipping (@) {
  @levels=map { &webui_pattern_legacy_byte($_,$signal_mode,$max_luma) } @levels;
  &webui_pattern_image_rect($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$panel_bg,$panel_bg,$panel_bg);
  &webui_pattern_image_box($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$frame_t,96,96,96);
- &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,0,0,0);
+ &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$black,$black,$black);
  &webui_pattern_image_box($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$frame_t,48,48,48);
  for(my $i=0;$i<scalar(@levels);$i++) {
   my $slot_x1=$panel_x+int($i*$panel_w/scalar(@levels));
@@ -14932,8 +14950,9 @@ sub webui_pattern_render_apl_clipping (@) {
  my $signal_mode=shift;
  my $max_luma=shift;
  my $apl_bg=&webui_pattern_legacy_byte(128,$signal_mode,$max_luma);
+ my $black=&webui_pattern_clipping_black_byte();
  my $image=&webui_pattern_image_new($w,$h,$apl_bg,$apl_bg,$apl_bg);
- my @levels=(232,234,236,238,240,242,244,246,248,250,252,254,255);
+ my @levels=&webui_pattern_white_clipping_byte_levels();
  my @labels=@levels;
  my $panel_x=int($w*0.06);
  my $panel_y=int($h*0.15);
@@ -14941,7 +14960,7 @@ sub webui_pattern_render_apl_clipping (@) {
  my $panel_h=int($h*0.52);
  my $footer_y=$panel_y+$panel_h+int($h*0.045);
  my $footer_h=int($h*0.11);
- my $panel_bg=235;
+ my $panel_bg=($signal_mode eq "sdr" && !$black) ? 255 : 235;
  my $frame_t=int($h/360);
  my $gap=int($panel_w/(scalar(@levels)*10));
  my $scale=&webui_pattern_label_scale($h);
@@ -14953,7 +14972,7 @@ sub webui_pattern_render_apl_clipping (@) {
  @levels=map { &webui_pattern_legacy_byte($_,$signal_mode,$max_luma) } @levels;
  &webui_pattern_image_rect($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$panel_bg,$panel_bg,$panel_bg);
  &webui_pattern_image_box($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$frame_t,96,96,96);
- &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,0,0,0);
+ &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$black,$black,$black);
  &webui_pattern_image_box($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$frame_t,48,48,48);
  for(my $i=0;$i<scalar(@levels);$i++) {
   my $slot_x1=$panel_x+int($i*$panel_w/scalar(@levels));
@@ -14996,7 +15015,8 @@ sub webui_pattern_render_black_clipping_pq (@) {
  my $w=int(shift);
  my $h=int(shift);
  my @levels=&webui_pattern_black_clipping_pq_levels();
- my $image=&webui_pattern_image_new($w,$h,0,0,0);
+ my $black=&webui_pattern_pq_image_byte(0);
+ my $image=&webui_pattern_image_new($w,$h,$black,$black,$black);
  my $panel_x=int($w*0.06);
  my $panel_y=int($h*0.18);
  my $panel_w=$w-$panel_x*2;
@@ -15031,7 +15051,8 @@ sub webui_pattern_render_black_clipping (@) {
  my $signal_mode=shift;
  my $max_luma=shift;
  return &webui_pattern_render_black_clipping_pq($file,$w,$h) if(lc($signal_mode || "") eq "hdr10");
- my $image=&webui_pattern_image_new($w,$h,0,0,0);
+ my $black=&webui_pattern_clipping_black_byte();
+ my $image=&webui_pattern_image_new($w,$h,$black,$black,$black);
  my @levels=(2,4,6,8,10,12,14,16,18,20,22,24,25);
  my @labels=@levels;
  my $panel_x=int($w*0.06);
@@ -15049,7 +15070,7 @@ sub webui_pattern_render_black_clipping (@) {
  $gap=2 if($gap < 2);
  @levels=map { &webui_pattern_legacy_byte($_,$signal_mode,$max_luma) } @levels;
  &webui_pattern_image_box($image,$panel_x,$panel_y,$panel_x+$panel_w-1,$panel_y+$panel_h-1,$frame_t,56,56,56);
- &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,0,0,0);
+ &webui_pattern_image_rect($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$black,$black,$black);
  &webui_pattern_image_box($image,$panel_x,$footer_y,$panel_x+$panel_w-1,$footer_y+$footer_h-1,$frame_t,48,48,48);
  for(my $i=0;$i<scalar(@levels);$i++) {
   my $slot_x1=$panel_x+int($i*$panel_w/scalar(@levels));
@@ -15450,21 +15471,24 @@ my $diag_video=&webui_pattern_diag_video_path($name);
  # Prefer PNG for renderer compatibility; fall back to raw PPM only if convert
  # is unavailable on the target system.
  #
- # White Clipping — near-white bar plate with labeled 232-255 bars on a 235 field
- if($pat eq "" && $name eq "white_clipping") {
-  return '{"status":"error","message":"Failed to generate image pattern"}' if(!&webui_pattern_render_white_clipping($img,$w,$h,$signal_mode,$max_luma));
-  $pat=&webui_pattern_image_pattern($w,$h,$img);
-  $pat_bits=&webui_pattern_effective_bits("IMAGE",$signal_mode);
- }
-  elsif($pat eq "" && $name eq "apl_clipping") {
-   return '{"status":"error","message":"Failed to generate image pattern"}' if(!&webui_pattern_render_apl_clipping($img,$w,$h,$signal_mode,$max_luma));
-   $pat=&webui_pattern_image_pattern($w,$h,$img);
-   $pat_bits=&webui_pattern_effective_bits("IMAGE",$signal_mode);
-  }
- # Black Clipping — near-black bar plate with labeled 2-25 bars on black
- elsif($pat eq "" && $name eq "black_clipping") {
-  return '{"status":"error","message":"Failed to generate image pattern"}' if(!&webui_pattern_render_black_clipping($img,$w,$h,$signal_mode,$max_luma));
-  $pat=&webui_pattern_image_pattern($w,$h,$img);
+ if($pat eq "" && $name =~ /^(white|black|apl)_clipping$/) {
+  my %render=(
+   white_clipping => \&webui_pattern_render_white_clipping,
+   black_clipping => \&webui_pattern_render_black_clipping,
+   apl_clipping => \&webui_pattern_render_apl_clipping,
+  );
+  # Keep the same studio codes as the bundled AVS frames. The renderer
+  # passes them through or expands them once for the HDMI CSC.
+  local $webui_pattern_image_keep_codes=($signal_mode eq "sdr" ||
+   ($signal_mode eq "hdr10" && $name ne "apl_clipping"));
+  local $webui_pattern_image_wire_limited=$webui_pattern_image_keep_codes
+   ? ($pattern_color_format != 0 || int($transport_signal_range || 0) == 1)
+   : $webui_pattern_image_wire_limited;
+  local $webui_pattern_image_source_range=$webui_pattern_image_keep_codes
+   ? ($webui_pattern_image_wire_limited ? "LIMITED" : "FULL") : $webui_pattern_image_source_range;
+  return '{"status":"error","message":"Failed to generate image pattern"}' if(!$render{$name}->($img,$w,$h,$signal_mode,$max_luma));
+  my $image_range=$webui_pattern_image_keep_codes ? $webui_pattern_image_source_range : undef;
+  $pat=&webui_pattern_image_pattern($w,$h,$img,$image_range);
   $pat_bits=&webui_pattern_effective_bits("IMAGE",$signal_mode);
  }
  # Color Bars — 75% Rec.709 bars with a bottom PLUGE/reference section
