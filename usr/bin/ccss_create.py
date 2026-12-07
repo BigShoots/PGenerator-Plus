@@ -11,6 +11,7 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 
@@ -54,6 +55,39 @@ def sanitize(text):
     text = utf8_text(text)
     text = ANSI_RE.sub("", text)
     return text.replace("\r", "\n")
+
+
+def save_reference_meter(path, meter):
+    # Preserve a reference recorded by Argyll and add the selected meter when omitted.
+    name = " ".join(re.sub(r'["\x00-\x1f\x7f]', " ", utf8_text(meter)).split())
+    if not name:
+        return
+    with open(path, "rb") as handle:
+        profile = handle.read()
+        mode = os.fstat(handle.fileno()).st_mode & 0o777
+
+    reference = re.search(br'^REFERENCE[ \t]+"([^"\r\n]*)"[ \t]*(?=\r?$)', profile, re.M)
+    if reference and reference.group(1).strip():
+        return
+    field = ('REFERENCE "%s"' % name).encode("utf-8")
+    if reference:
+        profile = profile[:reference.start()] + field + profile[reference.end():]
+    else:
+        header_start = profile.index(b"\n") + 1
+        newline = b"\r\n" if profile[:header_start].endswith(b"\r\n") else b"\n"
+        if not re.search(br'^KEYWORD[ \t]+"REFERENCE"', profile, re.M):
+            field = b'KEYWORD "REFERENCE"' + newline + field
+        profile = profile[:header_start] + field + newline + profile[header_start:]
+
+    fd, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            os.fchmod(handle.fileno(), mode)
+            handle.write(profile)
+        os.rename(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 
 class Runner:
@@ -580,6 +614,10 @@ class Runner:
         if self.cancel_requested:
             return 1
         if returncode == 0 and os.path.isfile(self.args.output_path):
+            try:
+                save_reference_meter(self.args.output_path, self.args.reference_meter)
+            except (OSError, ValueError) as exc:
+                return self.fail("Could not save the reference meter in the profile", utf8_text(exc))
             self.write_state("complete", "%s profile created and selected" % self.profile_type(), filename=os.path.basename(self.args.output_path))
             return 0
 
@@ -614,6 +652,7 @@ def main():
     parser.add_argument("--format", choices=["ccss", "ccmx"], default="ccss")
     parser.add_argument("--disptech", required=True)
     parser.add_argument("--display-name", required=True)
+    parser.add_argument("--reference-meter", default="")
     parser.add_argument("--signal-mode", default="sdr")
     parser.add_argument("--max-luma", default="1000")
     parser.add_argument("--patch-size", default="18")

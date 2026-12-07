@@ -10604,6 +10604,7 @@ sub webui_ccss_create_start (@) {
   "--format",$format,
   "--disptech",$disptech,
   "--display-name",$name,
+  "--reference-meter",$chosen->{name},
   "--signal-mode",$signal_mode,
   "--max-luma",$max_luma,
   "--patch-size",$patch_size,
