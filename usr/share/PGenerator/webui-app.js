@@ -5968,7 +5968,7 @@ function meterCanonicalRecoveredSteps(type,points,steps,status){
 	     return existing.map((step,idx)=>{
 	      const fresh=freshCustom[idx]||{};
 	      const enriched={...step};
-	      ['target_x','target_y','target_Yn','custom_target_nits'].forEach(field=>{
+	      ['target_x','target_y','target_Yn','custom_target_nits','custom_target_xy'].forEach(field=>{
 	       if(fresh[field]!=null) enriched[field]=fresh[field];
 	      });
 	      return enriched;
@@ -6157,7 +6157,7 @@ function meterColorUnreadDetailFromStep(step){
   b_code:(step.b_code!=null?step.b_code:step.b),
   input_max:step.input_max,
   target_x:step.target_x,target_y:step.target_y,target_Yn:step.target_Yn,
-  custom_target_nits:step.custom_target_nits,
+  custom_target_nits:step.custom_target_nits,custom_target_xy:step.custom_target_xy,
   signal_r_pct:step.signal_r_pct,signal_g_pct:step.signal_g_pct,signal_b_pct:step.signal_b_pct,
   series_color:step.series_color,sat_pct:step.sat_pct,
   _unreadStep:true
@@ -9053,7 +9053,7 @@ function meterApplyHlgCodeTargets(steps){
  const peakValue=Number(meterChartHdrPeak());
  const peak=peakValue>0?peakValue:1000;
  return steps.map(step=>{
-  if(!step||step.target_Yn==null||step.custom_target_nits!=null||step.mb_target_l!=null) return step;
+  if(!step||step.target_Yn==null||step.custom_target_nits!=null||step.custom_target_xy||step.mb_target_l!=null) return step;
   const codes=[step.r,step.g,step.b].map(Number);
   if(!codes.every(Number.isFinite)) return step;
   const signal=codes.map(v=>Math.max(0,Math.min(1,(v-min)/span)));
@@ -9206,7 +9206,27 @@ function meterGreyscaleTargetYFromYn(targetYn,refY,blackLevel){
  return Math.max(tYnClamped*peak,Lb);
 }
 
+// The author's xyY describes the desired display result. Preserve its
+// chromaticity even outside the analysis gamut, and use a measured reference
+// only when the file omitted absolute luminance.
+function meterAuthoredCustomTargetXYZ(reading,step,fallbackY){
+ const nits=reading?.custom_target_nits??step?.custom_target_nits;
+ const explicitY=nits!=null&&Number.isFinite(Number(nits))&&Number(nits)>=0;
+ if(!explicitY&&!(reading?.custom_target_xy||step?.custom_target_xy)) return null;
+ const Y=explicitY?Number(nits):fallbackY;
+ if(!Number.isFinite(Y)||Y<0) return null;
+ if(Y===0) return {X:0,Y:0,Z:0};
+ const x=Number(reading?.target_x??step?.target_x);
+ const y=Number(reading?.target_y??step?.target_y);
+ if(x>0&&y>0&&x+y<=1) return {X:x*Y/y,Y,Z:(1-x-y)*Y/y};
+ const wp=meterTargetWhitePoint();
+ return {X:wp.X*Y,Y,Z:wp.Z*Y};
+}
+
 function meterGreyChartTargetXYZForReading(reading){
+ const step=(typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null;
+ const authored=meterAuthoredCustomTargetXYZ(reading,step);
+ if(authored) return authored;
  const wp=meterTargetWhitePoint();
  // SDR26 peak (Limited 109 / Full 100): chroma-only — target at measured Y.
  if(typeof meterReadingIsSdr26LegalPeak==='function' && meterReadingIsSdr26LegalPeak(reading)){
@@ -9220,7 +9240,6 @@ function meterGreyChartTargetXYZForReading(reading){
  const refY=refWhite?meterReadingLuminanceNits(refWhite):null;
  const peak=meterGreyTargetPeak((refY>0)?refY:meterColorReferenceNits());
  const black=meterBlackReadingY();
- const step=(typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null;
  let ire=meterGreyscaleTargetSlotIre(reading);
  // Zero is a real target slot, not a missing value. In particular, a black
  // neutral inside a color series has a category/index IRE on its canonical
@@ -9244,7 +9263,7 @@ function meterGreyChartTargetXYZForReading(reading){
   :(relativeColorTargetY!=null
     ?relativeColorTargetY
     :meterGreyTargetLuminance(ire!=null?ire:(reading&&reading.ire||0),peak,black||0,code));
- return {X:wp.X*Y,Y:Y,Z:wp.Z*Y};
+ return meterAuthoredCustomTargetXYZ(reading,step,Y)||{X:wp.X*Y,Y:Y,Z:wp.Z*Y};
 }
 
 // BT.1886 (Annex 1) is applied to each channel, so the black floor adds light
@@ -9316,6 +9335,8 @@ function meterHcfrSdrTargetXYZ(signals){
 
 function meterTargetXYZForReading(reading){
 	 if(!reading) return {X:0,Y:0,Z:0};
+	 const authored=meterAuthoredCustomTargetXYZ(reading);
+	 if(authored) return authored;
 	 // SDR26 peak (Limited 109 legal / Full 100): NO luminance target --
 	 // peak calibrates RGB balance, chroma only. Same rule HDR applies to
 	 // its 100% peak. Return D65 chromaticity at the MEASURED luminance
@@ -9377,14 +9398,9 @@ function meterTargetXYZForReading(reading){
  // authoritative — return the target chromaticity at that absolute Y so charts
  // and dE use exactly what the operator typed, independent of reference-white
  // drift between step build time and chart time.
- let customTargetNits=Number(reading.custom_target_nits);
- if(!(Number.isFinite(customTargetNits)&&customTargetNits>0)&&typeof meterCanonicalSeriesStep==='function'){
-  const customStep=meterCanonicalSeriesStep(reading);
-  if(customStep) customTargetNits=Number(customStep.custom_target_nits);
- }
- if(Number.isFinite(customTargetNits)&&customTargetNits>0&&Number.isFinite(tx)&&Number.isFinite(ty)&&ty>0){
-  return {X:customTargetNits*tx/ty,Y:customTargetNits,Z:customTargetNits*(1-tx-ty)/ty};
- }
+ const customStep=targetStep||((typeof meterCanonicalSeriesStep==='function')?meterCanonicalSeriesStep(reading):null);
+ const customAbsolute=meterAuthoredCustomTargetXYZ(reading,customStep);
+ if(customAbsolute) return customAbsolute;
  if(Number.isFinite(tx)&&Number.isFinite(ty)&&ty>0&&Number.isFinite(tYn)&&tYn>=0){
   let refY=meterColorSeriesReferenceNits();
   let _wrgbStimY=null;
@@ -9467,6 +9483,9 @@ function meterTargetXYZForReading(reading){
   const withLift=t=>chromaticLift
    ?{X:t.X+chromaticLift.X,Y:t.Y+chromaticLift.Y,Z:t.Z+chromaticLift.Z,chromaticLift:chromaticLift}
    :t;
+  const Y=greyTargetY??_wrgbStimY??relativeTargetY??(tYn*refY);
+  const customRelative=meterAuthoredCustomTargetXYZ(reading,customStep,Y);
+  if(customRelative) return customRelative;
   // Gamut-clip: for analysis/charting, solve in the selected target gamut so
   // the CIE chart and ΔE targets respect the Target Colorspace dropdown.
   const gamut=meterAnalysisGamut();
@@ -9478,11 +9497,9 @@ function meterTargetXYZForReading(reading){
    const cs=clipped.X+clipped.Y+clipped.Z;
    if(cs>0&&clipped.Y>0){
     const cx=clipped.X/cs,cy=clipped.Y/cs;
-    const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
     return withLift({X:(cx/cy)*Y,Y:Y,Z:((1-cx-cy)/cy)*Y});
    }
   }
-	  const Y=greyTargetY!=null?greyTargetY:(_wrgbStimY!=null?_wrgbStimY:(relativeTargetY!=null?relativeTargetY:tYn*refY));
 	  return withLift({X:(tx/ty)*Y,Y:Y,Z:((1-tx-ty)/ty)*Y});
 	 }
 	 if(meterActiveSeriesType==='colors' && reading.series_color && reading.sat_pct!=null){
@@ -9609,14 +9626,7 @@ function meterGreyDeltaTargetXYZ(reading,inclLum){
  // greyscale series.
  if(!(reading&&reading._neutral_color_greyscale_analysis)
     &&!(meterChartIsDv()&&meterReadingIsGreyscale(reading))) return meterColorDeltaTargetXYZ(reading,inclLum);
- let target=null;
- const customNits=Number(reading&&reading.custom_target_nits);
- if(reading&&reading._neutral_color_greyscale_analysis&&Number.isFinite(customNits)&&customNits>0){
-  const wp=meterTargetWhitePoint();
-  target={X:wp.X*customNits,Y:customNits,Z:wp.Z*customNits};
- }else{
-  target=meterGreyChartTargetXYZForReading(reading);
- }
+ const target=meterGreyChartTargetXYZForReading(reading);
  const measured=meterReadingXYZ(reading);
  if(inclLum||!measured||!(measured.Y>0)) return target;
  if(!(target.Y>0)){
@@ -9941,7 +9951,9 @@ function meterNeutralColorGreyscaleReading(reading){
   delete clone.target_Yn;
  }else if(Number.isFinite(authoredYn)&&authoredYn>=0) clone.target_Yn=authoredYn;
  delete clone.target_X; delete clone.target_Y; delete clone.target_Z;
- delete clone.target_x; delete clone.target_y;
+ if(!clone.custom_target_xy&&clone.custom_target_nits==null){
+  delete clone.target_x; delete clone.target_y;
+ }
  return clone;
 }
 
@@ -13101,7 +13113,8 @@ function meterCalibrationTargetContextFromSource(source,metaStep,metaReading){
  const transportLimited=report?meterIsLimitedRange():String((rangeEl&&rangeEl.value)||'2')==='1';
  const patternLimited=(typeof meterPatchUsesVideoRange==='function')?meterPatchUsesVideoRange():transportLimited;
  const patternBits=(typeof meterPatchBitDepth==='function')?meterPatchBitDepth():(signal==='dv'?12:8);
- const transportBits=(()=>{const n=Number((report&&report.max_bpc)??(document.getElementById('max_bpc')||{}).value);return [8,10,12].includes(n)?n:patternBits;})();
+ const configuredBits=Number((report&&report.max_bpc)??(document.getElementById('max_bpc')||{}).value);
+ const transportBits=signal==='dv'?8:([8,10,12].includes(configuredBits)?configuredBits:patternBits);
  let headroom='none',headroomMax=100;
  if(signal==='sdr'&&typeof meterGreyAllowsHeadroomTargets==='function'&&meterGreyAllowsHeadroomTargets()){
   headroom='lg_sdr26_ladder'; headroomMax=109;
@@ -15550,6 +15563,8 @@ function meterStampReadingStepMeta(reading,step){
  if(step.target_x!=null) reading.target_x=step.target_x;
  if(step.target_y!=null) reading.target_y=step.target_y;
  if(step.target_Yn!=null) reading.target_Yn=step.target_Yn;
+ if(step.custom_target_xy!=null) reading.custom_target_xy=step.custom_target_xy;
+ if(step.custom_target_nits!=null) reading.custom_target_nits=step.custom_target_nits;
  if(step.target_X!=null) reading.target_X=step.target_X;
  if(step.target_Y!=null) reading.target_Y=step.target_Y;
  if(step.target_Z!=null) reading.target_Z=step.target_Z;
@@ -17200,14 +17215,14 @@ function meterExpectedTargetYForReadStep(step){
    if(Number.isFinite(direct)&&direct>=0) return direct;
    return null;
   }
+  if(step.custom_target_nits!=null){
+   const custom=Number(step.custom_target_nits);
+   if(Number.isFinite(custom)&&custom>=0) return custom;
+   return null;
+  }
   if(step.dv_absolute_target_y!=null){
    const direct=Number(step.dv_absolute_target_y);
    if(Number.isFinite(direct)&&direct>=0) return direct;
-   return null;
-  }
-  if(step.custom_target_nits!=null){
-   const custom=Number(step.custom_target_nits);
-   if(Number.isFinite(custom)&&custom>0) return custom;
    return null;
   }
   if(typeof meterSeriesStepIsGreyscale==='function'&&meterSeriesStepIsGreyscale(step)){
@@ -21507,15 +21522,25 @@ function meterCustomSeriesCode10To8(code10){
  return Math.min(255,Math.round(meterCustomSeriesClampCode(code10,1023)/4));
 }
 
+function meterCustomSeriesCode10To12(code10){
+ const code=meterCustomSeriesClampCode(code10,1023);
+ return code===1023?4095:code*4;
+}
+
 function meterCustomSeriesSanitizePatch(raw,index){
  const src=(raw&&typeof raw==='object')?raw:{};
  const patch={name:'',r8:0,g8:0,b8:0,r10:0,g10:0,b10:0,target_nits:null};
  patch.name=String(src.name==null?'':src.name).replace(/[\[\]{}"\\,]/g,'').slice(0,40).trim();
  if(!patch.name) patch.name='Patch '+Number(index||0);
  ['r','g','b'].forEach(ch=>{
+  const c12=Number(src[ch+'12']);
   const c10=Number(src[ch+'10']);
   const c8=Number(src[ch+'8']);
-  if(src[ch+'10']!=null&&Number.isFinite(c10)){
+  if(src[ch+'12']!=null&&Number.isFinite(c12)){
+   patch[ch+'12']=meterCustomSeriesClampCode(c12,4095);
+   patch[ch+'10']=meterCustomSeriesClampCode(patch[ch+'12']/4,1023);
+   patch[ch+'8']=meterCustomSeriesClampCode(patch[ch+'12']/16,255);
+  } else if(src[ch+'10']!=null&&Number.isFinite(c10)){
    patch[ch+'10']=meterCustomSeriesClampCode(c10,1023);
    patch[ch+'8']=meterCustomSeriesCode10To8(patch[ch+'10']);
   } else {
@@ -21524,16 +21549,16 @@ function meterCustomSeriesSanitizePatch(raw,index){
   }
  });
  const nits=Number(src.target_nits);
- patch.target_nits=(Number.isFinite(nits)&&nits>0)?Math.min(10000,nits):null;
+ patch.target_nits=(src.target_nits!=null&&Number.isFinite(nits)&&nits>=0)?Math.min(10000,nits):null;
  // Optional EXPLICIT target chromaticity. Without it the chart derives the
  // target from the patch codes — which is faithful to the signal but, in PQ,
  // pins nearly every code-defined mix to the gamut edge (small code
  // differences are huge linear-light ratios). Operators who want a specific
  // verification target enter it here and it is used verbatim.
  const tx=Number(src.target_x), ty=Number(src.target_y);
- if(Number.isFinite(tx)&&Number.isFinite(ty)&&tx>0&&tx<1&&ty>0&&ty<1){
-  patch.target_x=Math.round(tx*10000)/10000;
-  patch.target_y=Math.round(ty*10000)/10000;
+ if(Number.isFinite(tx)&&Number.isFinite(ty)&&tx>0&&ty>0&&tx+ty<=1){
+  patch.target_x=tx;
+  patch.target_y=ty;
  } else {
   patch.target_x=null;
   patch.target_y=null;

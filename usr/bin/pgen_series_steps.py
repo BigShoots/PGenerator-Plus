@@ -17,6 +17,7 @@ READING_FIELDS = (
     "max_luma", "dv_map_mode", "analysis_ire", "target_ire",
     "transport_stimulus", "final_white_refresh", "target_x", "target_y",
     "target_Yn", "target_X", "target_Y", "target_Z",
+    "custom_target_xy", "custom_target_nits",
     "dv_absolute_white_y", "dv_absolute_target_y",
     "dv_absolute_rolloff_pct", "dv_absolute_tunnel_gamma",
     "dv_absolute_st2084_precomp", "series_target_white_y",
@@ -102,13 +103,10 @@ def validate_step(step, index):
 
 
 def expected_luminance(step):
-    for key in ("target_Y", "dv_absolute_target_y"):
+    for key in ("target_Y", "custom_target_nits", "dv_absolute_target_y"):
         if key in step:
             value = number(step.get(key))
             return value if value is not None and value >= 0 else None
-    if "custom_target_nits" in step:
-        value = number(step.get("custom_target_nits"))
-        return value if value is not None and value > 0 else None
     target_yn = number(step.get("target_Yn"))
     black_y = number(step.get("series_target_black_y"))
     if black_y is None or black_y < 0:

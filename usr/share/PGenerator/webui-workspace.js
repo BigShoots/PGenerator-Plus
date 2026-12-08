@@ -1545,6 +1545,7 @@ function meterCustomSeriesStepTargets(step,series,patch){
  if(patch&&Number.isFinite(Number(patch.target_x))&&Number.isFinite(Number(patch.target_y))&&Number(patch.target_x)>0&&Number(patch.target_y)>0){
   out.target_x=Number(patch.target_x);
   out.target_y=Number(patch.target_y);
+  out.custom_target_xy=true;
  } else {
  try{
   if(typeof meterCustomSeriesCodeXYZ==='function'){
@@ -1571,7 +1572,7 @@ function meterCustomSeriesStepTargets(step,series,patch){
  // Volume R=G=B nodes are neutral greys even though the series category is color.
  const isNeutralGrey=Number(step.r)===Number(step.g)&&Number(step.g)===Number(step.b)
   &&(series.category!=='color'||isVolume);
- if(isHdr&&patch&&patch.target_nits!=null&&Number(patch.target_nits)>0){
+ if(patch&&patch.target_nits!=null&&Number(patch.target_nits)>=0){
   out.custom_target_nits=Number(patch.target_nits);
   if(refNits>0) out.target_Yn=Math.round((out.custom_target_nits/refNits)*100000)/100000;
  } else if(!isHdr&&isNeutralGrey&&typeof meterGreyscaleTargetYnForCode==='function'){
@@ -1597,14 +1598,20 @@ function meterBuildCustomSeriesSteps(series,options){
   ?meterCustomSeriesDisplayPatches(series,METER_SERIES_DISPLAY_LIMIT)
   :meterCustomSeriesPatches(series);
  if(!Array.isArray(sourcePatches)||!sourcePatches.length) return [];
- const tenBit=meterPatchBitDepth()===10;
- const inputMax=tenBit?1023:255;
  // Hybrid/skeleton share lattice wire-code mapping (worker patch_code_for_percent).
  // Treating only kind==='lattice' as wire-mapped made hybrid thumbs/targets use
  // raw 0-255 fractions while the panel got limited/full legal codes — mismatch.
  const kind=String(series.kind||'');
  const isVolume=kind==='lattice'||kind==='hybrid'||kind==='skeleton';
  const wire=isVolume?meterLatticeWireRange():null;
+ // Standard DV packs 12-bit source samples into an 8-bit RGB tunnel.
+ // Take native CSV samples as authored and widen older 8/10-bit definitions.
+ const bits=meterPatchBitDepth();
+ const inputMax=isVolume?wire.max:(bits===12?4095:(bits===10?1023:255));
+ const codeFor=(patch,ch)=>{
+  if(bits===12) return patch[ch+'12']??meterCustomSeriesCode10To12(patch[ch+'10']);
+  return meterCustomSeriesClampCode(patch[ch+(bits===10?10:8)],inputMax);
+ };
  const previewForCode=(code)=>{
   const numeric=Number(code)||0;
   return inputMax>255?Math.max(0,Math.min(255,Math.round(numeric*255/inputMax))):Math.max(0,Math.min(255,Math.round(numeric)));
@@ -1612,16 +1619,14 @@ function meterBuildCustomSeriesSteps(series,options){
  const isGrey=!isVolume&&series.category!=='color';
  const fractionPct=(code)=>{
   const numeric=Number(code)||0;
-  if(tenBit){
-   // Manual/imported 10-bit patches are authored in the full 0..1023 code
-   // domain. The general greyscale helper uses the legacy 8-bit-left-shifted
-   // full-range span of 1020, which aliases codes 1020..1023 to the same 100%
-   // step key. Preserve the exact 10-bit stimulus here so each patch remains
-   // independently selectable and replaceable.
-   const tagged=String((series&&series.range)||'').toLowerCase();
+  if(inputMax>255){
+   // Preserve the authored full-scale endpoint. The legacy greyscale
+   // helper uses a left-shifted 8-bit span for full-range signals.
+   const tagged=meterCustomSeriesRangeKey(series.range);
    const limited=tagged==='limited'||(tagged!=='full'&&meterPatchUsesVideoRange());
-   const min=limited?64:0;
-   const span=limited?876:1023;
+   const scale=(inputMax+1)/256;
+   const min=limited?16*scale:0;
+   const span=limited?219*scale:inputMax;
    const maxFraction=limited?1.1:1;
    const fraction=Math.max(0,Math.min(maxFraction,(numeric-min)/span));
    return Math.round(fraction*1000)/10;
@@ -1634,9 +1639,9 @@ function meterBuildCustomSeriesSteps(series,options){
   const fr=(patch&&patch.frac_r!=null)?Number(patch.frac_r):null;
   const fg=(patch&&patch.frac_g!=null)?Number(patch.frac_g):null;
   const fb=(patch&&patch.frac_b!=null)?Number(patch.frac_b):null;
-  const r=isVolume?Math.round(wire.min+(Number.isFinite(fr)?fr:0)*wire.span):meterCustomSeriesClampCode(tenBit?patch.r10:patch.r8,inputMax);
-  const g=isVolume?Math.round(wire.min+(Number.isFinite(fg)?fg:0)*wire.span):meterCustomSeriesClampCode(tenBit?patch.g10:patch.g8,inputMax);
-  const b=isVolume?Math.round(wire.min+(Number.isFinite(fb)?fb:0)*wire.span):meterCustomSeriesClampCode(tenBit?patch.b10:patch.b8,inputMax);
+  const r=isVolume?Math.round(wire.min+(Number.isFinite(fr)?fr:0)*wire.span):codeFor(patch,'r');
+  const g=isVolume?Math.round(wire.min+(Number.isFinite(fg)?fg:0)*wire.span):codeFor(patch,'g');
+  const b=isVolume?Math.round(wire.min+(Number.isFinite(fb)?fb:0)*wire.span):codeFor(patch,'b');
   const greyIre=isGrey?fractionPct(g):(isVolume&&Number.isFinite(fg)?fracToPct(fg):(idx+1));
   const step={
    ire:greyIre,
@@ -1981,15 +1986,18 @@ function meterRenderCustomSeriesEditor(){
  const editor=meterCustomSeriesEditor;
  if(!editor) return;
  const isColor=editor.category==='color';
- const isHdr=editor.mode==='hdr';
+ const show12=editor.mode==='dv'||editor.patches.some(p=>p.r12!=null);
+ const showXY=isColor||editor.patches.some(p=>p.target_x!=null&&p.target_y!=null);
+ const showNits=editor.mode!=='sdr'||editor.patches.some(p=>p.target_nits!=null);
  const head=document.getElementById('meterCustomSeriesEditorHead');
  const body=document.getElementById('meterCustomSeriesEditorBody');
  if(!head||!body) return;
  const th=(label)=>'<th style="text-align:left;padding:6px">'+label+'</th>';
  head.innerHTML='<th style="width:34px;padding:6px" aria-label="Reorder"></th>'+th('Patch')
   +(isColor?th('R 8-bit')+th('G 8-bit')+th('B 8-bit')+th('R 10-bit')+th('G 10-bit')+th('B 10-bit'):th('8-bit')+th('10-bit'))
-  +(isColor?th('Tgt x')+th('Tgt y'):'')
-  +(isHdr?th('Target Y (cd/m²)'):'')
+  +(show12?(isColor?th('R 12-bit')+th('G 12-bit')+th('B 12-bit'):th('12-bit')):'')
+  +(showXY?th('Tgt x')+th('Tgt y'):'')
+  +(showNits?th('Target Y (cd/m²)'):'')
   +th('');
  const inputStyle='width:72px;background:#0d0d15;border:1px solid #2a3140;border-radius:4px;color:#eee;padding:6px;box-sizing:border-box';
  const codeInput=(row,field,value,max,aria)=>'<td style="padding:6px"><input type="number" aria-label="'+aria+'" min="0" max="'+max+'" step="1" data-cs-row="'+row+'" data-cs-field="'+field+'" value="'+value+'" oninput="meterCustomSeriesEditorSync(this)" style="'+inputStyle+'"></td>';
@@ -2002,11 +2010,21 @@ function meterRenderCustomSeriesEditor(){
   } else {
    cells+=codeInput(i,'grey8',p.g8,255,'Patch code, 8-bit')+codeInput(i,'grey10',p.g10,1023,'Patch code, 10-bit');
   }
-  if(isColor){
+  if(show12){
+   const code12=ch=>p[ch+'12']??meterCustomSeriesCode10To12(p[ch+'10']);
+   if(isColor){
+    for(const ch of ['r','g','b']){
+     cells+=codeInput(i,ch+'12',code12(ch),4095,'Patch '+ch.toUpperCase()+' code, 12-bit');
+    }
+   }else{
+    cells+=codeInput(i,'grey12',code12('g'),4095,'Patch code, 12-bit');
+   }
+  }
+  if(showXY){
    cells+='<td style="padding:6px"><input type="number" aria-label="Target chromaticity x" min="0" max="1" step="0.0001" placeholder="auto" title="Explicit target chromaticity x. Blank = derive from the patch codes." data-cs-row="'+i+'" data-cs-field="target_x" value="'+(p.target_x!=null?p.target_x:'')+'" oninput="meterCustomSeriesEditorSync(this)" style="'+inputStyle+'"></td>';
    cells+='<td style="padding:6px"><input type="number" aria-label="Target chromaticity y" min="0" max="1" step="0.0001" placeholder="auto" title="Explicit target chromaticity y. Blank = derive from the patch codes." data-cs-row="'+i+'" data-cs-field="target_y" value="'+(p.target_y!=null?p.target_y:'')+'" oninput="meterCustomSeriesEditorSync(this)" style="'+inputStyle+'"></td>';
   }
-  if(isHdr) cells+='<td style="padding:6px"><input type="number" aria-label="Target luminance (cd/m²)" min="0" max="10000" step="0.1" placeholder="auto" data-cs-row="'+i+'" data-cs-field="target_nits" value="'+(p.target_nits!=null?p.target_nits:'')+'" oninput="meterCustomSeriesEditorSync(this)" style="'+inputStyle+'"></td>';
+  if(showNits) cells+='<td style="padding:6px"><input type="number" aria-label="Target luminance (cd/m²)" min="0" max="10000" step="0.1" placeholder="auto" data-cs-row="'+i+'" data-cs-field="target_nits" value="'+(p.target_nits!=null?p.target_nits:'')+'" oninput="meterCustomSeriesEditorSync(this)" style="'+inputStyle+'"></td>';
   cells+='<td style="padding:6px"><button class="btn btn-sm btn-danger" onclick="meterCustomSeriesEditorRemoveRow('+i+')" title="Remove patch">&#10005;</button></td>';
   return '<tr data-cs-row-index="'+i+'" class="'+(meterCustomSeriesPatchDrag&&meterCustomSeriesPatchDrag.index===i?'is-patch-dragging':'')+'" style="border-bottom:1px solid var(--border)">'+cells+'</tr>';
  }).join('');
@@ -2069,31 +2087,38 @@ function meterCustomSeriesEditorSync(input){
  if(field==='name'){ patch.name=input.value; return; }
  if(field==='target_nits'){
   const v=parseFloat(input.value);
-  patch.target_nits=(Number.isFinite(v)&&v>0)?Math.min(10000,v):null;
+  patch.target_nits=(Number.isFinite(v)&&v>=0)?Math.min(10000,v):null;
   return;
  }
  if(field==='target_x'||field==='target_y'){
   const v=parseFloat(input.value);
-  patch[field]=(Number.isFinite(v)&&v>0&&v<1)?Math.round(v*10000)/10000:null;
+  patch[field]=(Number.isFinite(v)&&v>0&&v<1)?v:null;
   return;
  }
  const raw=parseInt(input.value,10);
  if(!Number.isFinite(raw)) return;
- const grey=field==='grey8'||field==='grey10';
- const tenBit=field.slice(-2)==='10';
- const channels=grey?['r','g','b']:[field.replace(/8$|10$/,'')];
- channels.forEach(ch=>{
-  if(tenBit){
-   patch[ch+'10']=meterCustomSeriesClampCode(raw,1023);
-   patch[ch+'8']=meterCustomSeriesCode10To8(patch[ch+'10']);
-  } else {
-   patch[ch+'8']=meterCustomSeriesClampCode(raw,255);
-   patch[ch+'10']=meterCustomSeriesCode8To10(patch[ch+'8']);
+ const codeField=field.match(/^(grey|r|g|b)(8|10|12)$/);
+ if(!codeField) return;
+ const [,prefix,depth]=codeField;
+ const channels=prefix==='grey'?['r','g','b']:[prefix];
+ const value=meterCustomSeriesClampCode(raw,Math.pow(2,Number(depth))-1);
+ for(const ch of channels){
+  if(depth==='12'){
+   patch[ch+'12']=value;
+   patch[ch+'10']=meterCustomSeriesClampCode(value/4,1023);
+   patch[ch+'8']=meterCustomSeriesClampCode(value/16,255);
+  }else{
+   patch[ch+'10']=depth==='10'?value:meterCustomSeriesCode8To10(value);
+   patch[ch+'8']=depth==='8'?value:meterCustomSeriesCode10To8(value);
+   if(patch[ch+'12']!=null) patch[ch+'12']=meterCustomSeriesCode10To12(patch[ch+'10']);
   }
- });
- const sibling=grey?(tenBit?'grey8':'grey10'):(tenBit?channels[0]+'8':channels[0]+'10');
+ }
  const ref=channels[0];
- meterCustomSeriesEditorSetInput(row,sibling,tenBit?patch[ref+'8']:patch[ref+'10']);
+ for(const bits of ['8','10','12']){
+  if(bits===depth) continue;
+  const code=patch[ref+bits]??meterCustomSeriesCode10To12(patch[ref+'10']);
+  meterCustomSeriesEditorSetInput(row,prefix+bits,code);
+ }
 }
 
 function meterCustomSeriesEditorAddRow(){
@@ -2196,61 +2221,62 @@ function meterExportCustomSeries(format){
  meterDownloadBlob(blob,filename);
 }
 
-// Parse a CalMAN- or ColourSpace-style CSV patch list into sanitised patches.
-// ColourSpace files carry "# Bitdepth N" / "# Range X" comment headers and an
-// index column; CalMAN/generic files are bare "R,G,B" 8-bit triplets. Bit depth
-// comes from the header when present, else is inferred from the value magnitude
-// (any code > 255 => 10-bit). Returns {patches, bits}.
+// Parse legacy triplets and indexed ColourSpace rows, plus named xyY or XYZ.
 function meterCustomSeriesParseCsv(text,bitsHint){
- const lines=String(text||'').split(/\r\n|\r|\n/);
  let headerBits=0;
+ let columns=null;
  const rows=[];
- lines.forEach(line=>{
-  const trimmed=String(line||'').trim();
-  if(!trimmed) return;
-  if(trimmed.charAt(0)==='#'){
-   const bm=trimmed.match(/bit\s*depth\s*[:=]?\s*(\d+)/i);
-   if(bm){ const b=parseInt(bm[1],10); headerBits=(b>=10)?10:8; }
-   return;
+ for(const line of String(text||'').split(/\r\n|\r|\n/)){
+  const trimmed=line.trim();
+  if(!trimmed) continue;
+  if(trimmed.startsWith('#')){
+   const match=trimmed.match(/bit\s*depth\s*[:=]?\s*(8|10|12)\b/i);
+   if(match) headerBits=Number(match[1]);
+   continue;
   }
-  const fields=trimmed.split(',').map(f=>f.trim());
-  const nums=[];
-  for(let i=0;i<fields.length;i++){
-   const n=Number(fields[i]);
-   if(fields[i]!==''&&Number.isFinite(n)) nums.push(n); else break;
+  const fields=trimmed.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+   .map(f=>f.trim().replace(/^"(.*)"$/,'$1').replace(/""/g,'"'));
+  const keys=fields.map(f=>f.toLowerCase());
+  if(['r','g','b'].every(ch=>keys.includes(ch))){
+   columns=keys;
+   continue;
   }
-  // 3 leading numbers => R,G,B; 4+ => index,R,G,B (ColourSpace shape).
-  let rgb=null,nameIdx=-1;
-  if(nums.length>=4){ rgb=[nums[1],nums[2],nums[3]]; nameIdx=4; }
-  else if(nums.length===3){ rgb=[nums[0],nums[1],nums[2]]; nameIdx=3; }
-  if(!rgb) return;
-  // Keep the trailing label verbatim (e.g. "10.0% #1"): the stimulus prefix is
-  // redundant for the measurement (the RGB codes define the patch) but useful
-  // as a human-readable level label, so preserve it in the patch name.
-  const name=(fields.length>nameIdx)?fields.slice(nameIdx).join(' ').trim():'';
-  rows.push({rgb:rgb,name:name});
- });
- // Bit-depth precedence: a "# Bitdepth" header wins; then the caller's hint
- // (derived from the filename, e.g. "..._10bit_10b_legal.csv"); then
- // auto-detect from the max code. The hint is ESSENTIAL for low-stimulus
- // 10-bit files whose codes all fall <=255 (e.g. a 10% grid) -- auto-detect
- // would wrongly call them 8-bit and quadruple every code.
- let bits=headerBits;
- if(!bits && (bitsHint===8||bitsHint===10||bitsHint===12)) bits=bitsHint;
- if(!bits){
-  const maxCode=rows.reduce((m,r)=>Math.max(m,r.rgb[0],r.rgb[1],r.rgb[2]),0);
-  bits=(maxCode>255)?10:8;
+  const numberAt=i=>fields[i]!=null&&fields[i]!==''?Number(fields[i]):NaN;
+  if(columns){
+   const col=key=>numberAt(columns.indexOf(key));
+   const rgb=['r','g','b'].map(col);
+   if(!rgb.every(Number.isFinite)) continue;
+   const name=fields[columns.indexOf('name')]||fields[columns.indexOf('patch')]||'';
+   let x=col('target_x'),y=col('target_y'),nits=col('target_nits');
+   if(columns.includes('target_z')){
+    const z=col('target_z');
+    if([x,y,z].every(v=>Number.isFinite(v)&&v>=0)){
+     const sum=x+y+z;
+     nits=y;
+     x=sum>0?x/sum:NaN;
+     y=sum>0?y/sum:NaN;
+    }else{
+     x=y=NaN;
+    }
+   }
+   rows.push({rgb,name,target_x:x,target_y:y,target_nits:nits});
+  }else{
+   const offset=Number.isFinite(numberAt(3))?1:0;
+   const rgb=[0,1,2].map(i=>numberAt(i+offset));
+   if(!rgb.every(Number.isFinite)) continue;
+   rows.push({rgb,name:fields.slice(offset+3).join(' ')});
+  }
  }
- const tenBit=(bits>=10);
- const scale=(bits===12)?0.25:1;   // store is 10-bit; scale 12-bit codes down
- const totalRows=rows.length;
- const patches=rows.slice(0,METER_CUSTOM_SERIES_MAX_PATCHES).map((r,idx)=>{
-  const raw=tenBit
-   ?{name:r.name,r10:Math.round(r.rgb[0]*scale),g10:Math.round(r.rgb[1]*scale),b10:Math.round(r.rgb[2]*scale)}
-   :{name:r.name,r8:r.rgb[0],g8:r.rgb[1],b8:r.rgb[2]};
-  return meterCustomSeriesSanitizePatch(raw,idx);
+ const maxCode=rows.reduce((max,row)=>Math.max(max,...row.rgb),0);
+ const bits=headerBits||([8,10,12].includes(bitsHint)?bitsHint:(maxCode>1023?12:(maxCode>255?10:8)));
+ const patches=rows.slice(0,METER_CUSTOM_SERIES_MAX_PATCHES).map((row,idx)=>{
+  const [r,g,b]=row.rgb;
+  return meterCustomSeriesSanitizePatch({
+   name:row.name,['r'+bits]:r,['g'+bits]:g,['b'+bits]:b,
+   target_x:row.target_x,target_y:row.target_y,target_nits:row.target_nits
+  },idx);
  });
- return {patches:patches,bits:bits,truncated:totalRows>patches.length,sourceCount:totalRows};
+ return {patches,bits,truncated:rows.length>patches.length,sourceCount:rows.length};
 }
 
 // ---- Import wizard (CalMAN CSV / ColourSpace CSV / CalMAN CCFX) ----
@@ -2268,7 +2294,8 @@ function meterImportBitOptions(sel){
  return [8,10,12].map(b=>'<option value="'+b+'"'+(Number(b)===Number(sel)?' selected':'')+'>'+b+'-bit</option>').join('');
 }
 function meterImportModeOptions(sel){
- return ['sdr','hdr'].map(m=>'<option value="'+m+'"'+(m===sel?' selected':'')+'>'+m.toUpperCase()+'</option>').join('');
+ return [['sdr','SDR'],['hdr','HDR'],['dv','Dolby Vision']].map(([mode,label])=>
+  '<option value="'+mode+'"'+(mode===sel?' selected':'')+'>'+label+'</option>').join('');
 }
 function meterImportRangeOptions(sel){
  const k=(sel==='full')?'full':'limited';
@@ -2286,19 +2313,22 @@ function meterImportDetectRangeFromCsv(text,filename){
  if(m){ const v=m[1].toLowerCase(); return (v==='full'||v==='extended'||v==='pc')?'full':'limited'; }
  return meterImportRangeKeyFromName(filename);
 }
-function meterImportDetectBits(name){
+function meterImportDetectBits(name,fallback=10){
  const n=String(name||'').toLowerCase();
  if(/12\s*-?\s*bit/.test(n)||/\b12b(it)?[_\-. ]/.test(n)) return 12;
+ if(/10\s*-?\s*bit/.test(n)||/\b10b(it)?[_\-. ]/.test(n)) return 10;
  if(/8\s*-?\s*bit/.test(n)||/\b8b(it)?[_\-. ]/.test(n)) return 8;
- return 10;
+ return fallback;
 }
-function meterImportDetectMode(name){
+function meterImportDetectMode(name,fallback='sdr'){
  // Names delimit tokens with underscores (e.g. "..._limited_HDR_10bit"), and
  // "_" is a \w char so \bhdr\b never matches there. Treat any non-letter
  // (start/end/underscore/space/digit) as a token boundary.
  const n=String(name||'').toLowerCase();
+ if(/(^|[^a-z])(dv|dovi|dolby[ _-]*vision)([^a-z]|$)/.test(n)) return 'dv';
  if(/(^|[^a-z])(hdr|pq|hlg|st2084|smpte2084|2084)([^a-z]|$)/.test(n)) return 'hdr';
- return 'sdr';
+ if(/(^|[^a-z])sdr([^a-z]|$)/.test(n)) return 'sdr';
+ return fallback;
 }
 function meterImportDetectRange(name){
  const n=String(name||'').toLowerCase();
@@ -2308,16 +2338,12 @@ function meterImportDetectRange(name){
 function meterImportPctToCode(pct,bits,range){
  let p=Number(pct); if(!Number.isFinite(p)) p=0;
  p=Math.max(0,Math.min(100,p))/100;
- if(Number(bits)===8) return Math.round(range==='full'?p*255:16+p*219);
- return Math.round(range==='full'?p*1023:64+p*876);   // 10-bit store (12-bit maps here too)
+ const scale=Math.pow(2,bits-8);
+ return Math.round(range==='full'?p*(256*scale-1):(16+p*219)*scale);
 }
 function meterImportCcfxPatch(p,bits,range,idx){
  const raw={name:p.name};
- if(Number(bits)===8){
-  raw.r8=meterImportPctToCode(p.r,8,range); raw.g8=meterImportPctToCode(p.g,8,range); raw.b8=meterImportPctToCode(p.b,8,range);
- } else {
-  raw.r10=meterImportPctToCode(p.r,10,range); raw.g10=meterImportPctToCode(p.g,10,range); raw.b10=meterImportPctToCode(p.b,10,range);
- }
+ for(const ch of ['r','g','b']) raw[ch+bits]=meterImportPctToCode(p[ch],bits,range);
  return meterCustomSeriesSanitizePatch(raw,idx);
 }
 // Most CCFX ColorDefinitions are DataType="RGB" (Data1/2/3 = RGB percentages),
@@ -2400,8 +2426,8 @@ function meterImportWizardRenderCsv(text,filename){
  meterImportWizardState={mode:'csv',csvText:text,filename:filename};
  const esc=(s)=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
  const base=String(filename||'').replace(/\.[^.]+$/,'').replace(/[\[\]{}"\\]/g,'').trim();
- const bits=meterImportDetectBits(filename);
- const md=meterImportDetectMode(filename);
+ const bits=meterCustomSeriesParseCsv(text,meterImportDetectBits(filename,0)).bits;
+ const md=meterImportDetectMode(filename,meterCustomSeriesModeKey()==='dv'?'dv':'sdr');
  const rg=meterImportDetectRangeFromCsv(text,filename);
  const inpStyle='background:#0d0d15;border:1px solid #2a3140;border-radius:4px;color:#eee;padding:5px;box-sizing:border-box';
  const body=document.getElementById('meterImportWizardBody');
@@ -2454,15 +2480,15 @@ function meterImportSeriesCategory(patches){
   const av=Number(p&&p[a]),bv=Number(p&&p[b]),cv=Number(p&&p[c]);
   return Number.isFinite(av)&&Number.isFinite(bv)&&Number.isFinite(cv)&&av===bv&&bv===cv;
  };
- // Import parsers normalize both code depths. An all-neutral list is a
- // greyscale series; any chromatic patch keeps the series in Color.
- return list.every(p=>neutral(p,'r8','g8','b8')&&neutral(p,'r10','g10','b10'))?'greyscale':'color';
+ // A chromatic patch at any stored precision keeps the series in Color.
+ return list.every(p=>neutral(p,'r8','g8','b8')&&neutral(p,'r10','g10','b10')
+  &&(p.r12==null||neutral(p,'r12','g12','b12')))?'greyscale':'color';
 }
 function meterImportAddSeries(name,mode,patches,range){
  const st=meterCustomSeriesNormalizeState();
  const src=Array.isArray(patches)?patches:[];
  const kept=src.slice(0,METER_CUSTOM_SERIES_MAX_PATCHES);
- const series={id:st.next_id,category:meterImportSeriesCategory(kept),mode:(mode==='hdr'?'hdr':'sdr'),kind:'manual',
+ const series={id:st.next_id,category:meterImportSeriesCategory(kept),mode:meterCustomSeriesModeKey(mode),kind:'manual',
   range:(range==='full'?'full':'limited'),
   name:String(name||'').replace(/[\[\]{}"\\]/g,'').slice(0,96).trim()||('Imported '+st.next_id),patches:kept};
  st.next_id+=1; st.series.push(series);
@@ -2475,7 +2501,7 @@ async function meterImportWizardCommit(){
  if(st.mode==='csv'){
   const bits=parseInt((document.getElementById('meterImpCsvBits')||{}).value,10)||10;
   const name=String((document.getElementById('meterImpCsvName')||{}).value||'').trim();
-  const mode=((document.getElementById('meterImpCsvMode')||{}).value==='hdr')?'hdr':'sdr';
+  const mode=(document.getElementById('meterImpCsvMode')||{}).value||'sdr';
   const range=((document.getElementById('meterImpCsvRange')||{}).value==='full')?'full':'limited';
   const parsed=meterCustomSeriesParseCsv(st.csvText,bits);
   if(!parsed.patches.length){ toast('No patches found in that CSV',true); return; }
@@ -2487,7 +2513,7 @@ async function meterImportWizardCommit(){
    const ck=document.getElementById('meterImpCk_'+i); if(!ck||!ck.checked) return;
    const name=String((document.getElementById('meterImpNm_'+i)||{}).value||s.name).trim()||s.name;
    const bits=parseInt((document.getElementById('meterImpBd_'+i)||{}).value,10)||10;
-   const mode=((document.getElementById('meterImpMd_'+i)||{}).value==='hdr')?'hdr':'sdr';
+   const mode=(document.getElementById('meterImpMd_'+i)||{}).value||'sdr';
    const rangeKey=((document.getElementById('meterImpRg_'+i)||{}).value==='full')?'full':'limited';
    const patches=s.patches.map((p,pi)=>meterImportCcfxPatch(p,bits,(rangeKey==='full'?'full':'legal'),pi));
    const added=meterImportAddSeries(name,mode,patches,rangeKey);
@@ -13176,7 +13202,7 @@ async function meterRunSeries(options){
 		   ire:step.ire,r:step.r,g:step.g,b:step.b,
 		   input_max:(step.input_max!=null&&step.input_max!=='')?step.input_max:_stepInputMax,
 		   name:step.name,target_x:step.target_x,target_y:step.target_y,target_Yn:step.target_Yn,
-		   custom_target_nits:step.custom_target_nits,
+		   custom_target_nits:step.custom_target_nits,custom_target_xy:step.custom_target_xy,
 		   colorchecker_rebase_white:step.colorchecker_rebase_white,
 		   colorchecker_linear_r:step.colorchecker_linear_r,
 		   colorchecker_linear_g:step.colorchecker_linear_g,

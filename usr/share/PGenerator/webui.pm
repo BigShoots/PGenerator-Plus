@@ -4779,7 +4779,8 @@ sub webui_custom_series_steps_from_body (@) {
   $step.=",\"target_x\":".($num{"target_x"}+0) if(defined $num{"target_x"});
   $step.=",\"target_y\":".($num{"target_y"}+0) if(defined $num{"target_y"});
   $step.=",\"target_Yn\":".($num{"target_Yn"}+0) if(defined $num{"target_Yn"});
-  $step.=",\"custom_target_nits\":".($num{"custom_target_nits"}+0) if(defined $num{"custom_target_nits"});
+  $step.=",\"custom_target_nits\":".($num{"custom_target_nits"}+0) if(defined $num{"custom_target_nits"} && $num{"custom_target_nits"}>=0);
+  $step.=',"custom_target_xy":true' if($obj=~/"custom_target_xy"\s*:\s*true/i);
   if($obj=~/"colorchecker_rebase_white"\s*:\s*true/i) {
    $step.=',"colorchecker_rebase_white":true';
    foreach my $key (qw(colorchecker_linear_r colorchecker_linear_g colorchecker_linear_b colorchecker_code_min colorchecker_code_span)) {
@@ -6532,7 +6533,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	 my $series_max_luma_num=($max_luma+0);
 	 my $series_pattern_bits=($signal_mode eq "dv") ? 12
 	  : ((int($pgenerator_conf{"max_bpc"}||8)>=10) ? 10 : 8);
-	 my $series_transport_bits=int($pgenerator_conf{"max_bpc"}||$series_pattern_bits);
+	 my $series_transport_bits=($signal_mode eq "dv") ? 8 : int($pgenerator_conf{"max_bpc"}||$series_pattern_bits);
 	 $series_transport_bits=8 if($series_transport_bits!=8
 	  && $series_transport_bits!=10 && $series_transport_bits!=12);
 	 my $series_headroom_strategy="none";
