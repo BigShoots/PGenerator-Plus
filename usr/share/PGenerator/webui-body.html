@@ -614,6 +614,11 @@ __PG_LOGO_DARK__
           <input type="checkbox" id="meterSeriesBeepEnabled" onchange="meterSeriesBeepToggleChanged()"> Series Complete Beep
          </label>
         </div>
+        <div class="meter-xyz-toggle-row" id="meterSeriesKeepToggleWrap">
+         <label class="meter-toggle meter-field-label" title="Read Series normally clears the chart before it starts. With this on, the existing readings stay on the chart and each one is replaced as its patch is read again, so you can compare the new readings with the old ones as the series runs. AutoCal, Build 3D LUT and Display Profiler series always start from a clear chart.">
+          <input type="checkbox" id="meterSeriesKeepEnabled" onchange="meterSeriesKeepToggleChanged()"> Keep Chart Data When Reading Series
+         </label>
+        </div>
     </div>
    </section>
    <section class="meter-settings-group meter-settings-group-target" aria-labelledby="meterSettingsTargetTitle">

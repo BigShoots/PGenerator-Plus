@@ -602,6 +602,7 @@ function applyConfigState(nextConfig){
  // persists across page loads.
  try{ meterRestoreLowLightHandler(); }catch(e){}
  try{ meterRestoreSeriesBeepPref(); }catch(e){}
+ try{ meterRestoreSeriesKeepPref(); }catch(e){}
  try{ meterRestoreTargetLevels(); }catch(e){}
 	 // DV settings
 	 setVal('dv_transport',dvTransportMode(config.dv_transport));
@@ -17418,6 +17419,24 @@ function meterRestoreSeriesBeepPref(){
  if(!el) return;
  try{ el.checked=localStorage.getItem(METER_SERIES_BEEP_KEY)==='1'; }catch(e){}
 }
+// Read Series normally starts from an empty chart. With this setting on, a
+// manually started full series keeps the readings already on the chart and
+// replaces each one as its patch is measured again.
+const METER_SERIES_KEEP_KEY='pgen.meter.seriesKeepReadings';
+let meterSeriesKeepRunActive=false;
+function meterSeriesKeepEnabled(){
+ const el=document.getElementById('meterSeriesKeepEnabled');
+ return !!(el&&el.checked);
+}
+function meterSeriesKeepToggleChanged(){
+ const el=document.getElementById('meterSeriesKeepEnabled');
+ try{ localStorage.setItem(METER_SERIES_KEEP_KEY,(el&&el.checked)?'1':'0'); }catch(e){}
+}
+function meterRestoreSeriesKeepPref(){
+ const el=document.getElementById('meterSeriesKeepEnabled');
+ if(!el) return;
+ try{ el.checked=localStorage.getItem(METER_SERIES_KEEP_KEY)==='1'; }catch(e){}
+}
 
 // Calibration-card low-light handler: below the target-luminance trigger,
 // take 2/3/5 physical samples on one persistent meter process. The server
@@ -18736,6 +18755,8 @@ async function meterStop(){
  if(meterSeriesPolling){clearInterval(meterSeriesPolling);meterSeriesPolling=null;}
  const hadSeriesStop=meterSeriesRunning||meterSeriesAwaitingReady||meterSeriesSpectroSetupActive;
  meterSeriesRunning=false;
+ // A stopped Keep Chart Data run leaves the merged chart as it stands.
+ if(meterSeriesKeepRunActive){meterSeriesKeepRunActive=false;meterSelectionBaselineReadings=null;}
  meterSeriesAwaitingReady=false;
  meterSeriesSpectroSetupActive=false;
  meterReadySignalPending=false;

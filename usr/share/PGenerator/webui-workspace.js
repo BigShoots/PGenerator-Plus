@@ -1784,6 +1784,7 @@ function meterRestoreSelectionWhiteReference(readings){
 }
 
 function meterClearSelectionBaseline(){
+ meterSeriesKeepRunActive=false;
  meterSelectionBaselineReadings=null;
  meterSelectionBaselineWhite=null;
  meterSelectionWillMeasureWhite=false;
@@ -13073,9 +13074,24 @@ async function meterRunSeries(options){
   // per step no matter how many runs were done (bench: pinned at 'pass 1
   // done — re-run'). Stale-context wipes stay where they belong: Clear,
   // reload, disconnect, series switch — none of which is a re-run.
+  // Keep Chart Data: a manually started full series keeps what is on the
+  // chart and overwrites each reading as its patch is measured again.
+  // Workflow series (AutoCal reports, Build 3D LUT) always start clean.
+  const keepBaseline=(meterSeriesKeepEnabled()&&!meterInternalSeriesWorkflow&&!meterBuild3dLutPending)
+   ?meterFilterReadingsForCurrentSteps(meterCloneReadingsSnapshot(meterReadings),meterActiveSeriesType)
+     .filter(rd=>rd&&rd.luminance!=null&&!rd.error)
+   :[];
+  if(keepBaseline.length){
+   meterSeriesKeepRunActive=true;
+   meterSelectionBaselineReadings=keepBaseline;
+   meterReplaceReadings(meterAttachSeriesMeta(keepBaseline.slice()),true);
+   if(!meterWhiteReading||!meterReadingHasLuminance(meterWhiteReading)) meterWhiteReading=savedWhiteSnapshot;
+   if(!meterSeriesBaselineBlack) meterSeriesBaselineBlack=savedBlackSnapshot;
+  }else{
   meterReplaceReadings([],true);
   meterWhiteReading=savedWhiteSnapshot;
   meterSeriesBaselineBlack=savedBlackSnapshot;
+  }
  }
  const targetWhiteState=meterTargetWhiteLevel();
  meterSeriesWaitingForWhiteReference=!!(targetWhiteState.useMeasured&&!selectionHasSavedWhite);
@@ -13095,7 +13111,7 @@ async function meterRunSeries(options){
  meterSeriesAwaitingReady=false;
  meterSeriesSpectroSetupActive=false;
  meterReadySignalPending=false;
- meterLastChartCount=meterSeriesSelectionRunActive
+ meterLastChartCount=(meterSeriesSelectionRunActive||meterSeriesKeepRunActive)
   ?(Array.isArray(meterReadings)?meterReadings.filter(rd=>rd&&rd.luminance!=null).length:0)
   :0;
  meterLastChartSignature='';
@@ -13135,7 +13151,7 @@ async function meterRunSeries(options){
  if(uiCaps.thumbs) meterBuildPatchThumbs(sortedSteps,completedForThumbs,null);
  meterSetThumbsVisible(uiCaps.thumbs);
  // Selection: keep plotted samples. Full series: empty preset targets only.
- if(meterSeriesSelectionRunActive&&Array.isArray(meterReadings)&&meterReadings.some(rd=>rd&&rd.luminance!=null)){
+ if((meterSeriesSelectionRunActive||meterSeriesKeepRunActive)&&Array.isArray(meterReadings)&&meterReadings.some(rd=>rd&&rd.luminance!=null)){
   const isColorKeep=meterActiveSeriesType==='colors'||meterActiveSeriesType==='saturations';
   const keepSorted=isColorKeep?[...meterReadings]:[...meterReadings].sort((a,b)=>(a.ire||0)-(b.ire||0));
   drawAllCharts(keepSorted);
@@ -13255,7 +13271,7 @@ async function meterRunSeries(options){
    document.getElementById('meterReadSeriesBtn').classList.remove('btn-success');
    return false;
 	  }
-	  toast((meterSeriesSelectionRunActive?'Selection':'Series')+' started: '+r.total_steps+' steps');
+	  toast((meterSeriesSelectionRunActive?'Selection':'Series')+' started: '+r.total_steps+' steps'+(meterSeriesKeepRunActive?', keeping the existing chart data':''));
 	  meterSetActiveSeriesChartContext(r);
 	  if(r.series_id) meterSharedSeriesId=String(r.series_id);
   meterInstallServerSeriesSteps(r,meterActiveSeriesType,meterActiveSeriesPoints,
@@ -13393,6 +13409,10 @@ async function meterPollSeries(){
 	    :(Array.isArray(meterReadings)?meterReadings:[]);
 	   meterReplaceReadings(meterAttachSeriesMeta(
 	    meterRestoreSelectionWhiteReference(meterMergeSeriesReadings(baseline,incoming))
+	   ),true);
+	  }else if(meterSeriesKeepRunActive){
+	   meterReplaceReadings(meterAttachSeriesMeta(
+	    meterMergeSeriesReadings(meterSelectionBaselineReadings,incoming)
 	   ),true);
 	  }else{
 	   meterReplaceReadings(incoming,true);
