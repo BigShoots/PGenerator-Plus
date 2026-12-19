@@ -1768,6 +1768,14 @@ sub lg_picture_get_workflow (@) {
     $unsupported{$key}=$single_message||$message||"Unsupported picture setting";
    }
   }
+  # Some models report blackLevel as one value for each analogue colour
+  # system (ntsc, pal, ..., unknown) and not as a single value. When every
+  # entry agrees that value is reported; a map that disagrees is passed on.
+  if(ref($settings{"blackLevel"}) eq "HASH" && %{$settings{"blackLevel"}}) {
+   my %distinct=map { (defined($_) && !ref($_)) ? ("v:$_"=>$_) : ("ref"=>undef) } values(%{$settings{"blackLevel"}});
+   my @distinct=keys(%distinct);
+   $settings{"blackLevel"}=$distinct{$distinct[0]} if(@distinct == 1 && $distinct[0] ne "ref");
+  }
   return (\%settings,{
    type => %settings ? "response" : "error",
    payload => { settings => \%settings, unsupported_keys => \%unsupported },

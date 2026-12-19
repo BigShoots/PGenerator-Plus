@@ -1792,6 +1792,13 @@ sub _best_available_manual {
 sub _item_settings {
     my ($item) = @_;
     my $settings = ref($item->{settings}) eq 'HASH' ? PGAutomation::clone($item->{settings}) : {};
+    # A job saved before the TV read reported one black level value can hold
+    # the per-colour-system map. Use its single value when every entry agrees.
+    if (ref($settings->{blackLevel}) eq 'HASH' && %{$settings->{blackLevel}}) {
+        my %distinct = map { (defined($_) && !ref($_)) ? ("v:$_" => $_) : (ref => undef) } values %{$settings->{blackLevel}};
+        my @distinct = keys %distinct;
+        $settings->{blackLevel} = $distinct{$distinct[0]} if @distinct == 1 && $distinct[0] ne 'ref';
+    }
     my $hazards = ref($item->{hazards}) eq 'ARRAY' ? $item->{hazards} : [];
     my $capabilities = ref($item->{hazard_capabilities}) eq 'HASH' ? $item->{hazard_capabilities} : {};
     foreach my $default_key (qw(energySaving aiPicture)) {

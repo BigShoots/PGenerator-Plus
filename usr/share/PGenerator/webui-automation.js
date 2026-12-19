@@ -585,7 +585,14 @@ function pgAutomationSettingCandidates(){
  const signal=pgAutomationValue('Signal','sdr');
  return keys.filter(key=>!(key==='hdrDynamicToneMapping'&&signal!=='hdr10')&&!(key==='colorGamut'&&signal==='dv')&&!(key==='gamma'&&signal!=='sdr'));
 }
-function pgAutomationSettingValue(value){return value==null?'':typeof value==='object'?JSON.stringify(value):String(value);}
+function pgAutomationSettingValue(value){
+ // A TV can report one value for each analogue colour system (blackLevel on
+ // some models). When every entry agrees, that one value is shown and saved.
+ if(value&&typeof value==='object'&&!Array.isArray(value)){
+  const distinct=Array.from(new Set(Object.values(value).map(entry=>entry!==null&&typeof entry==='object'?null:String(entry))));
+  if(distinct.length===1&&distinct[0]!==null)return distinct[0];
+ }
+ return value==null?'':typeof value==='object'?JSON.stringify(value):String(value);}
 function pgAutomationRenderSettingsEditor(){
  const editor=pgAutomationEl('SettingsEditor');
  const pinned=pgAutomation.pinnedKeys||[];

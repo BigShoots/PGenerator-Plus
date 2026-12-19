@@ -12493,6 +12493,56 @@ sub webui_create_logs_bundle (@) {
  } else {
   push @out, "(no autocal run records found)";
  }
+ # Automation keeps its own record of each queue run: the queue as it ran,
+ # the settings checks, the before and after readings and the quality
+ # result. The AutoCal run records above hold the calibration workers only,
+ # so a report about an automation result needs these as well.
+ my $_AUTOMATION_RUN_KEEP=3;
+ push @out, "", "--- Automation Run Records (last $_AUTOMATION_RUN_KEEP) ---";
+ my $automation_base=$ENV{PGEN_AUTOMATION_DIR} || "/var/lib/PGenerator/automation";
+ my @automation_runs = sort { ((stat($b))[9]||0) <=> ((stat($a))[9]||0) }
+  grep { -d $_ } glob("$automation_base/runs/*");
+ if(@automation_runs) {
+  splice(@automation_runs,$_AUTOMATION_RUN_KEEP) if(@automation_runs > $_AUTOMATION_RUN_KEEP);
+  # The worker state and logs are copies of the files in the AutoCal run
+  # records, so they are left out here.
+  my %worker_copy=map { $_=>1 } qw(grey-state.json 3d-state.json dv-profile-state.json grey-log.txt 3d-log.txt dv-profile-log.txt);
+  my $automation_budget=12*1024*1024;
+  for my $rundir (@automation_runs) {
+   push @out, "", "=== automation run dir: $rundir ===";
+   my @pending=($rundir);
+   my @files=();
+   while(@pending) {
+    my $dir=shift(@pending);
+    opendir(my $dh,$dir) || next;
+    my @entries=sort grep { $_ ne "." && $_ ne ".." } readdir($dh);
+    closedir($dh);
+    for my $entry (@entries) {
+     my $path="$dir/$entry";
+     next if(-l $path);
+     if(-d $path) { push @pending,$path; }
+     elsif(-f $path && $entry =~ /\.(?:json|ndjson|txt|log)\z/ && !$worker_copy{$entry}) { push @files,$path; }
+    }
+   }
+   push @out, "(no record files found)" if(!@files);
+   for my $path (sort @files) {
+    my $size=(-s $path)||0;
+    push @out, "", "[".substr($path,length($rundir)+1)."]";
+    if($size > 2*1024*1024 || $size > $automation_budget) {
+     push @out, "(left out: $size bytes)";
+     next;
+    }
+    $automation_budget-=$size;
+    my $content="";
+    if(open(my $fh,"<",$path)) { local $/; $content=<$fh>; close($fh); }
+    $content="" if(!defined($content));
+    chomp($content);
+    push @out, ($content ne "") ? $content : "(empty)";
+   }
+  }
+ } else {
+  push @out, "(no automation run records found)";
+ }
  push @out, "", "--- Full AutoCal Report State (latest run: pre/post-cal series reads) ---";
  my @report_files=sort { ((stat($b))[9]||0) <=> ((stat($a))[9]||0) }
   (glob("/var/lib/PGenerator/reports/full-autocal/*.json"),glob("/tmp/PGenerator_full_autocal_reports/*.json"));

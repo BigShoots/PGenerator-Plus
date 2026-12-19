@@ -9805,7 +9805,7 @@ function meterReadingUsesColorDeltaForm(reading){
 function meterColorDeltaEForm(){
  const sel=document.getElementById('meterColorDeltaEForm');
  if(sel && sel.value) return sel.value;
- return 'de2000';
+ return 'deitp';
 }
 
 function meterGreyDeltaResult(reading,modeOrIncl,form,gwWeight){
