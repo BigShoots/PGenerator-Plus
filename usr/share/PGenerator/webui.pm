@@ -14801,6 +14801,40 @@ sub webui_pattern_image_text_center (@) {
  &webui_pattern_image_text($image,$text,$x,$y,$scale,$r,$g,$b);
 }
 
+# PNG written directly with zlib. ImageMagick takes several seconds to encode
+# a dithered 4K frame on a Pi 4 class board, which is longer than the page
+# waits for the pattern request; this is about ten times faster and the
+# pixels are identical.
+sub webui_pattern_png_native_available (@) {
+ our $webui_pattern_png_native;
+ $webui_pattern_png_native=(eval { require Compress::Zlib; 1 } ? 1 : 0) if(!defined($webui_pattern_png_native));
+ return $webui_pattern_png_native;
+}
+
+sub webui_pattern_image_save_png_native (@) {
+ my ($file,$w,$h,$buf)=@_;
+ return 0 if(!&webui_pattern_png_native_available());
+ my $row_len=$w*3;
+ return 0 if($w < 1 || $h < 1 || bytes::length($buf) != $row_len*$h);
+ my $ok=eval {
+  my $raw="";
+  for(my $y=0;$y<$h;$y++) { $raw.="\0".bytes::substr($buf,$y*$row_len,$row_len); }
+  my $data=Compress::Zlib::compress($raw,1);
+  die "deflate\n" if(!defined($data));
+  my $chunk=sub {
+   my ($type,$body)=@_;
+   return pack("N",bytes::length($body)).$type.$body.pack("N",Compress::Zlib::crc32($type.$body));
+  };
+  my $tmp="$file.tmp.$$";
+  open(my $fh,">",$tmp) or die "open\n";
+  binmode($fh);
+  my $written=&webui_pattern_write_all($fh,"\x89PNG\r\n\x1a\n".$chunk->("IHDR",pack("NNCCCCC",$w,$h,8,2,0,0,0)).$chunk->("IDAT",$data).$chunk->("IEND",""));
+  if(!close($fh) || !$written || !rename($tmp,$file)) { unlink($tmp); die "write\n"; }
+  1;
+ };
+ return ($ok && -f $file) ? 1 : 0;
+}
+
 sub webui_pattern_image_save (@) {
  my $image=shift;
  my $file=shift;
@@ -14808,6 +14842,7 @@ sub webui_pattern_image_save (@) {
  my $buf=$image->{"buf"};
  utf8::downgrade($buf,1);
  if($file=~/\.png$/i) {
+  return 1 if(&webui_pattern_image_save_png_native($file,$image->{"w"},$image->{"h"},$buf));
   return 0 if(!$convert || !-x $convert);
   unlink($file);
   return 0 if(!open(my $fh,"|-",$convert,"-size",$image->{"w"}."x".$image->{"h"},"-depth","8","rgb:-","PNG24:$file"));
@@ -14836,7 +14871,7 @@ sub webui_pattern_diag_image_file (@) {
  $name=~s/[^a-z0-9_]+/_/g;
  $name="diag" if($name eq "");
  my $base="$var_dir/running/webui_pattern_".$name;
- return "$base.png" if($convert && -x $convert);
+ return "$base.png" if(&webui_pattern_png_native_available() || ($convert && -x $convert));
  return "$var_dir/tmp/webui_pattern_".$name.".ppm";
 }
 

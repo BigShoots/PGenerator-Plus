@@ -2614,14 +2614,18 @@ async function showPattern(name,ev){
  const label=ev&&ev.currentTarget?diagTileLabel(ev.currentTarget):name.replace(/_/g,' ');
  diagSetNow(label);
  try{
-  const r=await fetchJSON('/api/pattern',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await fetchJSON('/api/pattern',{method:'POST',_quiet:true,_timeoutMs:30000,headers:{'Content-Type':'application/json'},
    body:JSON.stringify({name:name,signal_mode:getVal('signal_mode'),
     max_luma:document.getElementById('max_luma').value})});
   if(r&&r.status==='ok') toast('Pattern: '+label);
+  // No reply is not a refusal: an image pattern can take a while to build on
+  // a slow board and may still appear. Keep the tile active so a second click
+  // stops it.
+  else if(!r) toast('No reply from PGenerator yet. If the pattern appears, click the tile again to stop it.',true);
   else {
    clearActive();
    diagSetInfoHtml('');
-   toast(r?r.message:'Pattern error',true);
+   toast(r.message||'Pattern error',true);
   }
  }catch(e){
   clearActive();
