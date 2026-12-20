@@ -14493,6 +14493,10 @@ function meterPatchDeselectIgnoreTarget(event){
  // scroll container itself, with no DOM element for the scrollbar.
  if(clientX>=root.clientWidth||clientY>=root.clientHeight) return true;
  if(!target||!target.closest) return false;
+ // Click-away applies inside the measurement workspaces only. The sidebar,
+ // the header and the other workspaces leave the patch on the display, so
+ // opening Output (or any other page) does not blank it.
+ if(!target.closest('#meterCard,#meter3dLutWorkspaceCard')) return true;
  if(target.closest('#meterPatchThumbs,#meterReadBtnRow')) return true;
  if(target!==root&&(target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth)){
   const bounds=target.getBoundingClientRect();
@@ -16940,6 +16944,16 @@ function meterDrawRgbBalanceNoiseWhiskers(ctx,chart,xSteps,noiseBands,yMin,yMax)
  ctx.restore();
 }
 
+// RGB balance axis half-range (percent either side of 100). The axis grows
+// in fixed steps and only once a value is actually beyond the current range,
+// so the chart does not shift every time a reading comes close to the edge
+// while a series is running.
+function meterRgbBalanceAxisHalfRange(needed){
+ const n=Number(needed);
+ if(!Number.isFinite(n)||n<=5) return 5;
+ const step=n<=30?5:(n<=100?10:25);
+ return Math.ceil(n/step-1e-9)*step;
+}
 function drawRGBChart(gs,allSteps,readingMap){
  const ctx=getChartCtx('chartRGB');
  if(!ctx) return;
@@ -16981,16 +16995,14 @@ function drawRGBChart(gs,allSteps,readingMap){
  let halfRange=5;
  if(allVals.length>0){
   const dataMin=Math.min(...allVals),dataMax=Math.max(...allVals);
-  const margin=Math.max(1,(dataMax-dataMin)*0.15);
-  const needed=Math.max(100-(dataMin-margin),(dataMax+margin)-100);
-  halfRange=Math.max(5,Math.ceil(needed));
+  halfRange=meterRgbBalanceAxisHalfRange(Math.max(100-dataMin,dataMax-100));
  }
  // Noise whiskers may widen the axis, but at most to twice the span the data
  // itself needs: a noisy meter near black must not flatten the traces into
  // the 100% line. Whiskers beyond the axis are clipped with open ends.
  const bandList=Object.values(noiseBands);
  const noiseMax=bandList.length?Math.max(...bandList.map(b=>meterRgbBalanceNoiseMax(b))):0;
- if(noiseMax>0) halfRange=Math.max(halfRange,Math.min(Math.ceil(noiseMax*1.1),halfRange*2));
+ if(noiseMax>0) halfRange=Math.max(halfRange,Math.min(meterRgbBalanceAxisHalfRange(noiseMax*1.1),halfRange*2));
  yMin=100-halfRange;
  yMax=100+halfRange;
  ({min:yMin,max:yMax}=meterApplyLinearYZoom('chartRGB',yMin,yMax,100));
