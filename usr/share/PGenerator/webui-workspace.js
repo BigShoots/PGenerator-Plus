@@ -14481,56 +14481,9 @@ function meterBindThumbDragSelection(){
 }
 meterBindThumbDragSelection();
 
-// Patch selection is transient. Mouse clicks can clear it immediately, but on
-// touch devices wait until pointerup proves the gesture was a tap. Deselecting
-// on the initial touch restyles the patch strip and resets the pattern, which
-// stalls the first frame of a page-scroll gesture over a chart.
-let meterPatchDeselectPointer=null;
-function meterPatchDeselectIgnoreTarget(event){
- const {target,clientX,clientY}=event;
- const root=document.documentElement;
- // Native scrollbars can deliver pointer events on the viewport or on the
- // scroll container itself, with no DOM element for the scrollbar.
- if(clientX>=root.clientWidth||clientY>=root.clientHeight) return true;
- if(!target||!target.closest) return false;
- // Click-away applies inside the measurement workspaces only. The sidebar,
- // the header and the other workspaces leave the patch on the display, so
- // opening Output (or any other page) does not blank it.
- if(!target.closest('#meterCard,#meter3dLutWorkspaceCard')) return true;
- if(target.closest('#meterPatchThumbs,#meterReadBtnRow')) return true;
- if(target!==root&&(target.scrollHeight>target.clientHeight||target.scrollWidth>target.clientWidth)){
-  const bounds=target.getBoundingClientRect();
-  const innerLeft=bounds.left+target.clientLeft;
-  const innerTop=bounds.top+target.clientTop;
-  const style=getComputedStyle(target);
-  if(/auto|scroll|overlay/.test(style.overflowY)&&
-     (clientX>=innerLeft+target.clientWidth||clientX<innerLeft)) return true;
-  if(/auto|scroll|overlay/.test(style.overflowX)&&clientY>=innerTop+target.clientHeight) return true;
- }
- return false;
-}
-document.addEventListener('pointerdown',event=>{
- if(event.button!==0||meterPatchDisplayLockedForRead()||meterSelectedThumbIre==null) return;
- if(meterPatchDeselectIgnoreTarget(event)) return;
- // A drag or touch scroll may start on ordinary workspace content.
- meterPatchDeselectPointer={pointerId:event.pointerId,x:event.clientX,y:event.clientY,moved:false};
-},true);
-document.addEventListener('pointermove',event=>{
- const pending=meterPatchDeselectPointer;
- if(!pending||pending.pointerId!==event.pointerId||pending.moved) return;
- if(Math.abs(event.clientX-pending.x)>8||Math.abs(event.clientY-pending.y)>8) pending.moved=true;
-},true);
-document.addEventListener('pointerup',event=>{
- const pending=meterPatchDeselectPointer;
- if(!pending||pending.pointerId!==event.pointerId) return;
- meterPatchDeselectPointer=null;
- if(pending.moved||meterPatchDisplayLockedForRead()||meterSelectedThumbIre==null) return;
- if(meterPatchDeselectIgnoreTarget(event)) return;
- try{ meterDeselectCurrentPatch(); }catch(e){}
-},true);
-document.addEventListener('pointercancel',event=>{
- if(meterPatchDeselectPointer&&meterPatchDeselectPointer.pointerId===event.pointerId) meterPatchDeselectPointer=null;
-},true);
+// A selected patch stays selected, and on the display, until its own
+// thumbnail is clicked again or another patch is chosen. Clicking elsewhere
+// on the page does not clear it.
 
 // Pre-populate ALL charts with grids and placeholder points before readings
 function meterGreyChartX(step,steps,idx){

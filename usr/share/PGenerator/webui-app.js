@@ -19195,7 +19195,7 @@ function meterPatchDisplayLockedForRead(){
 }
 
 function meterDeselectCurrentPatch(options){
- // Click-away deselection normally stops the displayed pattern. During any
+ // Deselecting a patch normally stops the displayed pattern. During any
  // read that would change the light being integrated by the meter, so keep
  // the current patch selected unless a workflow explicitly forces teardown.
  if(meterPatchDisplayLockedForRead()&&!(options&&options.force)){
