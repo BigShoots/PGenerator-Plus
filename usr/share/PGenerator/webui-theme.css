@@ -225,7 +225,7 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .fac-summary{font-size:.82rem;color:var(--text2);line-height:1.5}
 .fac-stages{margin:8px 0 0;padding-left:18px;font-size:.78rem;color:var(--text2);line-height:1.6}
 .fac-stages li{margin:0 0 2px}
-.fac-whitepoint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:var(--text)}
+.fac-whitepoint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:.78rem;color:var(--text)}
 .fac-whitepoint label{font-weight:600}
 .fac-whitepoint select{width:auto;min-width:150px;font-size:.8rem;padding:6px 24px 6px 10px}
 .fac-whitepoint-xy{color:var(--text2);font-variant-numeric:tabular-nums}

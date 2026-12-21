@@ -8480,11 +8480,6 @@ function meterFullAutoCalConfirmDialog(options){
 	   });
 	   message.appendChild(list);
 	  }
-	  // The opening prompt carries the white point choice. It is read when the
-	  // greyscale stage starts, after this prompt, so a change here applies to
-	  // the whole run (greyscale and 3D LUT).
-	  const whiteRow=(opts.showPostCalTouchupChoice&&typeof meterWhitePointBuildPromptRow==='function')?meterWhitePointBuildPromptRow():null;
-	  if(whiteRow) message.appendChild(whiteRow);
 	 }
 	 if(touchupChoiceRow){
 	  touchupChoiceRow.style.display=opts.showPostCalTouchupChoice?'':'none';
@@ -10484,6 +10479,7 @@ function meterAutoCalAfterDisplayType(){
  }
  const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
  if(hdrNote) hdrNote.style.display=(mode==='hdr10')?'':'none';
+ try{ meterAutoCalUseCaseWhitePointReset(); }catch(e){}
  meterAutoCalPhase='usecase';
  meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
 }
@@ -10532,6 +10528,19 @@ async function meterAutoCalUseCaseContinue(){
  const choice=sel?sel.value:'keep';
  const statusEl=document.getElementById('meterAutoCalUseCaseStatus');
  const btn=document.getElementById('meterAutoCalUseCaseContinueBtn');
+ // White point first: the run's target white was captured when the wizard
+ // opened, so the choice made on this step replaces it for every stage.
+ if(typeof meterAutoCalUseCaseWhitePointApply==='function'){
+  if(btn) btn.disabled=true;
+  const whiteError=await meterAutoCalUseCaseWhitePointApply();
+  if(btn) btn.disabled=false;
+  if(whiteError){
+   if(statusEl) statusEl.textContent=whiteError;
+   return;
+  }
+  if(meterAutoCalPendingConfig) meterAutoCalPendingConfig.wp=meterTargetWhitePoint();
+  if(statusEl) statusEl.textContent='';
+ }
  if(choice!=='keep'){
   const want=METER_AUTOCAL_USECASE_OUTPUT[choice];
   const differs=want&&(String(getVal('color_format')||'0')!==want.color_format

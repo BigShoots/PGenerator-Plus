@@ -6954,38 +6954,61 @@ function meterWhitePointModeChanged(quiet){
  return settled;
 }
 
-// The white point choice for the Auto Cal opening prompt: the same list as
-// the Calibration page, with the x / y it resolves to. Alternative, Measured
-// and Custom use the display, reading or values already set on that page.
-function meterWhitePointBuildPromptRow(){
+// White point choice on the Auto Cal "What will this display be used for?"
+// step. It starts on D65 every run and is applied when the step is continued,
+// so cancelling the wizard leaves the Calibration page as it was. Alternative,
+// Measured and Custom use the display, reading or values set on that page.
+function meterAutoCalUseCaseWhitePointInfo(mode){
+ if(mode==='d65') return 'x 0.3127  y 0.3290';
+ const preset=METER_WHITE_POINT_PRESETS[mode];
+ if(preset) return 'x '+preset[0].toFixed(4)+'  y '+preset[1].toFixed(4);
+ if(mode==='awp'){
+  const sel=document.getElementById('meterAwpProfile');
+  const opt=sel&&sel.selectedOptions&&sel.selectedOptions[0];
+  return (opt&&opt.value)?('Calculated for '+opt.textContent):'Choose a display in the white point options on the Calibration page first';
+ }
+ const x=parseFloat((document.getElementById('meterTargetWhiteX')||{}).value||'');
+ const y=parseFloat((document.getElementById('meterTargetWhiteY')||{}).value||'');
+ if(x>0&&y>0&&x+y<1) return 'x '+x.toFixed(4)+'  y '+y.toFixed(4)+' from the Calibration page';
+ return 'Set it in the white point options on the Calibration page first';
+}
+
+function meterAutoCalUseCaseWhitePointChanged(){
+ const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
+ const info=document.getElementById('meterAutoCalUseCaseWhitePointInfo');
+ if(sel&&info) info.textContent=meterAutoCalUseCaseWhitePointInfo(sel.value);
+}
+
+function meterAutoCalUseCaseWhitePointReset(){
+ const block=document.getElementById('meterAutoCalUseCaseTargets');
+ const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
+ // The DCI white belongs to that target, so there is nothing to choose.
+ const applies=meterTargetGamutUsesD65(meterActiveGamutKey());
+ if(block) block.style.display=applies?'':'none';
+ if(sel) sel.value='d65';
+ meterAutoCalUseCaseWhitePointChanged();
+}
+
+// Apply the step's choice to the run. Returns '' when applied, or the reason
+// it could not be.
+async function meterAutoCalUseCaseWhitePointApply(){
+ const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
  const main=document.getElementById('meterWhitePointMode');
- if(!main||!meterTargetGamutUsesD65(meterActiveGamutKey())) return null;
- const row=document.createElement('div');
- row.className='fac-whitepoint';
- const label=document.createElement('label');
- label.textContent='White point';
- label.htmlFor='meterFullAutoCalWhitePoint';
- const select=document.createElement('select');
- select.id='meterFullAutoCalWhitePoint';
- select.className='inline-select';
- Array.from(main.options).forEach(opt=>select.appendChild(new Option(opt.textContent,opt.value)));
- select.value=meterWhitePointMode();
- const value=document.createElement('span');
- value.className='fac-whitepoint-xy';
- const show=()=>{
-  const wp=meterTargetWhitePoint();
-  value.textContent='x '+wp.x.toFixed(4)+'  y '+wp.y.toFixed(4);
- };
- select.onchange=async()=>{
-  main.value=select.value;
-  value.textContent='...';
-  try{ await meterWhitePointModeChanged(true); }catch(e){}
-  select.value=meterWhitePointMode();
-  show();
- };
- show();
- row.appendChild(label);row.appendChild(select);row.appendChild(value);
- return row;
+ if(!sel||!main||!meterTargetGamutUsesD65(meterActiveGamutKey())) return '';
+ const mode=String(sel.value||'d65');
+ if(mode==='measured'||mode==='manual'){
+  const x=parseFloat((document.getElementById('meterTargetWhiteX')||{}).value||'');
+  const y=parseFloat((document.getElementById('meterTargetWhiteY')||{}).value||'');
+  if(!(x>0&&y>0&&x+y<1)) return 'Set the white point x / y on the Calibration page first, or choose another white point.';
+ }
+ main.value=mode;
+ let ok=true;
+ try{ ok=await meterWhitePointModeChanged(true); }catch(e){ ok=false; }
+ if(mode==='awp'&&!ok){
+  const status=document.getElementById('meterAwpStatus');
+  return 'No alternative white point could be calculated. '+((status&&status.textContent)||'')+' Choose another white point.';
+ }
+ return '';
 }
 
 function meterAwpProfileValue(entry){

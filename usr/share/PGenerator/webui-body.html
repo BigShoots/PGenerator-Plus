@@ -2159,6 +2159,22 @@ __PG_AUTOMATION_CARD__
 	   <label class="meter-toggle" style="display:flex;margin-bottom:6px"><input type="radio" name="meterAutoCalUseCase" value="console"> Game Console <span style="color:var(--text2)">&nbsp;(RGB, Full range 0-255, 10-bit)</span></label>
 	   <label class="meter-toggle" style="display:flex"><input type="radio" name="meterAutoCalUseCase" value="keep" checked> Keep current output settings</label>
 	   <div id="meterAutoCalUseCaseHdrNote" style="display:none;font-size:.72rem;color:var(--text2);margin-top:8px">HDR10 note: YCbCr 4:4:4 Limited is the panel's native HDR signalling mode and the recommended choice. RGB modes are supported for PC and console sources. The HDR gamma target is fixed and not part of this wizard.</div>
+	   <div class="fac-options" id="meterAutoCalUseCaseTargets">
+	    <div class="fac-options-title">Targets</div>
+	    <div class="fac-whitepoint">
+	     <label for="meterAutoCalUseCaseWhitePoint">White point</label>
+	     <select id="meterAutoCalUseCaseWhitePoint" class="inline-select" onchange="meterAutoCalUseCaseWhitePointChanged()">
+	      <option value="d65" selected>D65</option>
+	      <option value="d93">D93 (9300 K)</option>
+	      <option value="d60">D60 (ACES)</option>
+	      <option value="d50">D50</option>
+	      <option value="awp">Alternative (AWP)</option>
+	      <option value="measured">Measured</option>
+	      <option value="manual">Custom x / y</option>
+	     </select>
+	     <span class="fac-whitepoint-xy" id="meterAutoCalUseCaseWhitePointInfo"></span>
+	    </div>
+	   </div>
 	   <div id="meterAutoCalUseCaseStatus" style="font-size:.72rem;color:var(--text2);margin-top:8px"></div>
 	  </div>
 	  <div id="meterAutoCalGammaBox" class="meter-autocal-step-box" style="display:none;margin:-2px 0 12px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15">
