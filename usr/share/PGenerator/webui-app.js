@@ -6678,24 +6678,50 @@ function meterMeasuredWhiteChromaticity(reading){
  return null;
 }
 
-function meterUseMeasuredWhiteTarget(){
- const xy=meterMeasuredWhiteChromaticity(meterFindMeasuredWhiteReading());
- if(!xy){
-  toast('Read a white patch first.',true);
-  return false;
- }
+// Show a white patch, read it, and take its x / y as the target. The reading
+// is not added to the charts.
+async function meterMeasureWhiteTarget(){
+ if(meterActionPending){toast('Meter operation already in progress',true);return false;}
+ if(!(await meterEnsureDetected())){toast('No meter detected',true);return false;}
+ if(!(await meterCalibrationRequirePatternProvider())) return false;
+ if(meterSeriesRunning){toast('Series scan is running \u2014 stop it first',true);return false;}
+ if(!meterEnsureAppliedGeneratorSettings()) return false;
  const xEl=document.getElementById('meterTargetWhiteX');
  const yEl=document.getElementById('meterTargetWhiteY');
- if(!xEl||!yEl) return false;
- xEl.value=xy.x.toFixed(4);
- yEl.value=xy.y.toFixed(4);
- meterWhitePointSetMode('measured');
- updateMeterTargetWhitepointVisibility();
- if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
- saveMeterSettings();
- meterOnGreyRefChange();
- meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
- return true;
+ const step=meterFindReferenceWhiteStepForRead({series_type:'greyscale',ire:100,stimulus:100,name:'100%'});
+ if(!xEl||!yEl||!step) return false;
+ const btn=document.getElementById('meterMeasureWhiteBtn');
+ if(meterContinuousActive) fetchJSON('/api/meter/stop',{method:'POST',_quiet:true,_timeoutMs:5000});
+ meterActionPending=true;
+ meterUpdateReadButtons();
+ if(btn){ btn.disabled=true; btn.textContent='Measuring...'; }
+ let ok=false;
+ try{
+  const readContext={dtype:getEffectiveDisplayType(),rr:getMeterRefreshRate(),delay:meterDelayMs(),
+   patternSignalRange:meterMeasurementPatchSignalRange(),requireDeviceReady:meterSelectedMeasurementRequiresReady()};
+  await meterDisplayPatch(step,{fresh:false,allowAfterStop:true});
+  const result=await meterStartSingleRead(meterBuildManualReadPayload(step,readContext));
+  const reading=meterReadResultOk(result)?result.readings[result.readings.length-1]:null;
+  const xy=meterMeasuredWhiteChromaticity(reading);
+  if(!xy){
+   toast((result&&result.message)||'The white patch could not be read.',true);
+  }else{
+   xEl.value=xy.x.toFixed(4);
+   yEl.value=xy.y.toFixed(4);
+   meterWhitePointSetMode('measured');
+   updateMeterTargetWhitepointVisibility();
+   if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
+   saveMeterSettings();
+   meterOnGreyRefChange();
+   meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
+   ok=true;
+  }
+ }catch(e){toast('Meter read error: '+e.message,true);}
+ finally{
+  if(btn){ btn.disabled=false; btn.textContent='Measure white'; }
+  if(!meterPendingDeviceReadyAction) await meterFinishSingleRead();
+ }
+ return ok;
 }
 
 const GAMUT_PRESETS=__PG_GAMUT_PRESETS__;
@@ -6857,7 +6883,7 @@ function meterSelectedTargetGamutKey(){
 
 // --- White point target -----------------------------------------------------
 // One choice sets the target white: D65, an alternative white point (AWP)
-// calculated from the display's spectra, the white the meter last read, or a
+// calculated from the display's spectra, a white patch read by the meter, or a
 // typed x / y. Anything other than D65 is stored as Custom D65 plus an x / y
 // pair, which is what the charts, targets and AutoCal already read.
 let meterAwpPendingMeasure=false;
@@ -6968,6 +6994,7 @@ function meterAwpPopulateProfiles(){
  };
  sel.innerHTML='';
  sel.appendChild(option('','Choose a display...'));
+ sel.appendChild(option('__measure','Measure this display with a spectro...'));
  items.forEach(item=>sel.appendChild(option(item.value,item.label)));
  const want=keep||meterAwpProfileFromMeterProfile();
  if(want&&items.some(item=>item.value===want)) sel.value=want;
@@ -6990,6 +7017,13 @@ function meterAwpPopulateProfiles(){
 function meterAwpOnChoiceChange(){
  const sel=document.getElementById('meterAwpProfile');
  const refSel=document.getElementById('meterAwpReference');
+ // Measuring is a way to get a display into the list, not a display itself:
+ // put the selection back and let the wizard add the measured profile.
+ if(sel&&sel.value==='__measure'){
+  sel.value=Array.from(sel.options).some(opt=>opt.value===meterAwpSavedProfile)?meterAwpSavedProfile:'';
+  meterAwpMeasure();
+  return;
+ }
  meterAwpSavedProfile=String((sel&&sel.value)||'');
  meterAwpSavedReference=String((refSel&&refSel.value)||'d65');
  saveMeterSettings();
@@ -7007,7 +7041,7 @@ async function meterAwpCalculate(){
  const value=String(sel.value||'');
  const cut=value.indexOf(':');
  if(cut<1){
-  meterAwpSetStatus('Choose a display, or measure this one with a spectrophotometer.',true);
+  meterAwpSetStatus('Choose a display.',true);
   return false;
  }
  const request=++meterAwpRequest;
@@ -16226,7 +16260,7 @@ let meterNoiseAnalysisContext=null;
 //  - gamut:   meterAnalysisGamutKey — the lin-RGB matrix the L* deltas are
 //             taken through (the Target Gamut handler regrades live);
 //  - whitept: meterTargetWhitePoint — target XY (custom-D65 fields, and
-//             meterUseMeasuredWhiteTarget writes them programmatically);
+//             meterMeasureWhiteTarget writes them programmatically);
 //  - tech:    the Display Type select — a technology change resets Meter
 //             Profile directly (no change event fires, review #22 round 5
 //             P2), so the effective correction identity must be tracked at

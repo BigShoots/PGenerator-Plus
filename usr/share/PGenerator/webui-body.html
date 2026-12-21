@@ -651,7 +651,7 @@ __PG_LOGO_DARK__
     <select id="meterWhitePointMode" class="inline-select" onchange="meterWhitePointModeChanged()">
      <option value="d65" selected>D65</option>
      <option value="awp">Alternative (AWP)</option>
-     <option value="measured">From a reading</option>
+     <option value="measured">Measured</option>
      <option value="manual">Custom x / y</option>
     </select>
     <input type="checkbox" id="meterCustomD65Enabled" hidden>
@@ -667,7 +667,7 @@ __PG_LOGO_DARK__
        <div class="meter-wp-section" data-wp-mode="awp" id="meterAwpPanel">
         <div class="meter-wp-grid">
          <div class="meter-wp-wide">
-          <label class="meter-field-label" for="meterAwpProfile">Display <span class="meter-help-tip" title="The result comes from this display's red, green, blue and white spectra. Pick the profile for your model, or measure your own display with a spectrophotometer." aria-label="Display help">?</span></label>
+          <label class="meter-field-label" for="meterAwpProfile">Display <span class="meter-help-tip" title="The display the white point is calculated for. Pick the profile for your model. To use your own panel's spectra, choose Measure this display at the top of the list; it needs a spectrophotometer." aria-label="Display help">?</span></label>
           <select id="meterAwpProfile" onchange="meterAwpOnChoiceChange()"><option value="">Choose a display...</option></select>
          </div>
          <div>
@@ -684,16 +684,13 @@ __PG_LOGO_DARK__
           <select id="meterAwpReference" onchange="meterAwpOnChoiceChange()"><option value="d65" selected>D65 daylight</option><option value="crt">Reference CRT</option></select>
          </div>
         </div>
-        <div class="meter-awp-row">
-         <button class="btn btn-sm btn-secondary" type="button" id="meterAwpMeasureBtn" onclick="meterAwpMeasure()" title="Measure this display with a spectrophotometer and use its own spectra">Measure this display...</button>
-        </div>
         <div class="meter-awp-status" id="meterAwpStatus" role="status" aria-live="polite"></div>
        </div>
        <div class="meter-wp-section" data-wp-mode="measured">
         <div class="meter-awp-row">
-         <button class="btn btn-sm btn-secondary" type="button" onclick="meterUseMeasuredWhiteTarget()">Use last white reading</button>
+         <button class="btn btn-sm btn-secondary" type="button" id="meterMeasureWhiteBtn" onclick="meterMeasureWhiteTarget()">Measure white</button>
         </div>
-        <div class="meter-awp-status">Takes the x / y of the white patch the meter last read.</div>
+        <div class="meter-awp-status">Shows a white patch and reads it with the meter.</div>
        </div>
       </div>
      </div>
