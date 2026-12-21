@@ -229,6 +229,12 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .fac-whitepoint label{font-weight:600}
 .fac-whitepoint select{width:auto;min-width:150px;font-size:.8rem;padding:6px 24px 6px 10px}
 .fac-whitepoint-xy{color:var(--text2);font-variant-numeric:tabular-nums}
+.fac-wp-detail{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin-top:10px;font-size:.78rem;color:var(--text2)}
+.fac-wp-detail[hidden]{display:none}
+.fac-wp-detail label{display:flex;align-items:center;gap:8px}
+.fac-wp-detail select{width:auto;min-width:130px;max-width:260px;font-size:.8rem;padding:6px 24px 6px 10px}
+.fac-wp-detail input[type=number]{width:92px;font-size:.8rem;padding:6px 8px;background-color:#0d0d15;border:1px solid var(--border);border-radius:6px;color:var(--text);font-variant-numeric:tabular-nums}
+.fac-wp-detail input[type=number]:read-only{color:var(--text2)}
 .fac-options{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
 .fac-options-title{font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
 .fac-option{display:block;margin:0 0 14px}

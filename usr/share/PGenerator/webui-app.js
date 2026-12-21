@@ -6680,48 +6680,51 @@ function meterMeasuredWhiteChromaticity(reading){
 
 // Show a white patch, read it, and take its x / y as the target. The reading
 // is not added to the charts.
-async function meterMeasureWhiteTarget(){
- if(meterActionPending){toast('Meter operation already in progress',true);return false;}
- if(!(await meterEnsureDetected())){toast('No meter detected',true);return false;}
- if(!(await meterCalibrationRequirePatternProvider())) return false;
- if(meterSeriesRunning){toast('Series scan is running \u2014 stop it first',true);return false;}
- if(!meterEnsureAppliedGeneratorSettings()) return false;
- const xEl=document.getElementById('meterTargetWhiteX');
- const yEl=document.getElementById('meterTargetWhiteY');
+// Shows a white patch and reads its chromaticity. Returns {x,y} or null.
+async function meterMeasureWhiteXy(btn){
+ if(meterActionPending){toast('Meter operation already in progress',true);return null;}
+ if(!(await meterEnsureDetected())){toast('No meter detected',true);return null;}
+ if(!(await meterCalibrationRequirePatternProvider())) return null;
+ if(meterSeriesRunning){toast('Series scan is running \u2014 stop it first',true);return null;}
+ if(!meterEnsureAppliedGeneratorSettings()) return null;
  const step=meterFindReferenceWhiteStepForRead({series_type:'greyscale',ire:100,stimulus:100,name:'100%'});
- if(!xEl||!yEl||!step) return false;
- const btn=document.getElementById('meterMeasureWhiteBtn');
+ if(!step) return null;
  if(meterContinuousActive) fetchJSON('/api/meter/stop',{method:'POST',_quiet:true,_timeoutMs:5000});
  meterActionPending=true;
  meterUpdateReadButtons();
  if(btn){ btn.disabled=true; btn.textContent='Measuring...'; }
- let ok=false;
+ let xy=null;
  try{
   const readContext={dtype:getEffectiveDisplayType(),rr:getMeterRefreshRate(),delay:meterDelayMs(),
    patternSignalRange:meterMeasurementPatchSignalRange(),requireDeviceReady:meterSelectedMeasurementRequiresReady()};
   await meterDisplayPatch(step,{fresh:false,allowAfterStop:true});
   const result=await meterStartSingleRead(meterBuildManualReadPayload(step,readContext));
   const reading=meterReadResultOk(result)?result.readings[result.readings.length-1]:null;
-  const xy=meterMeasuredWhiteChromaticity(reading);
-  if(!xy){
-   toast((result&&result.message)||'The white patch could not be read.',true);
-  }else{
-   xEl.value=xy.x.toFixed(4);
-   yEl.value=xy.y.toFixed(4);
-   meterWhitePointSetMode('measured');
-   updateMeterTargetWhitepointVisibility();
-   if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
-   saveMeterSettings();
-   meterOnGreyRefChange();
-   meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
-   ok=true;
-  }
+  xy=meterMeasuredWhiteChromaticity(reading);
+  if(!xy) toast((result&&result.message)||'The white patch could not be read.',true);
  }catch(e){toast('Meter read error: '+e.message,true);}
  finally{
   if(btn){ btn.disabled=false; btn.textContent='Measure white'; }
   if(!meterPendingDeviceReadyAction) await meterFinishSingleRead();
  }
- return ok;
+ return xy;
+}
+
+async function meterMeasureWhiteTarget(){
+ const xEl=document.getElementById('meterTargetWhiteX');
+ const yEl=document.getElementById('meterTargetWhiteY');
+ if(!xEl||!yEl) return false;
+ const xy=await meterMeasureWhiteXy(document.getElementById('meterMeasureWhiteBtn'));
+ if(!xy) return false;
+ xEl.value=xy.x.toFixed(4);
+ yEl.value=xy.y.toFixed(4);
+ meterWhitePointSetMode('measured');
+ updateMeterTargetWhitepointVisibility();
+ if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
+ saveMeterSettings();
+ meterOnGreyRefChange();
+ meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
+ return true;
 }
 
 const GAMUT_PRESETS=__PG_GAMUT_PRESETS__;
@@ -6957,26 +6960,77 @@ function meterWhitePointModeChanged(quiet){
 // White point choice on the Auto Cal "What will this display be used for?"
 // step. It starts on D65 every run and is applied when the step is continued,
 // so cancelling the wizard leaves the Calibration page as it was. Alternative,
-// Measured and Custom use the display, reading or values set on that page.
+// Measured and Custom have their own options on the step, started from that page.
+let meterAutoCalUseCaseAwpRequest=0;
+let meterAutoCalUseCaseAwpResult=null;
+function meterAutoCalUseCaseWhiteXy(){
+ const x=parseFloat((document.getElementById('meterAutoCalUseCaseWhiteX')||{}).value||'');
+ const y=parseFloat((document.getElementById('meterAutoCalUseCaseWhiteY')||{}).value||'');
+ return (x>0&&y>0&&x+y<1)?{x,y}:null;
+}
 function meterAutoCalUseCaseWhitePointInfo(mode){
  if(mode==='d65') return 'x 0.3127  y 0.3290';
  const preset=METER_WHITE_POINT_PRESETS[mode];
  if(preset) return 'x '+preset[0].toFixed(4)+'  y '+preset[1].toFixed(4);
  if(mode==='awp'){
-  const sel=document.getElementById('meterAwpProfile');
-  const opt=sel&&sel.selectedOptions&&sel.selectedOptions[0];
-  return (opt&&opt.value)?('Calculated for '+opt.textContent):'Choose a display in the white point options on the Calibration page first';
+  const r=meterAutoCalUseCaseAwpResult;
+  if(r&&r.error) return r.error;
+  if(r&&r.x>0) return 'x '+r.x.toFixed(4)+'  y '+r.y.toFixed(4);
+  return '';
  }
- const x=parseFloat((document.getElementById('meterTargetWhiteX')||{}).value||'');
- const y=parseFloat((document.getElementById('meterTargetWhiteY')||{}).value||'');
- if(x>0&&y>0&&x+y<1) return 'x '+x.toFixed(4)+'  y '+y.toFixed(4)+' from the Calibration page';
- return 'Set it in the white point options on the Calibration page first';
+ if(mode==='measured') return meterAutoCalUseCaseWhiteXy()?'':'Press Measure white to read a white patch with the meter';
+ return meterAutoCalUseCaseWhiteXy()?'':'Enter the x and y to aim for';
 }
 
-function meterAutoCalUseCaseWhitePointChanged(){
+// Calculates the alternative white for the choices on this step without
+// touching the Calibration page, so the result shows before Continue.
+async function meterAutoCalUseCaseAwpPreview(){
+ const val=id=>String((document.getElementById(id)||{}).value||'');
+ const info=document.getElementById('meterAutoCalUseCaseWhitePointInfo');
+ const show=()=>{
+  const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
+  if(info&&sel&&sel.value==='awp') info.textContent=meterAutoCalUseCaseWhitePointInfo('awp');
+ };
+ const value=val('meterAutoCalUseCaseAwpProfile');
+ const cut=value.indexOf(':');
+ const request=++meterAutoCalUseCaseAwpRequest;
+ if(cut<1){
+  meterAutoCalUseCaseAwpResult={error:'Choose a display'};
+  show();
+  return false;
+ }
+ meterAutoCalUseCaseAwpResult={error:'Calculating...'};
+ show();
+ let r=null;
+ try{
+  r=await fetchJSON('/api/awp/compute',{method:'POST',headers:{'Content-Type':'application/json'},_quiet:true,
+   body:JSON.stringify({source:value.slice(0,cut),ccss:value.slice(cut+1),observer:val('meterAutoCalUseCaseAwpObserver')||'2015_2',reference:val('meterAutoCalUseCaseAwpReference')||'d65'})});
+ }catch(e){ r=null; }
+ if(request!==meterAutoCalUseCaseAwpRequest) return false;
+ const x=r?Number(r.x):NaN,y=r?Number(r.y):NaN;
+ const ok=!!(r&&r.status==='ok'&&x>0&&x<1&&y>0&&y<1);
+ meterAutoCalUseCaseAwpResult=ok?{x,y}:{error:(r&&r.message)||'Could not calculate a white point for this display'};
+ show();
+ return ok;
+}
+
+function meterAutoCalUseCaseWhitePointChanged(typing){
  const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
  const info=document.getElementById('meterAutoCalUseCaseWhitePointInfo');
- if(sel&&info) info.textContent=meterAutoCalUseCaseWhitePointInfo(sel.value);
+ if(!sel) return;
+ const mode=String(sel.value||'d65');
+ const awp=document.getElementById('meterAutoCalUseCaseWpAwp');
+ const xyBox=document.getElementById('meterAutoCalUseCaseWpXy');
+ if(awp) awp.hidden=mode!=='awp';
+ if(xyBox) xyBox.hidden=!(mode==='measured'||mode==='manual');
+ ['meterAutoCalUseCaseWhiteX','meterAutoCalUseCaseWhiteY'].forEach(id=>{
+  const el=document.getElementById(id);
+  if(el) el.readOnly=mode==='measured';
+ });
+ const btn=document.getElementById('meterAutoCalUseCaseMeasureWhiteBtn');
+ if(btn) btn.style.display=mode==='measured'?'':'none';
+ if(info) info.textContent=meterAutoCalUseCaseWhitePointInfo(mode);
+ if(mode==='awp'&&typing!==true) meterAutoCalUseCaseAwpPreview();
 }
 
 function meterAutoCalUseCaseWhitePointReset(){
@@ -6986,20 +7040,68 @@ function meterAutoCalUseCaseWhitePointReset(){
  const applies=meterTargetGamutUsesD65(meterActiveGamutKey());
  if(block) block.style.display=applies?'':'none';
  if(sel) sel.value='d65';
+ // The detail controls start from what the Calibration page has, so a display
+ // or x / y already set there does not have to be entered again.
+ [['meterAutoCalUseCaseAwpProfile','meterAwpProfile'],['meterAutoCalUseCaseAwpObserver','meterAwpObserver'],['meterAutoCalUseCaseAwpReference','meterAwpReference']].forEach(pair=>{
+  const mine=document.getElementById(pair[0]);
+  const page=document.getElementById(pair[1]);
+  if(!mine||!page) return;
+  mine.innerHTML=page.innerHTML;
+  mine.value=page.value;
+ });
+ [['meterAutoCalUseCaseWhiteX','meterTargetWhiteX'],['meterAutoCalUseCaseWhiteY','meterTargetWhiteY']].forEach(pair=>{
+  const mine=document.getElementById(pair[0]);
+  const page=document.getElementById(pair[1]);
+  if(mine&&page) mine.value=page.value;
+ });
+ meterAutoCalUseCaseAwpResult=null;
  meterAutoCalUseCaseWhitePointChanged();
 }
 
-// Apply the step's choice to the run. Returns '' when applied, or the reason
-// it could not be.
+// Reads a white patch for the Measured choice. The wizard holds the meter
+// while this step is open, so it is released for the read and taken back.
+async function meterAutoCalUseCaseMeasureWhite(){
+ const held=meterActionPending;
+ meterActionPending=false;
+ let xy=null;
+ try{ xy=await meterMeasureWhiteXy(document.getElementById('meterAutoCalUseCaseMeasureWhiteBtn')); }
+ finally{
+  if(held&&meterAutoCalPhase==='usecase'){ meterActionPending=true; meterUpdateReadButtons(); }
+ }
+ if(!xy) return false;
+ const xEl=document.getElementById('meterAutoCalUseCaseWhiteX');
+ const yEl=document.getElementById('meterAutoCalUseCaseWhiteY');
+ if(xEl) xEl.value=xy.x.toFixed(4);
+ if(yEl) yEl.value=xy.y.toFixed(4);
+ meterAutoCalUseCaseWhitePointChanged(true);
+ return true;
+}
+
+// Applies the white point chosen on the use case step to the Calibration
+// page. Returns an error message, or '' when the white point is in place.
 async function meterAutoCalUseCaseWhitePointApply(){
  const sel=document.getElementById('meterAutoCalUseCaseWhitePoint');
  const main=document.getElementById('meterWhitePointMode');
  if(!sel||!main||!meterTargetGamutUsesD65(meterActiveGamutKey())) return '';
  const mode=String(sel.value||'d65');
  if(mode==='measured'||mode==='manual'){
-  const x=parseFloat((document.getElementById('meterTargetWhiteX')||{}).value||'');
-  const y=parseFloat((document.getElementById('meterTargetWhiteY')||{}).value||'');
-  if(!(x>0&&y>0&&x+y<1)) return 'Set the white point x / y on the Calibration page first, or choose another white point.';
+  const xy=meterAutoCalUseCaseWhiteXy();
+  if(!xy) return mode==='measured'?'Press Measure white first, or choose another white point.':'Enter the white point x and y, or choose another white point.';
+  const xEl=document.getElementById('meterTargetWhiteX');
+  const yEl=document.getElementById('meterTargetWhiteY');
+  if(xEl) xEl.value=xy.x.toFixed(4);
+  if(yEl) yEl.value=xy.y.toFixed(4);
+ }
+ if(mode==='awp'){
+  const copy=(from,to)=>{
+   const a=document.getElementById(from),b=document.getElementById(to);
+   if(a&&b&&a.value!=='') b.value=a.value;
+   return b?String(b.value||''):'';
+  };
+  if(!String((document.getElementById('meterAutoCalUseCaseAwpProfile')||{}).value||'')) return 'Choose the display for the alternative white point, or choose another white point.';
+  meterAwpSavedProfile=copy('meterAutoCalUseCaseAwpProfile','meterAwpProfile');
+  copy('meterAutoCalUseCaseAwpObserver','meterAwpObserver');
+  meterAwpSavedReference=copy('meterAutoCalUseCaseAwpReference','meterAwpReference')||'d65';
  }
  main.value=mode;
  let ok=true;

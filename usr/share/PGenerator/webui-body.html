@@ -2174,6 +2174,16 @@ __PG_AUTOMATION_CARD__
 	     </select>
 	     <span class="fac-whitepoint-xy" id="meterAutoCalUseCaseWhitePointInfo"></span>
 	    </div>
+	    <div class="fac-wp-detail" id="meterAutoCalUseCaseWpAwp" hidden>
+	     <label>Display <select id="meterAutoCalUseCaseAwpProfile" class="inline-select" onchange="meterAutoCalUseCaseAwpPreview()"></select></label>
+	     <label>Observer <select id="meterAutoCalUseCaseAwpObserver" class="inline-select" onchange="meterAutoCalUseCaseAwpPreview()"></select></label>
+	     <label>Match to <select id="meterAutoCalUseCaseAwpReference" class="inline-select" onchange="meterAutoCalUseCaseAwpPreview()"></select></label>
+	    </div>
+	    <div class="fac-wp-detail" id="meterAutoCalUseCaseWpXy" hidden>
+	     <label>x <input type="number" id="meterAutoCalUseCaseWhiteX" min="0.001" max="0.999" step="0.0001" placeholder="0.3127" oninput="meterAutoCalUseCaseWhitePointChanged(true)"></label>
+	     <label>y <input type="number" id="meterAutoCalUseCaseWhiteY" min="0.001" max="0.999" step="0.0001" placeholder="0.3290" oninput="meterAutoCalUseCaseWhitePointChanged(true)"></label>
+	     <button class="btn btn-sm btn-secondary" type="button" id="meterAutoCalUseCaseMeasureWhiteBtn" onclick="meterAutoCalUseCaseMeasureWhite()">Measure white</button>
+	    </div>
 	   </div>
 	   <div id="meterAutoCalUseCaseStatus" style="font-size:.72rem;color:var(--text2);margin-top:8px"></div>
 	  </div>
