@@ -1581,6 +1581,7 @@ void ofxRPI4Window::EGL_info()
 int ofxRPI4Window::isHDR = 0;
 int ofxRPI4Window::isDoVi = 0;
 int ofxRPI4Window::is_std_DoVi = 0;
+int ofxRPI4Window::std_dovi_avi_colorimetry = 9;
 int ofxRPI4Window::bit_depth = 0;
 int ofxRPI4Window::mode_idx = 0;
 int ofxRPI4Window::dv_profile = 2;
@@ -3707,7 +3708,10 @@ void ofxRPI4Window::FlipPage(bool flip, uint32_t fb_id)
 
 			updateDoVi_Infoframe(dv_status, dv_interface); // Enable Standard DOVI infoframe
 			struct avi_infoframe avi_infoframe;
-			avi_infoframe.colorimetry = avi_info.colorimetry; //Default
+			// BT.2020 RGB (9) or Default/no data (0), conf dv_std_colorimetry.
+			// avi_info.colorimetry is always 0 for RGB (main.cpp), which left
+			// this branch disagreeing with the BT.2020 command.pm writes.
+			avi_infoframe.colorimetry = (std_dovi_avi_colorimetry == 0) ? 0 : 9;
 			avi_infoframe.rgb_quant_range = 2; //Full range [0-255]
 			avi_infoframe.output_format = avi_info.output_format; //0 RGB444; //YCrCb422, doesnt work with YCrCb420
 			avi_infoframe.max_bpc = avi_info.max_bpc; // only works in 8 bit

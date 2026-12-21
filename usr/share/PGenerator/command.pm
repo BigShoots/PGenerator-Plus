@@ -298,6 +298,15 @@ sub hdr_colorimetry(@) {
  return "9";
 }
 
+# AVI colorimetry for Standard (TV-led) Dolby Vision: 9 (BT.2020) unless
+# dv_std_colorimetry=0 asks for Default (C=0, no data). The renderer reads
+# the same key. The conf colorimetry itself stays 9 so every other path
+# that pins HDR/DV to BT.2020 is unchanged.
+sub std_dv_avi_colorimetry(@) {
+ my $value=$pgenerator_conf{"dv_std_colorimetry"};
+ return (defined $value && "$value" eq "0") ? 0 : 9;
+}
+
 ###############################################
 #  Apply DRM Connector Properties (KMS only)  #
 ###############################################
@@ -528,7 +537,15 @@ sub apply_drm_properties (@) {
  # HDR10/HLG are BT.2020 too (see normalize_signal_mode_conf); this also
  # runs outside a renderer start (the daemon's in-place refresh).
  $colorimetry=&hdr_colorimetry($colorimetry) if(int($pgenerator_conf{"is_hdr"} || 0) == 1);
- if($colorimetry ne "" && $colorimetry > 0) {
+ # Standard DV can be flagged Default instead (dv_std_colorimetry=0); the
+ # renderer commits the same value, so write it here too or this start-up
+ # write would leave BT.2020 on the connector under it.
+ my $std_dv_default=($is_dv && int($pgenerator_conf{"is_std_dovi"} || 0) == 1 && &std_dv_avi_colorimetry() == 0) ? 1 : 0;
+ if($std_dv_default) {
+  &modetest_connector_write($connector_id,"Colorimetry",0);
+  &modetest_connector_write($connector_id,"Colorspace",0);
+  &log("DRM: Set Colorimetry/Colorspace=0 (Default) for Standard Dolby Vision on connector $connector_id");
+ } elsif($colorimetry ne "" && $colorimetry > 0) {
   my $colorspace=&map_kms_colorspace($colorimetry,$color_fmt);
   # The legacy Pi4 Colorimetry property uses the same signal-format specific
   # enums as the newer Colorspace property.
