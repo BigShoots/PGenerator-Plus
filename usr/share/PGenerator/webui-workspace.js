@@ -1520,7 +1520,7 @@ function meterCustomSeriesCodeGamut(series){
  // applies the gamut conversion a second time and pulls every edge inward.
  const mode=(typeof meterCustomSeriesModeKey==='function')
   ?meterCustomSeriesModeKey(series&&series.mode):String((series&&series.mode)||'sdr').toLowerCase();
- if((mode==='hdr'||mode==='dv')&&typeof GAMUT_PRESETS!=='undefined'&&GAMUT_PRESETS.bt2020) return GAMUT_PRESETS.bt2020;
+ if((mode==='hdr'||mode==='dv')&&typeof GAMUT_PRESETS!=='undefined'&&GAMUT_PRESETS.bt2020) return (typeof meterGamutForTargetWhite==='function')?meterGamutForTargetWhite('bt2020'):GAMUT_PRESETS.bt2020;
  return meterAnalysisGamut();
 }
 

@@ -4479,11 +4479,18 @@ sub webui_meter_gamut_js_literal (@) {
 # peak, L_B = 0: the chart applies its own black floor), and target_Yn becomes
 # its luminance relative to peak white. Coloured patches also take the
 # chromaticity that display shows; neutral ones keep the target white.
+# $white is the selected target white as [x,y] when it is not D65: the
+# container is then the BT.2020 primaries around that white, the same space
+# the patches were solved in.
 sub webui_hlg_retarget_colour_steps (@) {
- my ($steps,$min_code,$span_code,$peak)=@_;
+ my ($steps,$min_code,$span_code,$peak,$white)=@_;
  return @{$steps||[]} if(!defined($span_code) || $span_code <= 0);
  $peak=1000 if(!defined($peak) || ($peak+0) <= 0);
  my @rgb_to_xyz=@{&webui_meter_gamut_definitions()->{bt2020}{RGB_TO_XYZ}};
+ if(ref($white) eq "ARRAY") {
+  my (undef,$adapted)=&webui_meter_gamut_matrices_for_white(&webui_meter_gamut_definitions()->{bt2020},@{$white});
+  @rgb_to_xyz=@{$adapted};
+ }
  my $num=qr/-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/;
  return map {
   my $step=$_;
@@ -6033,6 +6040,9 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
       my @SRC=@{$primaries{bt709}{RGB_TO_XYZ}};
       my @DST_INV=@{$primaries{bt2020}{M}};
       my @DST=@{$primaries{bt2020}{RGB_TO_XYZ}};
+      # The codes are fixed, so only the expected reading moves with the white.
+      @DST=@{(&webui_meter_gamut_matrices_for_white($primaries{bt2020},@{$custom_target_white}))[1]}
+       if($custom_target_white && $target_key ne "p3dci");
       my $X=$SRC[0][0]*$source_linear[0]+$SRC[0][1]*$source_linear[1]+$SRC[0][2]*$source_linear[2];
       my $Y=$SRC[1][0]*$source_linear[0]+$SRC[1][1]*$source_linear[1]+$SRC[1][2]*$source_linear[2];
       my $Z=$SRC[2][0]*$source_linear[0]+$SRC[2][1]*$source_linear[1]+$SRC[2][2]*$source_linear[2];
@@ -6460,7 +6470,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	 # the target is re-derived from the codes actually sent. Custom series keep their own.
 	 if($signal_mode eq "hlg" && !scalar(@custom_series_steps)
 	  && ($type eq "colors" || $type eq "saturations")) {
-	  @steps=&webui_hlg_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$max_luma);
+	  @steps=&webui_hlg_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$max_luma,$custom_target_white);
 	 }
 
 	 # Colour, saturation, and profiling series do not necessarily contain

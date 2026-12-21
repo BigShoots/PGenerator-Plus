@@ -7751,7 +7751,7 @@ function meterDecodeSignalRgb(r,g,b){
 }
 
 function meterDecodeSignalGamut(){
- return meterChartIsHlg()?GAMUT_PRESETS.bt2020:meterStimulusSolveGamut();
+ return meterChartIsHlg()?meterGamutForTargetWhite('bt2020'):meterStimulusSolveGamut();
 }
 
 function meterEncodeSignalChannel(linear){
@@ -9397,7 +9397,7 @@ function meterHlgCodeTargetXYZ(r,g,b){
  const scale=meterColorSeriesReferenceNits()/peak;
  const signal=codes.map(v=>Math.max(0,Math.min(1,(v-rng.min)/rng.span)));
  const display=hlgRgbEotf(signal,meterChartMasterMin(),peak).map(v=>v*scale);
- return linRgbToXyz(display[0],display[1],display[2],GAMUT_PRESETS.bt2020.rgbToXyz);
+ return linRgbToXyz(display[0],display[1],display[2],meterGamutForTargetWhite('bt2020').rgbToXyz);
 }
 
 // Client-built HLG colour and saturation steps: target_Yn (relative to white)
@@ -9418,7 +9418,7 @@ function meterApplyHlgCodeTargets(steps){
   if(!codes.every(Number.isFinite)) return step;
   const signal=codes.map(v=>Math.max(0,Math.min(1,(v-min)/span)));
   const display=hlgRgbEotf(signal,0,peak).map(v=>v/peak);
-  const xyz=linRgbToXyz(display[0],display[1],display[2],GAMUT_PRESETS.bt2020.rgbToXyz);
+  const xyz=linRgbToXyz(display[0],display[1],display[2],meterGamutForTargetWhite('bt2020').rgbToXyz);
   const out={...step,target_Yn:Math.max(0,xyz.Y||0)};
   const sum=xyz.X+xyz.Y+xyz.Z;
   if(sum>0&&!(codes[0]===codes[1]&&codes[1]===codes[2])){
@@ -10551,7 +10551,7 @@ function meterBuildFixedVideoCodeColorSteps(rows,seriesMode){
  const signalMode=String((signalModeFn?signalModeFn():'sdr')||'sdr').toLowerCase();
  const hcfrSeries=/^hcfr(?:-|$)/.test(String(seriesMode||'').toLowerCase());
  const solveGamut=(signalMode==='hlg')
-  ?GAMUT_PRESETS.bt2020
+  ?meterGamutForTargetWhite('bt2020')
   :((typeof meterStimulusSolveGamut==='function')?meterStimulusSolveGamut():GAMUT_PRESETS.bt709);
  const canSolveReference=!!(solveGamut&&Array.isArray(solveGamut.xyzToRgb)&&typeof meterSolveD65ReferenceLinear==='function');
  const add=(name,rPct,gPct,bPct,ire)=>{
@@ -10573,7 +10573,7 @@ function meterBuildFixedVideoCodeColorSteps(rows,seriesMode){
     if(v<=0.5) return (4*v*v)/12;
     return (Math.exp((v-0.55991073)/0.17883277)+0.28466892)/12;
    });
-   const xyz=linRgbToXyz(decoded[0],decoded[1],decoded[2],GAMUT_PRESETS.bt2020.rgbToXyz);
+   const xyz=linRgbToXyz(decoded[0],decoded[1],decoded[2],meterGamutForTargetWhite('bt2020').rgbToXyz);
    const sum=xyz.X+xyz.Y+xyz.Z;
    let targetYn=Math.max(0,xyz.Y);
    if(signalMode==='hdr10'){
@@ -10668,7 +10668,7 @@ function meterBuildColorCheckerStepsJS(includePrimaries){
 	 const solveGamut=meterStimulusSolveGamut();
 	 // HLG is carried in a BT.2020 container. Keep this local to ColorChecker
 	 // so unrelated custom and MacLeod-Boynton series retain their behavior.
-	 const wireSolveGamut=meterChartIsHlg()?GAMUT_PRESETS.bt2020:solveGamut;
+	 const wireSolveGamut=meterChartIsHlg()?meterGamutForTargetWhite('bt2020'):solveGamut;
 	 const seriesWhite=Math.max(1,Number(meterColorSeriesReferenceNits())||1);
 	 // HDR10 and Absolute DV use a 100-nit chromatic reference. Neutral
 	 // patches remain independently referenced to series white.
@@ -16957,7 +16957,7 @@ function meterLiveXyzRgbCodes(xyz,step){
   // codes are carried in: the OOTF gain depends on the luminance of all three
   // channels, so a per-channel inverse reports wrong codes for any colour.
   const peak=Math.max(1,meterColorSeriesReferenceNits());
-  const container=xyzToLinRgb(xyz.X,xyz.Y,xyz.Z,GAMUT_PRESETS.bt2020.xyzToRgb);
+  const container=xyzToLinRgb(xyz.X,xyz.Y,xyz.Z,meterGamutForTargetWhite('bt2020').xyzToRgb);
   signal=hlgRgbInverseEotfSignal(container,meterChartMasterMin(),peak);
  }else{
   const reference=Math.max(0.0001,meterColorSeriesReferenceNits());
@@ -22215,7 +22215,7 @@ function meterBuildXriteSgColorSteps(names,seriesMode){
  const signalModeFn=(typeof meterActiveChartSignalMode==='function')?meterActiveChartSignalMode:((typeof meterChartSignalMode==='function')?meterChartSignalMode:null);
  const signalMode=String((signalModeFn?signalModeFn():'sdr')||'sdr').toLowerCase();
  const solveGamut=(signalMode==='hlg')
-  ?GAMUT_PRESETS.bt2020
+  ?meterGamutForTargetWhite('bt2020')
   :((typeof meterStimulusSolveGamut==='function')?meterStimulusSolveGamut():GAMUT_PRESETS.bt709);
  const dvAbsolute=signalMode==='dv'&&typeof meterDvMapModeValue==='function'&&meterDvMapModeValue()==='1';
  const absoluteHdr=(signalMode==='hdr10')||dvAbsolute;
