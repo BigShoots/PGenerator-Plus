@@ -400,7 +400,7 @@ public:
 	static int isHDR;
 	static int isDoVi;
 	static int is_std_DoVi;
-	static int std_dovi_avi_colorimetry; // AVI colorimetry in Standard DV: 9 BT.2020, 0 Default (conf dv_std_colorimetry)
+	static int std_dovi_avi_colorimetry; // AVI colorimetry in Standard DV: 0 Default, 9 BT.2020 (conf dv_std_colorimetry=9)
 	static hdmi_eotf eotf;
 	static int hdr_primaries; 
 	static int bit_depth;

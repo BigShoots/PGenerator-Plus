@@ -36,7 +36,7 @@ std::string colorimetry="0";
 std::string is_hdr="0";
 std::string is_ll_dovi="0";
 std::string is_std_dovi="0";
-std::string dv_std_colorimetry="9";
+std::string dv_std_colorimetry="0";
 std::string eotf="2";
 std::string primaries="2";
 std::string max_fall="400";
@@ -152,7 +152,8 @@ int main(int argc, char **argv){
   ofxRPI4Window::isHDR=atoi(is_hdr.c_str());
   ofxRPI4Window::isDoVi=(atoi(is_ll_dovi.c_str()) || atoi(is_std_dovi.c_str())) ? 1 : 0;
   ofxRPI4Window::is_std_DoVi=atoi(is_std_dovi.c_str());
-  ofxRPI4Window::std_dovi_avi_colorimetry=(dv_std_colorimetry.size() && atoi(dv_std_colorimetry.c_str()) == 0) ? 0 : 9;
+  /* Standard DV AVI colorimetry: Default (0) unless the conf asks for BT.2020 (9) */
+  ofxRPI4Window::std_dovi_avi_colorimetry=(atoi(dv_std_colorimetry.c_str()) == 9) ? 9 : 0;
   ofxRPI4Window::eotf=(static_cast<hdmi_eotf>(atoi(eotf.c_str())));
   ofxRPI4Window::hdr_primaries=atoi(primaries.c_str());
   ofxRPI4Window::hdr_metadata.hdmi_metadata_type1.max_fall=atof(max_fall.c_str());

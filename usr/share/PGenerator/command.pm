@@ -298,13 +298,16 @@ sub hdr_colorimetry(@) {
  return "9";
 }
 
-# AVI colorimetry for Standard (TV-led) Dolby Vision: 9 (BT.2020) unless
-# dv_std_colorimetry=0 asks for Default (C=0, no data). The renderer reads
-# the same key. The conf colorimetry itself stays 9 so every other path
-# that pins HDR/DV to BT.2020 is unchanged.
+# AVI colorimetry for Standard (TV-led) Dolby Vision: Default (C=0, no
+# data), as PGenerator 1.6 and the Murideo SIX-G send it; the tunnel's
+# colour matrix is in the embedded DV metadata. An LG C1 measurably shifts
+# red/blue/magenta when BT.2020 is flagged here. dv_std_colorimetry=9 puts
+# BT.2020 back. The renderer and drm_override.so read the same key. The
+# conf colorimetry itself stays 9, so the HDR/DV pinning elsewhere (and
+# LLDV, which keeps BT.2020) is unchanged.
 sub std_dv_avi_colorimetry(@) {
  my $value=$pgenerator_conf{"dv_std_colorimetry"};
- return (defined $value && "$value" eq "0") ? 0 : 9;
+ return (defined $value && "$value" eq "9") ? 9 : 0;
 }
 
 ###############################################
@@ -537,9 +540,9 @@ sub apply_drm_properties (@) {
  # HDR10/HLG are BT.2020 too (see normalize_signal_mode_conf); this also
  # runs outside a renderer start (the daemon's in-place refresh).
  $colorimetry=&hdr_colorimetry($colorimetry) if(int($pgenerator_conf{"is_hdr"} || 0) == 1);
- # Standard DV can be flagged Default instead (dv_std_colorimetry=0); the
- # renderer commits the same value, so write it here too or this start-up
- # write would leave BT.2020 on the connector under it.
+ # Standard DV is flagged Default (std_dv_avi_colorimetry); the renderer
+ # commits the same value, so write it here too or this start-up write
+ # would leave BT.2020 on the connector under it.
  my $std_dv_default=($is_dv && int($pgenerator_conf{"is_std_dovi"} || 0) == 1 && &std_dv_avi_colorimetry() == 0) ? 1 : 0;
  if($std_dv_default) {
   &modetest_connector_write($connector_id,"Colorimetry",0);

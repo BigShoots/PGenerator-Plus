@@ -1581,7 +1581,7 @@ void ofxRPI4Window::EGL_info()
 int ofxRPI4Window::isHDR = 0;
 int ofxRPI4Window::isDoVi = 0;
 int ofxRPI4Window::is_std_DoVi = 0;
-int ofxRPI4Window::std_dovi_avi_colorimetry = 9;
+int ofxRPI4Window::std_dovi_avi_colorimetry = 0;
 int ofxRPI4Window::bit_depth = 0;
 int ofxRPI4Window::mode_idx = 0;
 int ofxRPI4Window::dv_profile = 2;

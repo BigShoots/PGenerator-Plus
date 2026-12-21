@@ -154,7 +154,7 @@ static uint16_t hdr_max_cll = 1000;
 static uint16_t hdr_max_fall = 400;
 static int dv_status = 0;
 static int dv_interface = 0;     /* 0=Standard, 1=Low-Latency */
-static int dv_std_colorimetry = 9; /* AVI colorimetry in Standard DV: 9 BT.2020, 0 Default */
+static int dv_std_colorimetry = 0; /* AVI colorimetry in Standard DV: 0 Default, 9 BT.2020 */
 static int dv_map_mode = 2;      /* 0=Perceptual, 1=Absolute, 2=Relative */
 static int dv_metadata = 0;      /* 2=Perceptual, 3=Absolute, 4=Relative */
 static int conf_read = 0;
@@ -254,9 +254,10 @@ static void put_le32(uint8_t *p, uint32_t v) {
 static uint64_t effective_colorimetry_override(void) {
     uint64_t fmt = output_fmt_found ? output_fmt_override : 0;
 
-    /* Standard (TV-led) DV flagged Default (C=0) on request, as the
-     * renderer commits it; the conf colorimetry stays 9 for DV. */
-    if (dv_status == 1 && dv_interface == 0 && dv_std_colorimetry == 0)
+    /* Standard (TV-led) DV goes out flagged Default (C=0), as the renderer
+     * commits it, PGenerator 1.6 and the Murideo SIX-G send it; BT.2020
+     * only with dv_std_colorimetry=9. The conf colorimetry stays 9 for DV. */
+    if (dv_status == 1 && dv_interface == 0 && dv_std_colorimetry != 9)
         return 0;
 
     if (!colorimetry_is_colorspace)
