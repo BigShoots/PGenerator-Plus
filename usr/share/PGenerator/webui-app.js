@@ -819,6 +819,17 @@ function checkSettingsChanged(){
 // twice, once here and once in its dedicated handler). Coalesce the dependent
 // calibration refresh and run it only after the browser has painted the
 // immediately-updated output controls.
+function meterRunOutputSettingsRefresh(){
+ meterGreySyncUi();
+ meterUpdateSeriesTabUi();
+ updateMeterTargetWhitepointVisibility();
+ meterSyncHdrDiffuseWhiteControl();
+ meterSyncActiveSeriesSignalMode();
+ meterSyncTwoPointInputs();
+ meterRefreshActiveSeriesCharts();
+ meterUpdateReadButtons();
+ try{ if(typeof meterSyncTargetGammaOptionsForSignal==='function') meterSyncTargetGammaOptionsForSignal(); }catch(e){}
+}
 let meterOutputSettingsRefreshQueued=false;
 let meterOutputSettingsSaveQueued=false;
 function meterQueueOutputSettingsRefresh(saveMeterPrefs){
@@ -830,15 +841,7 @@ function meterQueueOutputSettingsRefresh(saveMeterPrefs){
    const savePrefs=meterOutputSettingsSaveQueued;
    meterOutputSettingsRefreshQueued=false;
    meterOutputSettingsSaveQueued=false;
-   meterGreySyncUi();
-   meterUpdateSeriesTabUi();
-   updateMeterTargetWhitepointVisibility();
-   meterSyncHdrDiffuseWhiteControl();
-   meterSyncActiveSeriesSignalMode();
-   meterSyncTwoPointInputs();
-   meterRefreshActiveSeriesCharts();
-   meterUpdateReadButtons();
-   try{ if(typeof meterSyncTargetGammaOptionsForSignal==='function') meterSyncTargetGammaOptionsForSignal(); }catch(e){}
+   meterRunOutputSettingsRefresh();
    if(savePrefs) saveMeterSettings();
   },0);
  };
@@ -2898,6 +2901,10 @@ async function applySettings(){
   }finally{
    window._configApplyPending=false;
    meterUpdateReadButtons();
+   // The refresh queued by the dropdown change waits for a repaint, which a
+   // background tab may not get before the next patch is sent. Rebuild the
+   // calibration steps against the settings that were just applied.
+   try{ meterRunOutputSettingsRefresh(); }catch(e){}
   }
   return true;
  }else{
@@ -15823,9 +15830,10 @@ let meterLiveWireStepCache=null;
 function meterLiveWireStep(step){
  if(!step||step.r==null||step.g==null||step.b==null) return step||null;
  if(!meterActiveSeriesType||!meterActiveSeriesPoints||meterSeriesRunning) return step;
- // Series and Auto Cal workers own their codes for the whole run.
+ // Series and Auto Cal workers own their codes for the whole run. Only a real
+ // run counts: the looser "status active" test is also true for a moment
+ // after every page load and settings apply while Auto Cal recovery polls.
  try{
-  if(typeof meterAutoCalStatusActive==='function'&&meterAutoCalStatusActive()) return step;
   if(typeof meterHideSeriesControlsForAutoCal==='function'&&meterHideSeriesControlsForAutoCal()) return step;
  }catch(e){ return step; }
  if(!Array.isArray(meterSeriesSteps)||!meterSeriesSteps.length) return step;
@@ -15841,12 +15849,17 @@ function meterLiveWireStep(step){
  let contextKey='';
  try{ contextKey=meterFreshSeriesContextKey(); }catch(e){ return step; }
  if(!meterLiveWireStepCache||meterLiveWireStepCache.key!==contextKey){
+  // The stored series context pins the pattern range of the run it came
+  // from; build without it so the codes follow the output controls.
   let liveSteps=null;
+  const storedContext=meterActiveCalibrationTargetContext;
+  meterActiveCalibrationTargetContext=null;
   try{
    liveSteps=(typeof meterBuildPreviewStepsJS==='function')
     ?meterBuildPreviewStepsJS(meterActiveSeriesType,meterActiveSeriesPoints)
     :meterBuildStepsJS(meterActiveSeriesType,meterActiveSeriesPoints);
   }catch(e){ liveSteps=null; }
+  finally{ meterActiveCalibrationTargetContext=storedContext; }
   if(!Array.isArray(liveSteps)||!liveSteps.length) return step;
   const byKey=new Map();
   liveSteps.forEach(candidate=>{
@@ -15868,6 +15881,24 @@ function meterLiveWireStep(step){
     &&liveMax===meterStepInputMax(step)) return step;
  const wire=Object.assign({},step,{r:live.r,g:live.g,b:live.b});
  if(live.input_max!=null) wire.input_max=live.input_max; else delete wire.input_max;
+ return wire;
+}
+
+// A single read that went out with live codes re-bases that one stored step to
+// them, so the reading is stamped with what was really on screen and still
+// matches its step for plotting. Other points keep the codes they were read at.
+function meterAdoptLiveWireStep(step){
+ const canon=meterCanonicalSeriesStep(step)||step;
+ const wire=meterLiveWireStep(canon);
+ if(!wire||wire===canon||!Array.isArray(meterSeriesSteps)) return canon;
+ const index=meterSeriesSteps.indexOf(canon);
+ if(index<0) return canon;
+ const next=meterSeriesSteps.slice();
+ next[index]=wire;
+ meterSeriesSteps=next;
+ meterCanonicalStepCacheSource=null;
+ meterCanonicalStepCache=null;
+ if(meterCurrentPatchStep===canon) meterCurrentPatchStep=wire;
  return wire;
 }
 
@@ -17251,6 +17282,7 @@ function meterApplySingleReadResult(result,requestedStep){
   if(stillOnRequested){
    // If a series is loaded and a patch is selected, store reading in series results
    if(meterSeriesSteps&&requestedStep){
+    meterAdoptLiveWireStep(requestedStep);
     meterUpsertSeriesReading(rd,requestedStep);
     // Feed the measured-noise repeat-read history (self-gated on greyscale
     // + real measurement; Measured mode uses it once a burst is long enough).
