@@ -80,13 +80,13 @@ my %PICTURE_MODES=(
 my %COLORIMETRY=(
  0 => "Default", 1 => "BT.601", 2 => "BT.709", 3 => "xvYCC 601", 4 => "xvYCC 709",
  5 => "sYCC 601", 6 => "opYCC 601", 7 => "opRGB", 8 => "BT.2020 constant",
- 9 => "BT.2020", 10 => "BT.2020", 11 => "DCI-P3 D65", 12 => "DCI-P3 theatre",
+ 9 => "BT.2020", 10 => "BT.2020", 11 => "P3-D65", 12 => "DCI-P3 (theatrical)",
 );
 
 my %PRIMARY_SETS=(
  "BT.709"  => [[0.640,0.330],[0.300,0.600],[0.150,0.060],[0.3127,0.3290]],
- "DCI-P3 D65" => [[0.680,0.320],[0.265,0.690],[0.150,0.060],[0.3127,0.3290]],
- "DCI-P3 DCI" => [[0.680,0.320],[0.265,0.690],[0.150,0.060],[0.3140,0.3510]],
+ "P3-D65" => [[0.680,0.320],[0.265,0.690],[0.150,0.060],[0.3127,0.3290]],
+ "DCI-P3 (theatrical)" => [[0.680,0.320],[0.265,0.690],[0.150,0.060],[0.3140,0.3510]],
  "BT.2020" => [[0.708,0.292],[0.170,0.797],[0.131,0.046],[0.3127,0.3290]],
 );
 
@@ -305,7 +305,7 @@ sub requested_signal {
  $out{colorimetry}=(defined($colorimetry) && $colorimetry ne "") ? ($COLORIMETRY{int($colorimetry)}||"Other") : "Default";
  $out{transfer}=$mode eq "sdr" ? "SDR gamma" : $mode eq "hlg" ? "HLG" : $mode eq "dv" ? "Dolby Vision" : "PQ (ST 2084)";
  if($mode eq "hdr10" || $mode eq "hlg") {
-  my %primaries=(0=>"BT.709",1=>"BT.2020",2=>"DCI-P3 D65",3=>"DCI-P3 DCI");
+  my %primaries=(0=>"BT.709",1=>"BT.2020",2=>"P3-D65",3=>"DCI-P3 (theatrical)");
   $out{primaries}=$primaries{int($conf->{primaries}||0)}||"Custom";
   $out{mastering}=_nits_text($conf->{max_luma})." / "._nits_text($conf->{min_luma})." nits";
   $out{light_levels}=int($conf->{max_cll}||0)." / ".int($conf->{max_fall}||0);
@@ -428,6 +428,45 @@ sub sent_signal {
  return \%out;
 }
 
+# The calibration targets from the Calibration page's saved settings: the
+# target colourspace and the white point measurements are scored against.
+# Names match the WebUI selectors. "Auto" follows the signal the same way the
+# page does. The theatrical DCI gamut keeps its own white.
+my %TARGET_GAMUT_LABEL=(bt709=>"BT.709",bt2020=>"BT.2020",p3d65=>"P3-D65",p3dci=>"DCI-P3 (theatrical)");
+my %WHITE_POINT_LABEL=(d93=>"D93",d60=>"D60",d50=>"D50",awp=>"Alternative (AWP)",measured=>"Measured",manual=>"Custom");
+sub calibration_targets {
+ my ($settings,$conf)=@_;
+ $settings={} if(ref($settings) ne "HASH");
+ $conf={} if(ref($conf) ne "HASH");
+ my $truthy=sub { my $v=shift; return (defined($v) && "$v"=~/^(?:1|true)$/i) ? 1 : 0; };
+ my $requested=requested_signal($conf,"");
+ my $mode=$requested->{mode};
+ my $key=lc($settings->{target_gamut}||"auto");
+ $key="bt709" if($key eq "customd65");
+ $key="p3d65" if($mode eq "dv");
+ if(!$TARGET_GAMUT_LABEL{$key}) {
+  if($mode eq "hdr10" || $mode eq "hlg") {
+   my $primaries=int($conf->{primaries}||0);
+   $key=$primaries==2 ? "p3d65" : $primaries==3 ? "p3dci" : "bt2020";
+  } else {
+   my $colorimetry=int($conf->{colorimetry}||0);
+   $key=($colorimetry==8 || $colorimetry==9 || $colorimetry==10) ? "bt2020" : $colorimetry==11 ? "p3d65" : $colorimetry==12 ? "p3dci" : "bt709";
+  }
+ }
+ my $white="D65, x 0.3127 y 0.3290";
+ if($key eq "p3dci") {
+  $white="DCI, x 0.3140 y 0.3510";
+ } elsif($truthy->($settings->{custom_d65_enabled}) || lc($settings->{target_gamut}||"") eq "customd65") {
+  my ($x,$y)=($settings->{target_white_x},$settings->{target_white_y});
+  if(defined($x) && defined($y) && "$x"=~/^\d*\.?\d+$/ && "$y"=~/^\d*\.?\d+$/ && $x > 0 && $x < 1 && $y > 0 && $y < 1
+   && (abs($x-0.3127) > 0.00005 || abs($y-0.3290) > 0.00005)) {
+   my $name=$WHITE_POINT_LABEL{lc($settings->{white_point_mode}||"")}||"Custom";
+   $white=sprintf("%s, x %.4f y %.4f",$name,$x,$y);
+  }
+ }
+ return {colorspace=>$TARGET_GAMUT_LABEL{$key},white_point=>$white};
+}
+
 # Rows are compared only where both sides are known and the comparison means
 # something: "Default" range defers to the driver, and Dolby Vision owns the
 # tunnel's format, depth and range regardless of the Output settings.
@@ -507,6 +546,10 @@ sub card_model {
  }
  push @kit,["TV",$kit->{tv}] if(($kit->{tv}||"") ne "");
  push @kit,["Meter",$kit->{meter}] if(($kit->{meter}||"") ne "");
+ if(ref($kit->{targets}) eq "HASH") {
+  push @kit,["Target colorspace",$kit->{targets}{colorspace}] if(($kit->{targets}{colorspace}||"") ne "");
+  push @kit,["Target white point",$kit->{targets}{white_point}] if(($kit->{targets}{white_point}||"") ne "");
+ }
  return {headline=>$headline,headline_source=>$headline_source,detail=>$detail,
   rows=>\@out,mismatches=>$mismatches,footer=>$footer,kit=>\@kit};
 }

@@ -9087,6 +9087,9 @@ async function meterStartFullAutoCal(){
 		  profilingMethod,
 		  (accepted&&typeof accepted==='object')?accepted.latticeSeriesId:null
 		 );
+ // Use case (output format and target white) before the pre-cal report, so
+ // the before readings are taken and scored the same way as the calibration.
+ if(!(await meterAutoCalAskUseCaseFirst())) return;
  const preChoice=await meterFullAutoCalConfirmDialog({
   title:'Pre-Cal Report Measurements',
   message:'Before calibration, PGenerator+ will measure '+meterFullAutoCalReportSeries().map(item=>item.label).join(', ')+' and save those readings as the before side of the Full AutoCal report. Make any final pre-cal picture adjustments now, then continue to start the reads.',
@@ -10477,11 +10480,53 @@ function meterAutoCalAfterDisplayType(){
   meterAutoCalGammaTargetProceed();
   return;
  }
+ // Full Auto Cal asks the use case before its pre-cal report readings
+ // (meterAutoCalAskUseCaseFirst), so the step is not repeated here.
+ const answered=meterAutoCalUseCaseAnswered&&!!(meterAutoCalPendingConfig&&meterAutoCalPendingConfig.fullWorkflow);
+ meterAutoCalUseCaseAnswered=false;
+ if(answered){
+  meterAutoCalAfterUseCase();
+  return;
+ }
+ meterAutoCalShowUseCaseStep(mode);
+}
+function meterAutoCalShowUseCaseStep(mode){
  const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
  if(hdrNote) hdrNote.style.display=(mode==='hdr10')?'':'none';
  try{ meterAutoCalUseCaseWhitePointReset(); }catch(e){}
  meterAutoCalPhase='usecase';
  meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
+}
+// The use case step sets the output format and the target white, and the
+// pre-cal report is measured and scored with both. Full Auto Cal therefore
+// asks it before those readings, the same way it asks the display type first.
+let meterAutoCalEarlyUseCaseResolver=null;
+let meterAutoCalUseCaseAnswered=false;
+function meterAutoCalEarlyUseCaseResolve(ok){
+ const resolver=meterAutoCalEarlyUseCaseResolver;
+ meterAutoCalEarlyUseCaseResolver=null;
+ if(resolver) resolver(!!ok);
+}
+async function meterAutoCalAskUseCaseFirst(){
+ meterAutoCalEarlyUseCaseResolve(false);
+ meterAutoCalUseCaseAnswered=false;
+ const mode=String(getVal('signal_mode')||'').toLowerCase();
+ // Dolby Vision has no use case step.
+ if(mode==='dv') return true;
+ meterAutoCalStopRequested=false;
+ meterAutoCalShowUseCaseStep(mode);
+ meterActionPending=true;
+ meterUpdateReadButtons();
+ const ok=await new Promise(resolve=>{ meterAutoCalEarlyUseCaseResolver=resolve; });
+ if(ok){
+  // Continue: hand the overlay back so the Full Auto Cal dialogs can use it.
+  meterAutoCalPhase='';
+  meterAutoCalSetOverlay(false,null);
+  meterActionPending=false;
+  meterUpdateReadButtons();
+  meterAutoCalUseCaseAnswered=true;
+ }
+ return ok;
 }
 
 // Full Auto Cal measures a pre-cal report before the greyscale wizard opens.
@@ -10588,6 +10633,10 @@ async function meterAutoCalUseCaseContinue(){
  // picks 2.2 as the recommended SDR gamma). 'keep' falls through to the
  // existing dropdown value.
  window._meterAutoCalUseCaseChoice=choice;
+ if(meterAutoCalEarlyUseCaseResolver){
+  meterAutoCalEarlyUseCaseResolve(true);
+  return;
+ }
  meterAutoCalAfterUseCase();
 }
 // Step after the use case. SDR picks its gamma target, pre-selected from the
@@ -11050,6 +11099,8 @@ async function meterAutoCalConfirmAndStart(){
 async function meterStopAutoCal(){
  meterAutoCalEarlyDisplayTypeResolve(false);
  meterAutoCalDisplayTypeAnswered=false;
+ meterAutoCalEarlyUseCaseResolve(false);
+ meterAutoCalUseCaseAnswered=false;
  const wasDvSignal=!!(meterFullAutoCalConfig&&String(meterFullAutoCalConfig.signalMode||'').toLowerCase()==='dv');
  meterAutoCalWizardContextActive=false;
  if(meterAutoCalSpectroSetupActive){

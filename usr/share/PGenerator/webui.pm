@@ -14394,7 +14394,22 @@ sub webui_idle_card_kit (@) {
  }
  my @meters=&webui_idle_card_usb_meters();
  $kit{meter}=@meters ? join(", ",@meters) : "None connected";
+ $kit{targets}=PGIdleCard::calibration_targets(&webui_idle_card_meter_settings(),{%pgenerator_conf});
  return \%kit;
+}
+
+# The Calibration page's saved settings, read the way webui_meter_settings_load
+# picks its source, for the target colourspace and white point on the card.
+sub webui_idle_card_meter_settings (@) {
+ foreach my $path ($_meter_settings_runtime, $_meter_settings_persist, $_meter_settings_persist_legacy, $_meter_settings_file) {
+  next unless(-f $path && -s $path < 4*1024*1024);
+  my $json="";
+  if(open(my $fh,"<",$path)) { local $/; $json=<$fh>; close($fh); }
+  next if(!defined($json) || $json!~/^\s*\{/);
+  my $settings=eval { JSON::PP->new->utf8->decode($json) };
+  return $settings if(ref($settings) eq "HASH");
+ }
+ return {};
 }
 
 sub webui_idle_card_model (@) {
