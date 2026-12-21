@@ -6872,6 +6872,23 @@ function meterAwpProfileFromMeterProfile(){
  return m?((m[1].toLowerCase()==='custom'?'custom':'system')+':'+m[2]):'';
 }
 
+// The spectro a profile was measured with, to tell apart two profiles of the
+// same display. The stored reference is used unless it is a broken fragment.
+function meterAwpProfileInstrument(entry){
+ const reference=String((entry&&entry.reference)||'').trim();
+ if(reference&&!/[()]/.test(reference)) return reference;
+ const parts=String((entry&&entry.name)||'').replace(/\.ccss$/i,'').split('_-_');
+ return parts.length>1?parts[parts.length-1].replace(/_/g,' ').trim():'';
+}
+
+// Until the user picks a profile, follow the meter profile in use.
+function meterAwpSyncDefaultProfile(){
+ const sel=document.getElementById('meterAwpProfile');
+ if(!sel||sel.value||meterAwpSavedProfile) return;
+ const want=meterAwpProfileFromMeterProfile();
+ if(want&&Array.from(sel.options).some(opt=>opt.value===want)) sel.value=want;
+}
+
 function meterAwpSetStatus(text,isError){
  const el=document.getElementById('meterAwpStatus');
  if(!el) return;
@@ -6886,8 +6903,8 @@ function meterAwpPopulateProfiles(){
  const library=(typeof meterCcssLibrary!=='undefined'&&Array.isArray(meterCcssLibrary))?meterCcssLibrary:[];
  const items=library.filter(f=>f&&/\.ccss$/i.test(String(f.name||''))).map(f=>{
   let label=(typeof ccssFormatDropdownLabel==='function'&&ccssFormatDropdownLabel(f))||String(f.name||'');
-  const reference=String(f.reference||'').trim();
-  if(reference&&label.toLowerCase().indexOf(reference.toLowerCase())<0) label+=' - '+reference;
+  const instrument=meterAwpProfileInstrument(f);
+  if(instrument&&label.toLowerCase().indexOf(instrument.toLowerCase())<0) label+=' - '+instrument;
   return {value:meterAwpProfileValue(f),label:label+(f.source==='custom'?' (custom)':''),custom:f.source==='custom'};
  }).sort((a,b)=>(a.custom===b.custom?0:(a.custom?-1:1))||a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
  sel.innerHTML='';
@@ -6903,6 +6920,8 @@ function meterAwpPopulateProfiles(){
  });
  const want=keep||meterAwpProfileFromMeterProfile();
  if(want&&items.some(item=>item.value===want)) sel.value=want;
+ const gear=document.getElementById('meterCustomD65Gear');
+ if(gear&&!gear.dataset.awpBound){ gear.dataset.awpBound='1'; gear.addEventListener('click',meterAwpSyncDefaultProfile); }
 }
 
 function meterAwpOnChoiceChange(){
@@ -6918,6 +6937,7 @@ async function meterAwpCalculate(){
  const xEl=document.getElementById('meterTargetWhiteX');
  const yEl=document.getElementById('meterTargetWhiteY');
  if(!sel||!obs||!xEl||!yEl) return false;
+ meterAwpSyncDefaultProfile();
  const value=String(sel.value||'');
  const cut=value.indexOf(':');
  if(cut<1){
