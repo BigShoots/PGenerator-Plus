@@ -5743,7 +5743,9 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 		    }
 		    if($lg_autocal_26_codes) {
 		     my $target_Yn_for_step=$lg_autocal_26_target_yn_for_stimulus->($stim);
-		     $extra.=",\"target_x\":0.3127,\"target_y\":0.329,\"target_Yn\":$target_Yn_for_step";
+		     # Greys aim at the selected target white (D65 unless another was chosen).
+		     my ($grey_wx,$grey_wy)=(ref($custom_target_white) eq "ARRAY") ? ($custom_target_white->[0]+0,$custom_target_white->[1]+0) : (0.3127,0.329);
+		     $extra.=",\"target_x\":$grey_wx,\"target_y\":$grey_wy,\"target_Yn\":$target_Yn_for_step";
 		    }
 		    if(!$lg_autocal_26_codes && $signal_mode eq "sdr" && $r_code==$g_code && $g_code==$b_code) {
 		     my $target_min_code=$dv_series ? 16 : ($lg_extended_sdr_codes ? 16 : ($lg_legal_sdr_ddc_codes ? 16 : ($lim ? 16 : 0)));

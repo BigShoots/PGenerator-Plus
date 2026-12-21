@@ -6723,7 +6723,12 @@ eval {
    my $de_white_y=$model->{"white_y"}||100;
    $post_entry->{"delta_e_2000"}=delta_e_2000_xyz(
     $measured,$target,
-    [0.95047*$de_white_y,$de_white_y,1.08883*$de_white_y],
+    # Lab is referred to the white being calibrated to, so a neutral patch
+    # on that white scores as neutral. D65 unless another white was chosen.
+    (ref($AUTOCAL3D_TARGET_WHITE) eq "ARRAY" && $AUTOCAL3D_TARGET_WHITE->[1] > 0)
+     ? [$AUTOCAL3D_TARGET_WHITE->[0]/$AUTOCAL3D_TARGET_WHITE->[1]*$de_white_y,$de_white_y,
+        (1-$AUTOCAL3D_TARGET_WHITE->[0]-$AUTOCAL3D_TARGET_WHITE->[1])/$AUTOCAL3D_TARGET_WHITE->[1]*$de_white_y]
+     : [0.95047*$de_white_y,$de_white_y,1.08883*$de_white_y],
     "signed_linear");
    1;
   };
