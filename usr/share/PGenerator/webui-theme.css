@@ -556,6 +556,14 @@ body.layout-tablet .meter-live-primary-values{flex-wrap:nowrap!important;overflo
 .meter-whitepoint-row{display:flex;gap:6px;align-items:center;max-width:360px;flex-wrap:wrap}
 .meter-whitepoint-row input{flex:1 1 76px;min-width:0}
 .meter-whitepoint-row .btn{flex:0 0 auto;white-space:nowrap}
+.meter-awp{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);max-width:360px}
+.meter-awp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.meter-awp-row select{min-width:0}
+.meter-awp-row #meterAwpProfile{flex:1 1 180px}
+.meter-awp-row #meterAwpObserver{flex:0 1 128px}
+.meter-awp-row .btn{flex:0 0 auto;white-space:nowrap}
+.meter-awp-status{margin-top:6px;font-size:.68rem;line-height:1.45;color:var(--text2);min-height:1.45em}
+.meter-awp-status.is-error{color:var(--red)}
 .meter-matrix-field{display:none;margin-top:32px;max-width:240px}
 .meter-matrix-field.visible{display:block}
 .meter-matrix-fields{display:none;margin-top:8px}

@@ -23190,6 +23190,7 @@ async function loadMeterCcssOptions(){
  try{ ccssPreviewPopulateOptions(meterCcssLibrary); }catch(e){}
  // Always fill main + wizard CCSS selects from the library.
  populateMeterCcssProfileSelect('meterAutoCalCcssProfile');
+ try{ meterAwpPopulateProfiles(); }catch(e){}
  if(!meterCcssLibrary.length) return;
  // Optional legacy optgroup fill (only if the anchor still exists).
  if(grp){
@@ -23475,6 +23476,8 @@ function saveMeterSettings(){
     custom_d65_enabled:chk('meterCustomD65Enabled'),
     target_white_x:val('meterTargetWhiteX'),
     target_white_y:val('meterTargetWhiteY'),
+    awp_profile:val('meterAwpProfile')||(typeof meterAwpSavedProfile==='string'?meterAwpSavedProfile:''),
+    awp_observer:val('meterAwpObserver'),
   sep_lum:chk('meterSeparateLumError'),
   // HDR tone-mapping config
   hdr_bt2390:chk('meterHdrApplyBT2390'),
@@ -23708,6 +23711,8 @@ async function loadMeterSettings(attempt){
  setChk('meterCustomD65Enabled', s.custom_d65_enabled);
  setVal('meterTargetWhiteX', s.target_white_x);
  setVal('meterTargetWhiteY', s.target_white_y);
+ if(typeof s.awp_profile==='string'){ meterAwpSavedProfile=s.awp_profile; try{ meterAwpPopulateProfiles(); }catch(e){} }
+ if(/^(?:2015_2|2015_10|1964_10)$/.test(String(s.awp_observer||''))) setVal('meterAwpObserver', s.awp_observer);
  updateMeterTargetWhitepointVisibility();
  setChk('meterSeparateLumError', (greyMode==='eotf') ? s.sep_lum : false);
  meterUpdateSeparateLumVisibility();

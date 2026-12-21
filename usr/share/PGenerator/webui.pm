@@ -18,6 +18,7 @@ BEGIN {
  unshift @INC,$module_dir if($module_dir ne "" && !grep { $_ eq $module_dir } @INC);
 }
 use PGMath ();
+use PGAlternativeWhite ();
 use PGIdleCard ();
 use PGFan ();
 use PGLut3d ();
@@ -2762,6 +2763,11 @@ sub webui_handle_request (@) {
    elsif($path=~/^\/api\/ccss\/delete\/(.+)/ && $method eq "POST") {
     my $fname=$1;
     my $result=&webui_ccss_delete($fname);
+    my $len=length($result);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
+   elsif($path eq "/api/awp/compute" && $method eq "POST") {
+    my $result=&webui_awp_compute($body);
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
@@ -8813,7 +8819,7 @@ sub webui_meter_settings_save (@) {
     low_light_enabled low_light_mode low_light_trigger
   grey_two_point_low grey_two_point_high
   grey_ref_mode gray_world rgb_formula de_form color_de_form target_gamma
-  target_white_x target_white_y custom_d65_enabled
+  target_white_x target_white_y custom_d65_enabled awp_profile awp_observer
   hdr_bt2390 hdr_diffuse_white hdr_diffuse_white_auto incl_lum sep_lum color_incl_lum color_sep_lum simulate_spectro
  );
  my @parts;
@@ -10202,6 +10208,30 @@ sub _webui_ccss_from_ti3 (@) {
   return ($path,$resolved_source,$fname);
  }
  return ("","",$fname);
+}
+
+# Alternative white point for a display, derived from the spectra in one of
+# the CCSS profiles (bundled or user-made). See PGAlternativeWhite.pm.
+sub webui_awp_compute (@) {
+ my ($body)=@_;
+ my $request=eval { require JSON::PP; JSON::PP::decode_json($body); };
+ $request={} if($@ || ref($request) ne "HASH");
+ my $name=defined($request->{"ccss"}) && !ref($request->{"ccss"}) ? "$request->{ccss}" : "";
+ my $source=defined($request->{"source"}) && !ref($request->{"source"}) ? "$request->{source}" : "";
+ my $observer=defined($request->{"observer"}) && !ref($request->{"observer"}) ? "$request->{observer}" : "";
+ $source="custom" if($source eq "" && $name=~s{^custom/}{});
+ return '{"status":"error","message":"Choose a display profile"}' if($name eq "");
+ return '{"status":"error","message":"An alternative white point needs a spectral (CCSS) profile"}' if($name!~/\.ccss$/i);
+ my ($path,$resolved_source,$fname)=&_webui_ccss_resolve_named_path($name,$source);
+ return '{"status":"error","message":"Display profile not found"}' if($path eq "");
+ my $r=PGAlternativeWhite::awp_from_ccss_file($path,$observer);
+ return '{"status":"error","message":"'.&_webui_json_escape($r->{error}||"Could not derive a white point").'"}' if(!$r->{ok});
+ my $json=sprintf('{"status":"ok","x":%.4f,"y":%.4f,"observer":"%s","method":"%s","observer_white_x":%.4f,"observer_white_y":%.4f',
+  $r->{x},$r->{y},$r->{observer},$r->{method},$r->{observer_white_x},$r->{observer_white_y});
+ $json.=sprintf(',"profile_white_x":%.4f,"profile_white_y":%.4f',$r->{profile_white_x},$r->{profile_white_y}) if(defined($r->{profile_white_x}));
+ $json.=',"ccss":"'.&_webui_json_escape($fname).'","source":"'.$resolved_source.'"';
+ $json.=',"display":"'.&_webui_json_escape($r->{display}//"").'","technology":"'.&_webui_json_escape($r->{technology}//"").'"}';
+ return $json;
 }
 
 sub webui_ccss_list (@) {

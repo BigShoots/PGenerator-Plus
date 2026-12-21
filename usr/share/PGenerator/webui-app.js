@@ -6855,6 +6855,127 @@ function meterSelectedTargetGamutKey(){
  return /^(bt709|bt2020|p3d65|p3dci)$/.test(val)?val:'';
 }
 
+// --- Alternative white point (AWP) ------------------------------------------
+// The server derives the CIE 1931 target from a display profile's spectra and
+// the chosen observer; the result goes into the Custom D65 x / y fields so
+// every chart, target and AutoCal path that already honours Custom D65 uses it.
+let meterAwpPendingMeasure=false;
+let meterAwpSavedProfile='';
+
+function meterAwpProfileValue(entry){
+ return (entry&&entry.source==='custom'?'custom':'system')+':'+String((entry&&entry.name)||'');
+}
+
+function meterAwpProfileFromMeterProfile(){
+ const sel=document.getElementById('meterCcssProfile');
+ const m=String((sel&&sel.value)||'').match(/^(ccss|custom)_(.+\.ccss)$/i);
+ return m?((m[1].toLowerCase()==='custom'?'custom':'system')+':'+m[2]):'';
+}
+
+function meterAwpSetStatus(text,isError){
+ const el=document.getElementById('meterAwpStatus');
+ if(!el) return;
+ el.textContent=text||'';
+ el.classList.toggle('is-error',!!isError);
+}
+
+function meterAwpPopulateProfiles(){
+ const sel=document.getElementById('meterAwpProfile');
+ if(!sel) return;
+ const keep=String(meterAwpSavedProfile||sel.value||'');
+ const library=(typeof meterCcssLibrary!=='undefined'&&Array.isArray(meterCcssLibrary))?meterCcssLibrary:[];
+ const items=library.filter(f=>f&&/\.ccss$/i.test(String(f.name||''))).map(f=>{
+  let label=(typeof ccssFormatDropdownLabel==='function'&&ccssFormatDropdownLabel(f))||String(f.name||'');
+  const reference=String(f.reference||'').trim();
+  if(reference&&label.toLowerCase().indexOf(reference.toLowerCase())<0) label+=' - '+reference;
+  return {value:meterAwpProfileValue(f),label:label+(f.source==='custom'?' (custom)':''),custom:f.source==='custom'};
+ }).sort((a,b)=>(a.custom===b.custom?0:(a.custom?-1:1))||a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
+ sel.innerHTML='';
+ const placeholder=document.createElement('option');
+ placeholder.value='';
+ placeholder.textContent='Choose display profile...';
+ sel.appendChild(placeholder);
+ items.forEach(item=>{
+  const opt=document.createElement('option');
+  opt.value=item.value;
+  opt.textContent=item.label;
+  sel.appendChild(opt);
+ });
+ const want=keep||meterAwpProfileFromMeterProfile();
+ if(want&&items.some(item=>item.value===want)) sel.value=want;
+}
+
+function meterAwpOnChoiceChange(){
+ const sel=document.getElementById('meterAwpProfile');
+ meterAwpSavedProfile=String((sel&&sel.value)||'');
+ meterAwpSetStatus('');
+ saveMeterSettings();
+}
+
+async function meterAwpCalculate(){
+ const sel=document.getElementById('meterAwpProfile');
+ const obs=document.getElementById('meterAwpObserver');
+ const xEl=document.getElementById('meterTargetWhiteX');
+ const yEl=document.getElementById('meterTargetWhiteY');
+ if(!sel||!obs||!xEl||!yEl) return false;
+ const value=String(sel.value||'');
+ const cut=value.indexOf(':');
+ if(cut<1){
+  meterAwpSetStatus('Choose a display profile, or measure this display with a spectrophotometer.',true);
+  return false;
+ }
+ const btn=document.getElementById('meterAwpCalculateBtn');
+ if(btn) btn.disabled=true;
+ meterAwpSetStatus('Calculating...');
+ let r=null;
+ try{
+  r=await fetchJSON('/api/awp/compute',{method:'POST',headers:{'Content-Type':'application/json'},_quiet:true,
+   body:JSON.stringify({source:value.slice(0,cut),ccss:value.slice(cut+1),observer:String(obs.value||'2015_2')})});
+ }catch(e){ r=null; }
+ if(btn) btn.disabled=false;
+ const x=r?Number(r.x):NaN,y=r?Number(r.y):NaN;
+ if(!r||r.status!=='ok'||!(x>0&&x<1&&y>0&&y<1)){
+  meterAwpSetStatus((r&&r.message)||'Could not calculate an alternative white point.',true);
+  return false;
+ }
+ xEl.value=x.toFixed(4);
+ yEl.value=y.toFixed(4);
+ const customEl=document.getElementById('meterCustomD65Enabled');
+ if(customEl) customEl.checked=true;
+ const signed=v=>(v<0?'\u2212':'+')+Math.abs(v).toFixed(4);
+ const observerLabel=obs.options[obs.selectedIndex]?obs.options[obs.selectedIndex].textContent:'';
+ meterAwpSetStatus('Target set to x '+x.toFixed(4)+', y '+y.toFixed(4)+' ('+signed(x-0.3127)+', '+signed(y-0.3290)+' from D65) for '
+  +(String(r.display||'').trim()||'the chosen profile')+', '+observerLabel+'.');
+ updateMeterTargetWhitepointVisibility();
+ saveMeterSettings();
+ meterOnGreyRefChange();
+ meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
+ return true;
+}
+
+// Measure this display's own spectra with a spectrophotometer. The profile
+// wizard does the measuring; when it finishes, the new profile is used here.
+function meterAwpMeasure(){
+ meterCcssCreateFormat='ccss';
+ meterCcssCreateMethod='measure';
+ meterOpenCcssCreateModal();
+ meterAwpPendingMeasure=true;
+ const progress=document.getElementById('meterCcssCreateProgress');
+ if(progress) progress.textContent='Select the spectrophotometer and start. The measured profile is saved and its alternative white point is calculated when the run finishes.';
+}
+
+async function meterAwpUseMeasuredProfile(filename){
+ meterAwpPendingMeasure=false;
+ meterAwpSavedProfile='custom:'+String(filename||'');
+ meterAwpPopulateProfiles();
+ const sel=document.getElementById('meterAwpProfile');
+ if(sel&&Array.from(sel.options).some(opt=>opt.value===meterAwpSavedProfile)) sel.value=meterAwpSavedProfile;
+ const ok=await meterAwpCalculate();
+ const status=document.getElementById('meterAwpStatus');
+ toast(ok?'Alternative white point calculated from the measured profile':((status&&status.textContent)||'Could not calculate an alternative white point'),!ok);
+ return ok;
+}
+
 function meterTargetGamutUsesD65(key){
  return key==='bt709'||key==='bt2020'||key==='p3d65';
 }
@@ -14780,6 +14901,7 @@ function meterOpenCcssCreateModal(){
 }
 
 function meterCloseCcssCreateModal(restoreSelection){
+ meterAwpPendingMeasure=false;
  const modal=document.getElementById('meterCcssCreateModal');
  if(modal) modal.style.display='none';
  uiSyncBodyScrollLock();
@@ -14868,6 +14990,7 @@ async function meterCcssCreateRefreshStatus(quiet){
    await loadCustomCcssList();
    await ccssPreviewLoadByValue('custom\t'+r.filename,false);
    saveMeterSettings();
+   if(meterAwpPendingMeasure&&String(r.format||'ccss').toLowerCase()==='ccss') await meterAwpUseMeasuredProfile(r.filename);
   }
   if(!quiet) toast(r.message||'Meter profile created');
  }
