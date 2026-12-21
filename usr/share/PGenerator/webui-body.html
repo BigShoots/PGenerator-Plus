@@ -667,8 +667,11 @@ __PG_LOGO_DARK__
        <div class="meter-wp-section" data-wp-mode="awp" id="meterAwpPanel">
         <div class="meter-wp-grid">
          <div class="meter-wp-wide">
-          <label class="meter-field-label" for="meterAwpProfile">Display <span class="meter-help-tip" title="The display the white point is calculated for. Pick the profile for your model. To use your own panel's spectra, choose Measure this display at the top of the list; it needs a spectrophotometer." aria-label="Display help">?</span></label>
-          <select id="meterAwpProfile" onchange="meterAwpOnChoiceChange()"><option value="">Choose a display...</option></select>
+          <label class="meter-field-label" for="meterAwpProfile">Display <span class="meter-help-tip" title="The display the white point is calculated for. Pick the profile for your model. Press + to measure your own panel with a spectrophotometer and add it to the list." aria-label="Display help">?</span></label>
+          <div class="meter-wp-pick">
+            <select id="meterAwpProfile" onchange="meterAwpOnChoiceChange()"><option value="">Choose a display...</option></select>
+           <button type="button" id="meterAwpMeasureBtn" class="meter-xyz-gear meter-wp-add" onclick="meterAwpMeasure()" aria-label="Measure this display with a spectrophotometer" title="Measure this display with a spectrophotometer and add it to the list">+</button>
+          </div>
          </div>
          <div>
           <label class="meter-field-label" for="meterAwpObserver">Observer <span class="meter-help-tip" title="CIE 170-2 2&deg; suits most setups. The 10&deg; observers are for large fields of view. Judd-Vos with a reference display gives the classic OLED offset." aria-label="Observer help">?</span></label>

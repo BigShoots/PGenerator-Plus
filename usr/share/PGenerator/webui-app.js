@@ -6994,7 +6994,6 @@ function meterAwpPopulateProfiles(){
  };
  sel.innerHTML='';
  sel.appendChild(option('','Choose a display...'));
- sel.appendChild(option('__measure','Measure this display with a spectro...'));
  items.forEach(item=>sel.appendChild(option(item.value,item.label)));
  const want=keep||meterAwpProfileFromMeterProfile();
  if(want&&items.some(item=>item.value===want)) sel.value=want;
@@ -7017,13 +7016,6 @@ function meterAwpPopulateProfiles(){
 function meterAwpOnChoiceChange(){
  const sel=document.getElementById('meterAwpProfile');
  const refSel=document.getElementById('meterAwpReference');
- // Measuring is a way to get a display into the list, not a display itself:
- // put the selection back and let the wizard add the measured profile.
- if(sel&&sel.value==='__measure'){
-  sel.value=Array.from(sel.options).some(opt=>opt.value===meterAwpSavedProfile)?meterAwpSavedProfile:'';
-  meterAwpMeasure();
-  return;
- }
  meterAwpSavedProfile=String((sel&&sel.value)||'');
  meterAwpSavedReference=String((refSel&&refSel.value)||'d65');
  saveMeterSettings();

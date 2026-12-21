@@ -563,6 +563,9 @@ body.layout-tablet .meter-live-primary-values{flex-wrap:nowrap!important;overflo
 .meter-wp-grid .meter-wp-wide{grid-column:1/-1}
 .meter-wp-grid label{display:block;margin-bottom:3px}
 #meterSettingsGrid .meter-wp-grid select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.meter-wp-pick{display:flex;gap:6px;align-items:stretch}
+.meter-wp-pick select{flex:1 1 auto}
+.meter-wp-pick .meter-wp-add{flex:0 0 auto;width:32px;height:auto;min-height:30px;font-size:1.05rem;font-weight:600;border-radius:6px}
 .meter-whitepoint-row input[readonly]{opacity:.75;cursor:default}
 .meter-awp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .meter-awp-row .btn{flex:0 0 auto;white-space:nowrap}
