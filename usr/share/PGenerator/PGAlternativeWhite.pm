@@ -673,7 +673,7 @@ sub awp_parse_ccss {
  return {ok=>0,error=>"Not a spectral (CCSS) profile"} if($text!~/^CCSS\b/);
  $text=~s/\r\n?/\n/g;
  my %kw;
- while($text=~/^([A-Z_]+)[ \t]+"([^"\n]*)"[ \t]*$/mg) { $kw{$1}=$2 if(!exists($kw{$1})); }
+ while($text=~/^([A-Z_]+)[ \t]+"((?:[^"\n]|"")*)"[ \t]*$/mg) { my ($k,$v)=($1,$2); $v=~s/""/"/g; $kw{$k}=$v if(!exists($kw{$k})); }
  my $bands=int($kw{SPECTRAL_BANDS}||0);
  my $start=$kw{SPECTRAL_START_NM};
  my $end=$kw{SPECTRAL_END_NM};

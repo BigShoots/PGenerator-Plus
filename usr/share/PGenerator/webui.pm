@@ -9890,6 +9890,15 @@ sub webui_diag_asset_delete (@) {
  return '{"status":"ok","filename":"'.&_webui_json_escape($safe_name).'"}';
 }
 
+# CGATS writes a double quote inside a quoted value as two of them, so a name
+# such as 42" C1 is stored as "42"" C1". Read the pair back as one quote.
+sub _webui_cgats_unquote (@) {
+ my ($value)=@_;
+ $value="" if(!defined($value));
+ $value=~s/""/"/g;
+ return $value;
+}
+
 sub _webui_ccss_meta (@) {
  my ($path)=@_;
  my %meta=(display=>"",technology=>"",instrument=>"",reference=>"",format=>($path=~/\.ccmx$/i ? "ccmx" : "ccss"));
@@ -9902,10 +9911,10 @@ sub _webui_ccss_meta (@) {
    last if($count>80);
    last if($line=~/^(?:BEGIN_DATA_FORMAT|BEGIN_DATA)\b/);
    chomp($line);
-   $meta{display}=$1 if(!$meta{display} && $line=~/^DISPLAY\s+"([^"]*)"/i);
-   $meta{technology}=$1 if(!$meta{technology} && $line=~/^TECHNOLOGY\s+"([^"]*)"/i);
-   $meta{instrument}=$1 if(!$meta{instrument} && $line=~/^INSTRUMENT\s+"([^"]*)"/i);
-   $meta{reference}=$1 if(!$meta{reference} && $line=~/^REFERENCE\s+"([^"]*)"/i);
+   $meta{display}=&_webui_cgats_unquote($1) if(!$meta{display} && $line=~/^DISPLAY\s+"((?:[^"]|"")*)"/i);
+   $meta{technology}=&_webui_cgats_unquote($1) if(!$meta{technology} && $line=~/^TECHNOLOGY\s+"((?:[^"]|"")*)"/i);
+   $meta{instrument}=&_webui_cgats_unquote($1) if(!$meta{instrument} && $line=~/^INSTRUMENT\s+"((?:[^"]|"")*)"/i);
+   $meta{reference}=&_webui_cgats_unquote($1) if(!$meta{reference} && $line=~/^REFERENCE\s+"((?:[^"]|"")*)"/i);
   }
   close($fh);
  }
@@ -10797,9 +10806,9 @@ sub webui_ccss_validate (@) {
    # BEGIN_DATA, so allow a much deeper scan before giving up.
    last if($count>1200);
    chomp($line);
-   $display=$1    if(!$display    && $line=~/^DISPLAY\s+"([^"]*)"/i);
-   $technology=$1 if(!$technology && $line=~/^TECHNOLOGY\s+"([^"]*)"/i);
-   $refresh=$1    if(!$refresh    && $line=~/^DISPLAY_TYPE_REFRESH\s+"([^"]*)"/i);
+   $display=&_webui_cgats_unquote($1)    if(!$display    && $line=~/^DISPLAY\s+"((?:[^"]|"")*)"/i);
+   $technology=&_webui_cgats_unquote($1) if(!$technology && $line=~/^TECHNOLOGY\s+"((?:[^"]|"")*)"/i);
+   $refresh=&_webui_cgats_unquote($1)    if(!$refresh    && $line=~/^DISPLAY_TYPE_REFRESH\s+"((?:[^"]|"")*)"/i);
    $has_spectral_format=1 if($line=~/^SPECTRAL_BANDS\b/);
    $has_spectral_format=1 if($line=~/^BEGIN_DATA_FORMAT\b/ && !$has_spectral_format);
    $has_spectral_data=1   if($line=~/^BEGIN_DATA\b/);
@@ -10868,15 +10877,15 @@ sub webui_ccss_validate (@) {
 
    foreach my $line (split(/\r?\n/,$content // "")) {
     if(!$in_format && !$in_data) {
-     $descriptor=$1 if($descriptor eq "" && $line=~/^DESCRIPTOR\s+"([^"]*)"/i);
-    $originator=$1 if($originator eq "" && $line=~/^ORIGINATOR\s+"([^"]*)"/i);
-    $created_raw=$1 if($created_raw eq "" && $line=~/^CREATED\s+"([^"]*)"/i);
-    $manufacturer=$1 if($manufacturer eq "" && $line=~/^MANUFACTURER\s+"([^"]*)"/i);
-    $manufacturer_id=$1 if($manufacturer_id eq "" && $line=~/^MANUFACTURER_ID\s+"([^"]*)"/i);
-     $display=$1 if($display eq "" && $line=~/^DISPLAY\s+"([^"]*)"/i);
-     $technology=$1 if($technology eq "" && $line=~/^TECHNOLOGY\s+"([^"]*)"/i);
-     $reference=$1 if($reference eq "" && $line=~/^REFERENCE\s+"([^"]*)"/i);
-     $refresh=$1 if($refresh eq "" && $line=~/^DISPLAY_TYPE_REFRESH\s+"([^"]*)"/i);
+     $descriptor=&_webui_cgats_unquote($1) if($descriptor eq "" && $line=~/^DESCRIPTOR\s+"((?:[^"]|"")*)"/i);
+    $originator=&_webui_cgats_unquote($1) if($originator eq "" && $line=~/^ORIGINATOR\s+"((?:[^"]|"")*)"/i);
+    $created_raw=&_webui_cgats_unquote($1) if($created_raw eq "" && $line=~/^CREATED\s+"((?:[^"]|"")*)"/i);
+    $manufacturer=&_webui_cgats_unquote($1) if($manufacturer eq "" && $line=~/^MANUFACTURER\s+"((?:[^"]|"")*)"/i);
+    $manufacturer_id=&_webui_cgats_unquote($1) if($manufacturer_id eq "" && $line=~/^MANUFACTURER_ID\s+"((?:[^"]|"")*)"/i);
+     $display=&_webui_cgats_unquote($1) if($display eq "" && $line=~/^DISPLAY\s+"((?:[^"]|"")*)"/i);
+     $technology=&_webui_cgats_unquote($1) if($technology eq "" && $line=~/^TECHNOLOGY\s+"((?:[^"]|"")*)"/i);
+     $reference=&_webui_cgats_unquote($1) if($reference eq "" && $line=~/^REFERENCE\s+"((?:[^"]|"")*)"/i);
+     $refresh=&_webui_cgats_unquote($1) if($refresh eq "" && $line=~/^DISPLAY_TYPE_REFRESH\s+"((?:[^"]|"")*)"/i);
      $bands=$1+0 if(!$bands && $line=~/^SPECTRAL_BANDS\s+"?([0-9.]+)"?/i);
      $start_nm=$1+0 if(!$start_nm && $line=~/^SPECTRAL_START_NM\s+"?([0-9eE.\-+]+)"?/i);
      $end_nm=$1+0 if(!$end_nm && $line=~/^SPECTRAL_END_NM\s+"?([0-9eE.\-+]+)"?/i);
