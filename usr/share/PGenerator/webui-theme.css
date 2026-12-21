@@ -225,6 +225,7 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .fac-summary{font-size:.82rem;color:var(--text2);line-height:1.5}
 .fac-stages{margin:8px 0 0;padding-left:18px;font-size:.78rem;color:var(--text2);line-height:1.6}
 .fac-stages li{margin:0 0 2px}
+.fac-whitepoint{margin-top:8px;font-size:.78rem;color:var(--text)}
 .fac-options{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
 .fac-options-title{font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px}
 .fac-option{display:block;margin:0 0 14px}

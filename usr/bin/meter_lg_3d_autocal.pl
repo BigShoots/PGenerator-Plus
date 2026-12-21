@@ -21,7 +21,8 @@ use PGMath qw(
  matrix3_vector_multiply pq_decode_normalized pq_encode_normalized xyz_to_ictcp
 );
 use PGCalibrationMath qw(
- autocal_xy_to_xyz_unit bounded_number calibration_target_context
+ autocal_xy_to_xyz_unit bounded_number calibration_rgb_to_xyz_matrix
+ calibration_target_context gamut_xy_definition
  dpg_smooth_blend_index named_gamut_matrix smooth_dpg_low_end
  target_linear_for_context target_relative_luminance_for_context
 );
@@ -663,9 +664,49 @@ sub matrix_from_columns {
  ];
 }
 
+# Target white chosen on the calibration card (D93, an alternative white point,
+# a measured or typed x / y). Undefined means the gamut keeps its own white.
+# The greyscale stage has already calibrated the neutral axis to this white, so
+# the colour targets are built around the same white: the standard primaries
+# with this white in place of D65. Built on D65 they would pull near-neutral
+# colours back toward D65 beside a neutral axis that is somewhere else.
+my $AUTOCAL3D_TARGET_WHITE;
+my %_autocal3d_custom_white_matrix_cache;
+
+sub autocal3d_set_target_white {
+ my ($config)=@_;
+ $AUTOCAL3D_TARGET_WHITE=undef;
+ %_autocal3d_custom_white_matrix_cache=();
+ return undef if(ref($config) ne "HASH" || !$config->{"custom_d65_enabled"});
+ my ($x,$y)=($config->{"target_white_x"},$config->{"target_white_y"});
+ return undef if(!defined($x) || !defined($y));
+ return undef if("$x" !~ /^\d*\.?\d+\z/ || "$y" !~ /^\d*\.?\d+\z/);
+ ($x,$y)=($x+0,$y+0);
+ return undef if($x <= 0 || $y <= 0 || $x+$y >= 1);
+ # The DCI white is part of that target, so a custom white does not apply.
+ return undef if(sanitize_target_gamut($config->{"target_gamut"}) eq "p3dci");
+ $AUTOCAL3D_TARGET_WHITE=[$x,$y];
+ return $AUTOCAL3D_TARGET_WHITE;
+}
+
+sub autocal3d_target_white_xy {
+ return @{$AUTOCAL3D_TARGET_WHITE} if(ref($AUTOCAL3D_TARGET_WHITE) eq "ARRAY");
+ return (0.3127,0.3290);
+}
+
 sub rgb_to_xyz_matrix_for_gamut {
  my ($target_gamut)=@_;
  $target_gamut=sanitize_target_gamut($target_gamut);
+ if(ref($AUTOCAL3D_TARGET_WHITE) eq "ARRAY" && $target_gamut ne "p3dci") {
+  if(!exists($_autocal3d_custom_white_matrix_cache{$target_gamut})) {
+   my $definition=gamut_xy_definition($target_gamut);
+   $definition->{"white"}=[@{$AUTOCAL3D_TARGET_WHITE}] if(ref($definition) eq "HASH");
+   $_autocal3d_custom_white_matrix_cache{$target_gamut}=ref($definition) eq "HASH"
+    ? calibration_rgb_to_xyz_matrix($definition,caller_contract=>"autocal3d") : undef;
+  }
+  return $_autocal3d_custom_white_matrix_cache{$target_gamut}
+   if(ref($_autocal3d_custom_white_matrix_cache{$target_gamut}) eq "ARRAY");
+ }
  return named_gamut_matrix($target_gamut,matrix_source=>"derived",
   caller_contract=>"autocal3d");
 }
@@ -1406,8 +1447,9 @@ sub model_from_readings {
 
 sub native_rgb_to_xyz_matrix {
  # White-preserving RGB->XYZ built from the MEASURED native primary
- # chromaticities, normalized so RGB(1,1,1) maps to D65 (the greyscale
- # calibration white). Luminance cancels in the downstream gamut matrix.
+ # chromaticities, normalized so RGB(1,1,1) maps to the target white (the
+ # greyscale calibration white: D65 unless another white was chosen). Luminance
+ # cancels in the downstream gamut matrix.
  my ($contrib)=@_;
  my @cols;
  foreach my $kind (qw(red green blue)) {
@@ -1420,7 +1462,7 @@ sub native_rgb_to_xyz_matrix {
  my $m=matrix_from_columns($cols[0],$cols[1],$cols[2]);
  my $inv=matrix3_inverse($m);
  return undef if(!$inv);
- my $w=autocal_xy_to_xyz_unit(0.3127,0.3290);
+ my $w=autocal_xy_to_xyz_unit(autocal3d_target_white_xy());
  my $scale=matrix3_vector_multiply($inv,$w);
  return matrix_from_columns(vec_scale($cols[0],$scale->[0]),vec_scale($cols[1],$scale->[1]),vec_scale($cols[2],$scale->[2]));
 }
@@ -5869,6 +5911,7 @@ sub run_hdr20_postcal_shadow_correction {
 
 unless(caller()) {
 my $config=decode_json_safe(read_file($config_file),{});
+autocal3d_set_target_white($config);
 $LG_3D_REQUEST_CONTEXT=$config;
 $LG_3D_AUTOMATION_TOKEN=$config->{automation_token}
  if(ref($config) eq "HASH" && defined($config->{automation_token})

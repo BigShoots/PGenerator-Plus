@@ -4423,6 +4423,31 @@ sub webui_meter_gamut_definitions (@) {
  return $WEBUI_METER_GAMUT_DEFS;
 }
 
+# A gamut's XYZ->RGB and RGB->XYZ matrices with another white in place of its
+# own: the same primaries, each scaled so that equal R, G and B land on that
+# white. With a target white other than D65 a grey signal is that white, so
+# colour patches are solved and scored in this space. Solved against D65 they
+# carry the white shift in the signal (a 0% saturation patch goes out tinted).
+# Returns the gamut's own matrices when the white is already its own.
+sub webui_meter_gamut_matrices_for_white (@) {
+ my ($def,$wx,$wy)=@_;
+ my @m=map { [@{$_}] } @{$def->{M}};
+ my @rgb=map { [@{$_}] } @{$def->{RGB_TO_XYZ}};
+ return (\@m,\@rgb) if(!defined($wx) || !defined($wy) || $wy <= 0);
+ my ($gx,$gy)=@{$def->{WHITE}};
+ return (\@m,\@rgb) if(abs($wx-$gx) < 1e-7 && abs($wy-$gy) < 1e-7);
+ my ($X,$Z)=($wx/$wy,(1-$wx-$wy)/$wy);
+ my @scale=map { $_->[0]*$X+$_->[1]+$_->[2]*$Z } @m;
+ return (\@m,\@rgb) if(grep { !($_ > 1e-6) } @scale);
+ for my $i (0..2) {
+  for my $j (0..2) {
+   $m[$i][$j]/=$scale[$i];
+   $rgb[$i][$j]*=$scale[$j];
+  }
+ }
+ return (\@m,\@rgb);
+}
+
 sub webui_meter_gamut_js_literal (@) {
  my $defs=&webui_meter_gamut_definitions();
  my @keys=qw(bt709 bt2020 p3d65 p3dci);
@@ -5831,6 +5856,11 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
     my @MI=@{$primaries{$solve_key}{M}};
     my @SOLVE_RGB_TO_XYZ=@{$primaries{$solve_key}{RGB_TO_XYZ}};
     my @RGB_TO_XYZ=@{$primaries{$target_key}{RGB_TO_XYZ}};
+    if($custom_target_white) {
+     my ($mi,$solve_m)=&webui_meter_gamut_matrices_for_white($primaries{$solve_key},@solve_white);
+     my (undef,$target_m)=&webui_meter_gamut_matrices_for_white($primaries{$target_key},@target_white);
+     @MI=@{$mi}; @SOLVE_RGB_TO_XYZ=@{$solve_m}; @RGB_TO_XYZ=@{$target_m};
+    }
     my $dv_classic_scale=0.68;
     # HDR10 and Absolute-DV chromatic ColorChecker samples use a 100-nit
     # reference. The four neutral samples use the normal series signal
@@ -6108,7 +6138,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   # from the target matrix and reverse-solve it through the container matrix
   # $MI. HDR10 and Absolute-DV use the same fixed 100-nit ColorChecker
   # reference as the other chromatic patches in this series.
-  my @STIM_RGB_TO_XYZ=@{$primaries{$target_key}{RGB_TO_XYZ}};
+  my @STIM_RGB_TO_XYZ=@RGB_TO_XYZ;
   my $series_level_pct=(($signal_mode eq "hdr10") ? 100 : (($signal_mode eq "dv") ? 50 : 75));
    my $encode_saturation_linear=sub {
     my ($linear)=@_;
@@ -6253,6 +6283,12 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
   my ($solve_wx,$solve_wy)=@solve_white;
   my @MI=@{$primaries{$solve_key}{M}};
   my @AXIS_RGB_TO_XYZ=@{$primaries{$target_key}{RGB_TO_XYZ}};
+  my @AXIS_MI=@{$primaries{$target_key}{M}};
+  if($custom_target_white) {
+   my ($mi)=&webui_meter_gamut_matrices_for_white($primaries{$solve_key},@solve_white);
+   my ($axis_mi,$axis_m)=&webui_meter_gamut_matrices_for_white($primaries{$target_key},@target_white);
+   @MI=@{$mi}; @AXIS_MI=@{$axis_mi}; @AXIS_RGB_TO_XYZ=@{$axis_m};
+  }
   # The native sweep runs at a sub-peak level so sub-100% saturations do not
   # clip to white. HCFR authors a different, constant-Y sequence: SDR and HLG
   # use a unit-linear reference, while HDR10 maps that reference to HCFR's
@@ -6395,7 +6431,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	     } else {
 		      my $stimulus=saturation_stimulus_for_gamuts({
 		       chromaticity=>[$tx,$ty],level=>$level_linear,
-		       target_xyz_to_rgb=>$primaries{$target_key}{M},
+		       target_xyz_to_rgb=>\@AXIS_MI,
 		       transport_xyz_to_rgb=>\@MI,
 		      });
 		      if($stimulus) {

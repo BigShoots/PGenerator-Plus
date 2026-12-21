@@ -5610,6 +5610,8 @@ function meterAutoCalShowConfirm(){
   summary.textContent=hdrWorkflow
    ? 'HDR uses 100% panel light. The first calibrated 100% read sets the ST 2084 peak reference.'+levelText
    : 'Setup 100%: '+setupY.toFixed(2)+' cd/m\u00B2. Panel light: '+((meterAutoCalPanelLight.label||'Panel light')+' '+(meterAutoCalPanelLight.value!=null?Math.round(Number(meterAutoCalPanelLight.value)):'--'))+'.'+levelText;
+  const whiteText=(typeof meterWhitePointSummary==='function')?meterWhitePointSummary():'';
+  if(whiteText) summary.textContent+=' '+whiteText;
  }
  meterAutoCalSetOverlay(true,{phase:'confirm',current_name:'Ready to start LG Auto Cal',message:'Review the workflow and choose the target error.'});
 }
@@ -8477,6 +8479,15 @@ function meterFullAutoCalConfirmDialog(options){
 	    list.appendChild(item);
 	   });
 	   message.appendChild(list);
+	  }
+	  // The opening prompt names a white other than D65, so it is clear the
+	  // whole run (greyscale and 3D LUT) aims for it.
+	  const whiteText=(opts.showPostCalTouchupChoice&&typeof meterWhitePointSummary==='function')?meterWhitePointSummary():'';
+	  if(whiteText){
+	   const white=document.createElement('div');
+	   white.className='fac-whitepoint';
+	   white.textContent=whiteText;
+	   message.appendChild(white);
 	  }
 	 }
 	 if(touchupChoiceRow){

@@ -7080,7 +7080,7 @@ function meterAwpMeasure(){
  meterOpenCcssCreateModal();
  meterAwpPendingMeasure=true;
  const progress=document.getElementById('meterCcssCreateProgress');
- if(progress) progress.textContent='Select the spectrophotometer and start. When the run finishes, the white point is calculated from the saved profile.';
+ if(progress) progress.textContent='Select the spectrophotometer and start. When the run finishes, this window closes and the white point is set from the new profile.';
 }
 
 async function meterAwpUseMeasuredProfile(filename){
@@ -7091,8 +7091,39 @@ async function meterAwpUseMeasuredProfile(filename){
  if(sel&&Array.from(sel.options).some(opt=>opt.value===meterAwpSavedProfile)) sel.value=meterAwpSavedProfile;
  const ok=await meterAwpCalculate();
  const status=document.getElementById('meterAwpStatus');
- toast(ok?'White point calculated from the measured profile':((status&&status.textContent)||'Could not calculate a white point'),!ok);
- return ok;
+ if(!ok){
+  // Leave the wizard open so the reason is in front of the user. The profile
+  // itself is saved and stays selectable.
+  const reason=(status&&status.textContent)||'Could not calculate a white point.';
+  const progress=document.getElementById('meterCcssCreateProgress');
+  if(progress) progress.textContent='The profile is saved, but no white point could be calculated from it. '+reason;
+  toast(reason,true);
+  return false;
+ }
+ // The run is finished and the white point is set, so go straight back to the
+ // white point options with the new display selected and the result showing.
+ const x=(document.getElementById('meterTargetWhiteX')||{}).value||'';
+ const y=(document.getElementById('meterTargetWhiteY')||{}).value||'';
+ const label=sel&&sel.selectedOptions&&sel.selectedOptions[0]?sel.selectedOptions[0].textContent:'the new profile';
+ if(!meterCcssCreateJobActive) meterCloseCcssCreateModal(false);
+ setTimeout(()=>{
+  const pop=document.getElementById('meterCustomD65GearPopover');
+  const gear=document.getElementById('meterCustomD65Gear');
+  if(pop&&gear&&!pop.classList.contains('open')) gear.click();
+ },0);
+ toast('White point set to '+x+', '+y+' from '+label);
+ return true;
+}
+
+// One line naming the white a calibration will aim for, for the Auto Cal
+// prompts. Empty for plain D65, so those prompts read as they always have.
+function meterWhitePointSummary(){
+ if(!meterTargetWhitePointEnabled()) return '';
+ const mode=meterWhitePointMode();
+ if(mode==='d65') return '';
+ const names={d93:'D93',d60:'D60',d50:'D50',awp:'Alternative (AWP)',measured:'Measured',manual:'Custom'};
+ const wp=meterTargetWhitePoint();
+ return 'White point: '+(names[mode]||'Custom')+', x '+wp.x.toFixed(4)+' y '+wp.y.toFixed(4)+'.';
 }
 
 function meterTargetGamutUsesD65(key){
@@ -7120,12 +7151,37 @@ function meterActiveGamutKey(){
  return forced||meterAutoTargetGamutKey();
 }
 
+// A gamut with the selected target white in place of its own: the same
+// primaries, each scaled so that equal R, G and B land on that white. With a
+// white other than D65 selected, a grey signal is the target white, so colour
+// patches have to be solved and scored in this space. Solved against D65 they
+// carry the white shift in the signal itself (a 0% saturation patch goes out
+// tinted) and a display calibrated to the selected white then reads as wrong.
+const meterGamutForTargetWhiteCache={};
+function meterGamutForTargetWhite(key){
+ const gamut=GAMUT_PRESETS[key]||GAMUT_PRESETS.bt709;
+ if(!meterTargetGamutUsesD65(GAMUT_PRESETS[key]?key:'bt709')) return gamut;
+ if(typeof meterTargetWhitePointEnabled!=='function'||!meterTargetWhitePointEnabled()) return gamut;
+ const wp=meterTargetWhitePoint();
+ if(!wp||!(wp.x>0)||!(wp.y>0)) return gamut;
+ if(Math.abs(wp.x-gamut.white.x)<1e-7&&Math.abs(wp.y-gamut.white.y)<1e-7) return gamut;
+ const cacheKey=key+'|'+wp.x+'|'+wp.y;
+ if(meterGamutForTargetWhiteCache[cacheKey]) return meterGamutForTargetWhiteCache[cacheKey];
+ const scale=gamut.xyzToRgb.map(row=>row[0]*wp.X+row[1]*wp.Y+row[2]*wp.Z);
+ if(!scale.every(v=>Number.isFinite(v)&&v>1e-6)) return gamut;
+ const adapted={...gamut,white:{x:wp.x,y:wp.y},
+  xyzToRgb:gamut.xyzToRgb.map((row,i)=>row.map(v=>v/scale[i])),
+  rgbToXyz:gamut.rgbToXyz.map(row=>row.map((v,j)=>v*scale[j]))};
+ meterGamutForTargetWhiteCache[cacheKey]=adapted;
+ return adapted;
+}
+
 function meterContainerGamut(){
- return GAMUT_PRESETS[meterContainerGamutKey()]||GAMUT_PRESETS.bt709;
+ return meterGamutForTargetWhite(meterContainerGamutKey());
 }
 
 function meterActiveGamut(){
- return GAMUT_PRESETS[meterActiveGamutKey()]||GAMUT_PRESETS.bt709;
+ return meterGamutForTargetWhite(meterActiveGamutKey());
 }
 
 function meterDvMapModeValue(){
@@ -7149,7 +7205,7 @@ function meterAnalysisGamutKey(){
 }
 
 function meterAnalysisGamut(){
- return GAMUT_PRESETS[meterAnalysisGamutKey()]||GAMUT_PRESETS.bt709;
+ return meterGamutForTargetWhite(meterAnalysisGamutKey());
 }
 
 function meterStimulusSolveGamut(){
@@ -15113,7 +15169,11 @@ async function meterCcssCreateRefreshStatus(quiet){
    await loadCustomCcssList();
    await ccssPreviewLoadByValue('custom\t'+r.filename,false);
    saveMeterSettings();
-   if(meterAwpPendingMeasure&&String(r.format||'ccss').toLowerCase()==='ccss') await meterAwpUseMeasuredProfile(r.filename);
+   if(meterAwpPendingMeasure&&String(r.format||'ccss').toLowerCase()==='ccss'){
+    // This reports its own result, so the generic toast below is skipped.
+    await meterAwpUseMeasuredProfile(r.filename);
+    return r;
+   }
   }
   if(!quiet) toast(r.message||'Meter profile created');
  }
