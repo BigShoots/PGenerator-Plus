@@ -3462,7 +3462,9 @@ function meterMeasurementSignalContext(payload){
  if(body.signal_range==null) body.signal_range=committedRange;
  if(body.transport_signal_range==null) body.transport_signal_range=committedRange;
  if(body.color_format==null) body.color_format=getVal('color_format')||((config&&config.color_format)||'0');
- if(body.colorimetry==null) body.colorimetry=getVal('colorimetry')||((config&&config.colorimetry)||'0');
+ // In DV the dropdown is the Standard DV AVI flag (0 Default / 9 BT.2020);
+ // the measurement context stays on the BT.2020 container either way.
+ if(body.colorimetry==null) body.colorimetry=(getVal('signal_mode')==='dv')?'9':(getVal('colorimetry')||((config&&config.colorimetry)||'0'));
  if(body.primaries==null) body.primaries=getVal('primaries')||((config&&config.primaries)||'0');
   // CCSS override: only inject when the caller didn't already pass one.
   // The wizard / meterRunSeries pass `ccss_override` explicitly via the
@@ -3605,7 +3607,7 @@ function meterLgAutoCalTransportReady(){
    && getVal('max_bpc')==='8'
    && getVal('color_format')==='0'
    && getVal('rgb_quant_range')==='2'
-   && getVal('colorimetry')==='9'
+   && (getVal('colorimetry')==='9'||getVal('colorimetry')==='0')
    && getVal('primaries')==='1'
    && getVal('eotf')==='2';
  }
@@ -3639,7 +3641,7 @@ function meterSetLgAutoCalTransportValues(){
  if(requested==='dv'){
   setVal('eotf','2');
   setVal('primaries','1');
-  setVal('colorimetry','9');
+  setVal('colorimetry',(typeof webuiStdDvColorimetry!=='undefined'?webuiStdDvColorimetry:'0'));
   setVal('max_bpc','8');
   setVal('color_format','0');
   setVal('rgb_quant_range','2');
@@ -3650,7 +3652,7 @@ function meterSetLgAutoCalTransportValues(){
   setVal('max_bpc','8');
   setVal('color_format','0');
   setVal('rgb_quant_range','2');
-  setVal('colorimetry','9');
+  setVal('colorimetry',(typeof webuiStdDvColorimetry!=='undefined'?webuiStdDvColorimetry:'0'));
   setVal('eotf','2');
   setVal('primaries','1');
   checkSettingsChanged();

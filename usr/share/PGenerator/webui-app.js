@@ -509,6 +509,35 @@ function normalizeColorimetryValue(value,signalMode){
  return webuiAutoColorimetryForSignalMode(signalMode);
 }
 
+// In Dolby Vision the Colorimetry dropdown is the AVI flag the Pi sends.
+// Standard (TV-led) DV: Default (C=0, as PGenerator 1.6 and the Murideo
+// SIX-G send it) or BT.2020, saved as dv_std_colorimetry; the conf
+// colorimetry itself stays 9. Low Latency DV is always BT.2020. BT.709 has
+// no meaning in DV and is hidden there.
+let webuiStdDvColorimetry='0';
+function webuiStdDvColorimetryFromConfig(config){
+ return (config&&String(config.dv_std_colorimetry)==='9')?'9':'0';
+}
+function webuiStdDvSelected(){
+ return getVal('signal_mode')==='dv'&&dvTransportMode(getVal('dv_transport'))!=='lldv';
+}
+function syncColorimetryOptions(){
+ const sel=document.getElementById('colorimetry');
+ if(!sel) return;
+ const dv=getVal('signal_mode')==='dv';
+ const std=webuiStdDvSelected();
+ const optDefault=sel.querySelector('option[value="0"]');
+ const opt709=sel.querySelector('option[value="2"]');
+ if(optDefault){ optDefault.hidden=!std; optDefault.disabled=!std; }
+ if(opt709){ opt709.hidden=dv; opt709.disabled=dv; }
+ if(dv){
+  if(!std) sel.value='9';
+  else if(sel.value!=='0'&&sel.value!=='9') sel.value=webuiStdDvColorimetry;
+ }else if(sel.value==='0'){
+  sel.value=webuiAutoColorimetryForSignalMode(getVal('signal_mode'));
+ }
+}
+
 //
 // Helper: the default Target Colourspace for a given signal mode.
 // BT.2020 (9) for HDR10 / HLG / Dolby Vision; BT.709 (2) for SDR.
@@ -579,6 +608,7 @@ function applyConfigState(nextConfig){
  setVal('max_bpc',config.max_bpc||'8');
  setVal('color_format',config.color_format||'0');
  setVal('colorimetry',normalizeColorimetryValue(config.colorimetry,sm));
+ webuiStdDvColorimetry=webuiStdDvColorimetryFromConfig(config);
  setVal('rgb_quant_range',config.rgb_quant_range||'0');
  try{ uiEnforceQuantRangeForColorFormat(); }catch(e){}
  setVal('eotf',config.eotf||'0');
@@ -616,7 +646,7 @@ function applyConfigState(nextConfig){
 	  setVal('max_bpc',dvTransport.dv_transport==='lldv'?dvTransport.max_bpc:dvRgbMaxBpc(config.max_bpc||dvTransport.max_bpc));
 	  setVal('color_format',dvTransport.color_format);
   setVal('dv_interface',dvTransport.dv_interface);
-  setVal('colorimetry','9');
+  setVal('colorimetry',dvTransport.dv_transport==='lldv'?'9':webuiStdDvColorimetry);
   setVal('primaries','1');
   setVal('rgb_quant_range',dvTransport.rgb_quant_range);
   applyMeterTargetGammaDefault();
@@ -818,6 +848,7 @@ function meterQueueOutputSettingsRefresh(saveMeterPrefs){
 
 function updateModeVisibility(){
  const sm=getVal('signal_mode');
+ syncColorimetryOptions();
  document.getElementById('hdrCard').style.display=(sm==='hdr10'||sm==='hlg')?'':'none';
  document.getElementById('dvCard').style.display=(sm==='dv')?'':'none';
  meterSyncHcfrFixedCodesUi();
@@ -1109,6 +1140,23 @@ function pgDvUseDisplayValues(){
  const el=document.getElementById(id);
  if(el){ el.addEventListener('input',pgRenderDvDisplayInfo); el.addEventListener('change',pgRenderDvDisplayInfo); }
 });
+// Switching the DV transport changes what Colorimetry can be: Low Latency is
+// always BT.2020, Standard comes back to its own saved flag.
+(function(){
+ const el=document.getElementById('dv_transport');
+ if(!el) return;
+ el.addEventListener('change',function(){
+  if(getVal('signal_mode')!=='dv') return;
+  setVal('colorimetry',dvTransportMode(el.value)==='lldv'?'9':webuiStdDvColorimetry);
+  syncColorimetryOptions();
+  checkSettingsChanged();
+ });
+})();
+// A Standard DV choice made in the dropdown is kept while the form is open.
+(function(){
+ const el=document.getElementById('colorimetry');
+ if(el) el.addEventListener('change',function(){ if(webuiStdDvSelected()&&(el.value==='0'||el.value==='9')) webuiStdDvColorimetry=el.value; });
+})();
 
 document.getElementById('signal_mode').addEventListener('change',function(){
  const sm=this.value;
@@ -1151,7 +1199,7 @@ document.getElementById('signal_mode').addEventListener('change',function(){
 	  setVal('dv_interface',dvTransport.dv_interface);
 	  setVal('eotf','2');
   setVal('color_format',dvTransport.color_format);
-  setVal('colorimetry',autoColorimetry);
+  setVal('colorimetry',dvTransport.dv_transport==='lldv'?'9':webuiStdDvColorimetry);
   setVal('primaries','1');
   setVal('max_bpc',dvTransport.max_bpc);
   setVal('rgb_quant_range',dvTransport.rgb_quant_range);
@@ -2816,6 +2864,9 @@ async function applySettings(){
    max_fall:meterHdrMetadataFieldValue('max_fall','dv'),
     dv_color_space:'0',
    dv_metadata:dvMetadataForMapMode(getVal('dv_map_mode'))});
+  // Standard DV's AVI flag from the Colorimetry dropdown; the conf
+  // colorimetry above stays 9. Low Latency leaves the saved choice alone.
+  if(dvTransport.dv_transport!=='lldv') changes.dv_std_colorimetry=(getVal('colorimetry')==='9')?'9':'0';
  }
  clearActive();
  var di=document.getElementById('diagInfo');if(di)di.style.display='none';

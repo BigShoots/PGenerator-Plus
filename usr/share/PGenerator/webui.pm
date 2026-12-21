@@ -11738,6 +11738,11 @@ sub webui_apply_config (@) {
    my $r='{"status":"error","message":"Line breaks are not allowed in settings"}';
    return wantarray ? ($r,0) : $r;
   }
+  # Standard DV AVI colorimetry (Output > Colorimetry while Dolby Vision is
+  # on): 0 Default (C=0) or 9 BT.2020; anything else is dropped. Read by the
+  # renderer, command.pm and drm_override.so; the conf colorimetry stays 9.
+  delete $changes{"dv_std_colorimetry"}
+   if(defined $changes{"dv_std_colorimetry"} && "$changes{dv_std_colorimetry}"!~/\A(?:0|9)\z/);
   my $requested_dv_transport=&pg_dv_transport_mode($changes{"dv_transport"} || $pgenerator_conf{"dv_transport"});
  my $colorimetry_posted=(defined $changes{"colorimetry"} && $changes{"colorimetry"} ne "") ? 1 : 0;
  my $sdr_before=(int($pgenerator_conf{"is_hdr"} || 0) != 1 &&
@@ -11919,7 +11924,8 @@ sub webui_apply_config (@) {
  # Keys that require pattern generator restart
  my %restart_keys=map{$_=>1} qw(mode_idx eotf is_hdr is_sdr colorimetry primaries
   min_luma max_luma max_cll max_fall color_format max_bpc rgb_quant_range
-    dv_status is_ll_dovi is_std_dovi dv_interface dv_profile dv_metadata dv_color_space dv_map_mode dv_transport);
+    dv_status is_ll_dovi is_std_dovi dv_interface dv_profile dv_metadata dv_color_space dv_map_mode dv_transport
+    dv_std_colorimetry);
 
   # SET_PGENERATOR_CONF writes dv_metadata and dv_map_mode as a pair (and
   # removes the partner when its value is empty), so either changing means
