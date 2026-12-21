@@ -8,6 +8,10 @@ package PGAlternativeWhite;
 # more recent observer. It is derived from the display's own red, green, blue
 # and white spectra, so it is specific to that display's spectral shape.
 #
+# By default the white is matched to the D65 daylight spectrum. It can instead
+# be matched to a reference display set to D65 by CIE 1931, which is how a
+# display is matched to a reference monitor in practice.
+#
 # Method: integrate each spectrum with both the CIE 1931 2 degree observer and
 # the chosen observer. Starting from the measured white, add the smallest
 # non-negative amount of two primaries that brings the white onto the D65
@@ -697,100 +701,150 @@ sub awp_parse_ccss {
          display=>($kw{DISPLAY}//$kw{DESCRIPTOR}//""),technology=>($kw{TECHNOLOGY}//""),reference=>($kw{REFERENCE}//"")};
 }
 
-# Derive the AWP from a profile's spectra.
-#   sets  => arrayref of spectra (3 = R,G,B in any order; 4 = R,G,B and white)
-#   start/end => wavelength range of the samples in nm
-sub awp_from_sets {
- my (%a)=@_;
- my $observer=_valid_observer($a{observer}) || $DEFAULT_OBSERVER;
- my $sets=$a{sets};
- my ($start,$end)=($a{start},$a{end});
- return {ok=>0,error=>"No spectra"} if(ref($sets) ne "ARRAY" || !@$sets);
+# Integrate a profile's spectra for the CIE 1931 observer and one other, and
+# work out which set is red, green, blue and white. $multi accepts profiles
+# that hold several displays; only their primaries are used then.
+sub _analyse {
+ my ($sets,$start,$end,$observer,$multi)=@_;
+ return (undef,"No spectra") if(ref($sets) ne "ARRAY" || !@$sets);
  my $n=scalar(@$sets);
- return {ok=>0,error=>"This profile combines several displays, so it has no single white point to derive"} if($n>4);
- return {ok=>0,error=>"This profile needs red, green and blue spectra to derive a white point"} if($n<3);
+ return (undef,"This profile combines several displays, so it has no single white point to derive") if($n>4 && !$multi);
+ return (undef,"This profile needs red, green and blue spectra to derive a white point") if($n<3);
  my $lo=$start>380 ? int($start+0.999999) : 380;
  my $hi=$end<780 ? int($end) : 780;
- return {ok=>0,error=>"Profile spectral range is too narrow"} if($lo>450 || $hi<650);
+ return (undef,"Profile spectral range is too narrow") if($lo>450 || $hi<650);
 
  my ($c31,$alt)=($CMF{'1931_2'},$CMF{$observer});
  my (@s31,@salt,@xy31);
  foreach my $spec (@$sets) {
   my $v31=_integrate($spec,$start,$end,$c31,$lo,$hi);
   my $va=_integrate($spec,$start,$end,$alt,$lo,$hi);
-  return {ok=>0,error=>"Profile contains an empty spectrum"} if($v31->[1]<=0 || $va->[1]<=0);
+  return (undef,"Profile contains an empty spectrum") if($v31->[1]<=0 || $va->[1]<=0);
   push @s31,$v31;
   push @salt,$va;
   push @xy31,[_xy($v31)];
  }
 
  # The sets carry no labels: red has the largest x, green the largest y and
- # blue the smallest y. Whatever is left is the white.
+ # blue the smallest y. In a single-display profile, what is left is the white.
  my ($r,$g,$b)=(0,0,0);
  for my $i (1..$n-1) {
   $r=$i if($xy31[$i][0]>$xy31[$r][0]);
   $g=$i if($xy31[$i][1]>$xy31[$g][1]);
   $b=$i if($xy31[$i][1]<$xy31[$b][1]);
  }
- return {ok=>0,error=>"Could not identify red, green and blue in this profile"}
+ return (undef,"Could not identify red, green and blue in this profile")
   if($r==$g || $r==$b || $g==$b || $xy31[$r][0]<0.55 || $xy31[$g][1]<0.5 || $xy31[$b][1]>0.2);
- my ($w)=grep { $_!=$r && $_!=$g && $_!=$b } 0..$n-1;
- return {ok=>0,error=>"The white in this profile is too far from D65 to derive a white point"}
-  if(defined($w) && sqrt(($xy31[$w][0]-0.3127)**2+($xy31[$w][1]-0.3290)**2)>0.1);
-
- # D65 for the chosen observer, over the same band limits as the spectra.
- my ($tX,$tY,$tZ)=(0,0,0);
- for(my $nm=$lo;$nm<=$hi;$nm++) {
-  my $s=_d65_at($nm);
-  my $k=$nm-380;
-  $tX+=$s*$alt->[0][$k];
-  $tY+=$s*$alt->[1][$k];
-  $tZ+=$s*$alt->[2][$k];
+ my $w;
+ if($n<=4) {
+  ($w)=grep { $_!=$r && $_!=$g && $_!=$b } 0..$n-1;
+  return (undef,"The white in this profile is too far from D65 to derive a white point")
+   if(defined($w) && sqrt(($xy31[$w][0]-0.3127)**2+($xy31[$w][1]-0.3290)**2)>0.1);
  }
- my @t=($tX/$tY,1,$tZ/$tY);
- my ($tx,$ty)=_xy(\@t);
+ return ({lo=>$lo,hi=>$hi,s31=>\@s31,salt=>\@salt,xy31=>\@xy31,prim=>[$r,$g,$b],w=>$w},"");
+}
 
- my @prim=($r,$g,$b);
- my ($best,$method);
+# Amounts of each set that put the display's white on the chromaticity of
+# XYZ @$t, judged with the integrals in $space ("s31" or "salt"). With a white
+# spectrum: the white plus the smallest non-negative amount of two primaries.
+# Without one: the red, green and blue mix.
+sub _white_mix {
+ my ($a,$space,$t)=@_;
+ my $s=$a->{$space};
+ my @prim=@{$a->{prim}};
+ my $w=$a->{w};
+ my $best;
  if(defined($w)) {
-  # white + a*P1 + b*P2 = k*D65 for each pair of primaries; keep the
-  # non-negative solution that adds the least light.
   for my $skip (0..2) {
    my @q=grep { $_!=$prim[$skip] } @prim;
-   my @A=map { my $i=$_; [$salt[$q[0]][$i],$salt[$q[1]][$i],-$t[$i]] } 0..2;
-   my $s=_solve3(\@A,[map { -$salt[$w][$_] } 0..2]);
-   next if(!$s || $s->[2]<=0);
-   my $eps=-1e-9*$salt[$w][1];
-   next if($s->[0]*$salt[$q[0]][1]<$eps || $s->[1]*$salt[$q[1]][1]<$eps);
-   my $added=($s->[0]*$salt[$q[0]][1]+$s->[1]*$salt[$q[1]][1])/$salt[$w][1];
+   my @A=map { my $i=$_; [$s->[$q[0]][$i],$s->[$q[1]][$i],-$t->[$i]] } 0..2;
+   my $k=_solve3(\@A,[map { -$s->[$w][$_] } 0..2]);
+   next if(!$k || $k->[2]<=0);
+   my $eps=-1e-9*$s->[$w][1];
+   next if($k->[0]*$s->[$q[0]][1]<$eps || $k->[1]*$s->[$q[1]][1]<$eps);
+   my $added=($k->[0]*$s->[$q[0]][1]+$k->[1]*$s->[$q[1]][1])/$s->[$w][1];
    next if($best && $added>=$best->{added});
-   my @m=map { $s31[$w][$_]+$s->[0]*$s31[$q[0]][$_]+$s->[1]*$s31[$q[1]][$_] } 0..2;
-   $best={added=>$added,mix=>\@m};
+   $best={added=>$added,mix=>{$w=>1,$q[0]=>$k->[0],$q[1]=>$k->[1]},method=>"white"};
   }
-  $method="white";
  }
  if(!$best) {
-  my @A=map { my $i=$_; [map { $salt[$_][$i] } @prim] } 0..2;
-  my $s=_solve3(\@A,\@t);
-  return {ok=>0,error=>"Could not solve a white point for this profile"} if(!$s || grep { $_<=0 } @$s);
-  my @m=map { my $i=$_; $s->[0]*$s31[$r][$i]+$s->[1]*$s31[$g][$i]+$s->[2]*$s31[$b][$i] } 0..2;
-  $best={mix=>\@m};
-  $method="primaries";
+  my @A=map { my $i=$_; [map { $s->[$_][$i] } @prim] } 0..2;
+  my $k=_solve3(\@A,$t);
+  return undef if(!$k || grep { $_<=0 } @$k);
+  $best={mix=>{map { $prim[$_]=>$k->[$_] } 0..2},method=>"primaries"};
  }
- my ($x,$y)=_xy($best->{mix});
+ return $best;
+}
+
+sub _mix_xyz {
+ my ($a,$space,$mix)=@_;
+ my @v=(0,0,0);
+ foreach my $i (keys %$mix) { $v[$_]+=$mix->{$i}*$a->{$space}[$i][$_] for 0..2; }
+ return \@v;
+}
+
+# Derive the AWP from a profile's spectra.
+#   sets  => arrayref of spectra (3 = R,G,B in any order; 4 = R,G,B and white)
+#   start/end => wavelength range of the samples in nm
+#   reference => optional {sets,start,end} of a reference display. The white
+#     is then matched to that display set to D65 (CIE 1931) instead of to the
+#     D65 daylight spectrum.
+sub awp_from_sets {
+ my (%a)=@_;
+ my $observer=_valid_observer($a{observer}) || $DEFAULT_OBSERVER;
+ my ($d,$err)=_analyse($a{sets},$a{start},$a{end},$observer,0);
+ return {ok=>0,error=>$err} if(!$d);
+
+ my @t;
+ my $ref=$a{reference};
+ if(ref($ref) eq "HASH") {
+  my ($rd,$rerr)=_analyse($ref->{sets},$ref->{start},$ref->{end},$observer,1);
+  return {ok=>0,error=>"Reference display: $rerr"} if(!$rd);
+  my $rmix=_white_mix($rd,"s31",[0.3127/0.3290,1,(1-0.3127-0.3290)/0.3290]);
+  return {ok=>0,error=>"Reference display: could not set its white to D65"} if(!$rmix);
+  my $v=_mix_xyz($rd,"salt",$rmix->{mix});
+  return {ok=>0,error=>"Reference display: could not set its white to D65"} if($v->[1]<=0);
+  @t=($v->[0]/$v->[1],1,$v->[2]/$v->[1]);
+ } else {
+  # D65 daylight for the chosen observer, over the same band limits as the spectra.
+  my $alt=$CMF{$observer};
+  my ($tX,$tY,$tZ)=(0,0,0);
+  for(my $nm=$d->{lo};$nm<=$d->{hi};$nm++) {
+   my $s=_d65_at($nm);
+   my $k=$nm-380;
+   $tX+=$s*$alt->[0][$k];
+   $tY+=$s*$alt->[1][$k];
+   $tZ+=$s*$alt->[2][$k];
+  }
+  @t=($tX/$tY,1,$tZ/$tY);
+ }
+ my ($tx,$ty)=_xy(\@t);
+
+ my $mix=_white_mix($d,"salt",\@t);
+ return {ok=>0,error=>"Could not solve a white point for this profile"} if(!$mix);
+ my ($x,$y)=_xy(_mix_xyz($d,"s31",$mix->{mix}));
  return {ok=>0,error=>"Could not solve a white point for this profile"} if($x<=0 || $y<=0);
  my %out=(ok=>1,x=>$x,y=>$y,observer=>$observer,observer_label=>awp_observer_label($observer),
-          method=>$method,observer_white_x=>$tx,observer_white_y=>$ty);
- if(defined($w)) { $out{profile_white_x}=$xy31[$w][0]; $out{profile_white_y}=$xy31[$w][1]; }
+          method=>$mix->{method},observer_white_x=>$tx,observer_white_y=>$ty);
+ if(defined($d->{w})) { $out{profile_white_x}=$d->{xy31}[$d->{w}][0]; $out{profile_white_y}=$d->{xy31}[$d->{w}][1]; }
  return \%out;
 }
 
+# $reference_path is optional: the CCSS of a reference display to match.
 sub awp_from_ccss_file {
- my ($path,$observer)=@_;
+ my ($path,$observer,$reference_path)=@_;
  my $p=awp_parse_ccss($path);
  return $p if(!$p->{ok});
- my $r=awp_from_sets(sets=>$p->{sets},start=>$p->{start},end=>$p->{end},observer=>$observer);
- if($r->{ok}) { $r->{$_}=$p->{$_} foreach(qw(display technology reference)); }
+ my $ref;
+ if(defined($reference_path) && $reference_path ne "") {
+  $ref=awp_parse_ccss($reference_path);
+  return {ok=>0,error=>"Reference display: $ref->{error}"} if(!$ref->{ok});
+ }
+ my $r=awp_from_sets(sets=>$p->{sets},start=>$p->{start},end=>$p->{end},observer=>$observer,reference=>$ref);
+ if($r->{ok}) {
+  $r->{$_}=$p->{$_} foreach(qw(display technology reference));
+  $r->{reference_display}=$ref->{display} if($ref);
+ }
  return $r;
 }
 

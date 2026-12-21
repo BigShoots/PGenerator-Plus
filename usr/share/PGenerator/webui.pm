@@ -8819,7 +8819,7 @@ sub webui_meter_settings_save (@) {
     low_light_enabled low_light_mode low_light_trigger
   grey_two_point_low grey_two_point_high
   grey_ref_mode gray_world rgb_formula de_form color_de_form target_gamma
-  target_white_x target_white_y custom_d65_enabled awp_profile awp_observer
+  target_white_x target_white_y custom_d65_enabled white_point_mode awp_profile awp_observer awp_reference
   hdr_bt2390 hdr_diffuse_white hdr_diffuse_white_auto incl_lum sep_lum color_incl_lum color_sep_lum simulate_spectro
  );
  my @parts;
@@ -10224,12 +10224,24 @@ sub webui_awp_compute (@) {
  return '{"status":"error","message":"An alternative white point needs a spectral (CCSS) profile"}' if($name!~/\.ccss$/i);
  my ($path,$resolved_source,$fname)=&_webui_ccss_resolve_named_path($name,$source);
  return '{"status":"error","message":"Display profile not found"}' if($path eq "");
- my $r=PGAlternativeWhite::awp_from_ccss_file($path,$observer);
+ # What the white is matched to: the D65 daylight spectrum (default), the
+ # bundled CRT, or any other spectral profile as a reference display.
+ my $reference=defined($request->{"reference"}) && !ref($request->{"reference"}) ? "$request->{reference}" : "";
+ my ($ref_path,$ref_key)=("","d65");
+ if($reference eq "crt") {
+  ($ref_path,$ref_key)=("$_ccss_dir/CRT.ccss","crt");
+ } elsif($reference=~/^(system|custom):(.+\.ccss)$/i) {
+  my ($rp,$rs,$rf)=&_webui_ccss_resolve_named_path($2,lc($1));
+  return '{"status":"error","message":"Reference display profile not found"}' if($rp eq "");
+  ($ref_path,$ref_key)=($rp,"$rs:$rf");
+ }
+ my $r=PGAlternativeWhite::awp_from_ccss_file($path,$observer,$ref_path);
  return '{"status":"error","message":"'.&_webui_json_escape($r->{error}||"Could not derive a white point").'"}' if(!$r->{ok});
  my $json=sprintf('{"status":"ok","x":%.4f,"y":%.4f,"observer":"%s","method":"%s","observer_white_x":%.4f,"observer_white_y":%.4f',
   $r->{x},$r->{y},$r->{observer},$r->{method},$r->{observer_white_x},$r->{observer_white_y});
  $json.=sprintf(',"profile_white_x":%.4f,"profile_white_y":%.4f',$r->{profile_white_x},$r->{profile_white_y}) if(defined($r->{profile_white_x}));
  $json.=',"ccss":"'.&_webui_json_escape($fname).'","source":"'.$resolved_source.'"';
+ $json.=',"reference":"'.&_webui_json_escape($ref_key).'"';
  $json.=',"display":"'.&_webui_json_escape($r->{display}//"").'","technology":"'.&_webui_json_escape($r->{technology}//"").'"}';
  return $json;
 }

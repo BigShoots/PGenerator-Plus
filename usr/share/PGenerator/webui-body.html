@@ -646,39 +646,58 @@ __PG_LOGO_DARK__
      </select>
     </div>
   <div class="meter-xyz-toggle-row meter-settings-d65-field" id="meterCustomD65ToggleWrap">
-   <span class="meter-settings-field-caption" aria-hidden="true">White Point</span>
+   <label class="meter-settings-field-caption" for="meterWhitePointMode">White Point <span class="meter-help-tip" title="The white the calibration aims for. D65 is the standard. The other choices replace it for D65 colorspaces." aria-label="White point help">?</span></label>
    <div class="meter-settings-d65-control">
-         <label class="meter-toggle meter-field-label"><input type="checkbox" id="meterCustomD65Enabled"> Custom D65 <span class="meter-help-tip" title="Use a measured or entered whitepoint for D65 target colorspaces only." aria-label="Custom D65 help">?</span></label>
-          <span class="meter-xyz-gear-wrap is-hidden">
-           <button type="button" id="meterCustomD65Gear" class="meter-xyz-gear" aria-label="Custom D65 options" aria-expanded="false" title="Custom D65 options">&#9881;</button>
-          <div class="meter-xyz-gear-popover" id="meterCustomD65GearPopover" role="dialog" aria-label="Custom D65 options">
-           <div class="field-whitepoint" id="meterTargetWhitePointField">
-            <label class="meter-field-label">Target White x / y <span class="meter-help-tip" title="Custom values update the CIE target, greyscale target white, and color analysis for D65 target colorspaces." aria-label="Target white point help">?</span></label>
-            <div class="meter-whitepoint-row">
-             <input type="number" id="meterTargetWhiteX" aria-label="Target white point x" min="0.001" max="0.999" step="0.0001" placeholder="0.3127">
-             <input type="number" id="meterTargetWhiteY" aria-label="Target white point y" min="0.001" max="0.999" step="0.0001" placeholder="0.3290">
-             <button class="btn btn-sm btn-secondary" type="button" onclick="meterUseMeasuredWhiteTarget()">Use measured values</button>
-            </div>
-           <div class="meter-awp" id="meterAwpPanel">
-            <label class="meter-field-label" for="meterAwpProfile">Alternative White Point <span class="meter-help-tip" title="Calculates the CIE 1931 target this display needs so that its white matches D65 daylight for a newer observer. Narrow-band displays such as WOLED, QD-OLED, RGB OLED and laser projectors calibrated to the standard 0.3127 / 0.3290 often look green-yellow beside a reference display; an alternative white point (AWP) corrects that.&#10;&#10;The AWP is calculated from the red, green, blue and white spectra in the chosen display profile (CCSS). A built-in profile gives the value for that display model. For your own panel, use Measure With Spectro: it measures this display with a connected spectrophotometer, saves the result as a custom profile and calculates the AWP from it.&#10;&#10;CIE 170-2 2&deg; is the usual choice. The 10&deg; observers suit large fields of view. Judd-Vos is the older 1978 correction to CIE 1931 and gives a larger shift." aria-label="Alternative white point help">?</span></label>
-            <div class="meter-awp-row">
-             <select id="meterAwpProfile" aria-label="Display profile used for the alternative white point" onchange="meterAwpOnChoiceChange()"><option value="">Choose display profile...</option></select>
-             <select id="meterAwpObserver" aria-label="Observer used for the alternative white point" onchange="meterAwpOnChoiceChange()">
-              <option value="2015_2" selected>CIE 170-2 2&deg;</option>
-              <option value="2015_10">CIE 170-2 10&deg;</option>
-              <option value="1964_10">CIE 1964 10&deg;</option>
-              <option value="1978_2">Judd-Vos 2&deg;</option>
-             </select>
-            </div>
-            <div class="meter-awp-row">
-             <button class="btn btn-sm btn-secondary" type="button" id="meterAwpCalculateBtn" onclick="meterAwpCalculate()">Calculate AWP</button>
-             <button class="btn btn-sm btn-secondary" type="button" id="meterAwpMeasureBtn" onclick="meterAwpMeasure()" title="Measure this display with a connected spectrophotometer and calculate its own alternative white point">Measure With Spectro...</button>
-            </div>
-            <div class="meter-awp-status" id="meterAwpStatus" role="status" aria-live="polite"></div>
-           </div>
-           </div>
-          </div>
-         </span>
+    <select id="meterWhitePointMode" class="inline-select" onchange="meterWhitePointModeChanged()">
+     <option value="d65" selected>D65</option>
+     <option value="awp">Alternative (AWP)</option>
+     <option value="measured">From a reading</option>
+     <option value="manual">Custom x / y</option>
+    </select>
+    <input type="checkbox" id="meterCustomD65Enabled" hidden>
+    <span class="meter-xyz-gear-wrap is-hidden">
+     <button type="button" id="meterCustomD65Gear" class="meter-xyz-gear" aria-label="White point options" aria-expanded="false" title="White point options">&#9881;</button>
+     <div class="meter-xyz-gear-popover" id="meterCustomD65GearPopover" role="dialog" aria-label="White point options">
+      <div class="field-whitepoint" id="meterTargetWhitePointField">
+       <label class="meter-field-label" for="meterTargetWhiteX">Target x / y</label>
+       <div class="meter-whitepoint-row">
+        <input type="number" id="meterTargetWhiteX" aria-label="Target white point x" min="0.001" max="0.999" step="0.0001" placeholder="0.3127">
+        <input type="number" id="meterTargetWhiteY" aria-label="Target white point y" min="0.001" max="0.999" step="0.0001" placeholder="0.3290">
+       </div>
+       <div class="meter-wp-section" data-wp-mode="awp" id="meterAwpPanel">
+        <div class="meter-wp-grid">
+         <div class="meter-wp-wide">
+          <label class="meter-field-label" for="meterAwpProfile">Display <span class="meter-help-tip" title="The result comes from this display's red, green, blue and white spectra. Pick the profile for your model, or measure your own display with a spectrophotometer." aria-label="Display help">?</span></label>
+          <select id="meterAwpProfile" onchange="meterAwpOnChoiceChange()"><option value="">Choose a display...</option></select>
+         </div>
+         <div>
+          <label class="meter-field-label" for="meterAwpObserver">Observer <span class="meter-help-tip" title="CIE 170-2 2&deg; suits most setups. The 10&deg; observers are for large fields of view. Judd-Vos with a reference display gives the classic OLED offset." aria-label="Observer help">?</span></label>
+          <select id="meterAwpObserver" onchange="meterAwpOnChoiceChange()">
+           <option value="2015_2" selected>CIE 170-2 2&deg;</option>
+           <option value="2015_10">CIE 170-2 10&deg;</option>
+           <option value="1964_10">CIE 1964 10&deg;</option>
+           <option value="1978_2">Judd-Vos 2&deg;</option>
+          </select>
+         </div>
+         <div>
+          <label class="meter-field-label" for="meterAwpReference">Match to <span class="meter-help-tip" title="D65 daylight matches the display to daylight itself, which moves every display. A reference display gives the white that looks the same as that display set to D65." aria-label="Match to help">?</span></label>
+          <select id="meterAwpReference" onchange="meterAwpOnChoiceChange()"><option value="d65" selected>D65 daylight</option><option value="crt">Reference CRT</option></select>
+         </div>
+        </div>
+        <div class="meter-awp-row">
+         <button class="btn btn-sm btn-secondary" type="button" id="meterAwpMeasureBtn" onclick="meterAwpMeasure()" title="Measure this display with a spectrophotometer and use its own spectra">Measure this display...</button>
+        </div>
+        <div class="meter-awp-status" id="meterAwpStatus" role="status" aria-live="polite"></div>
+       </div>
+       <div class="meter-wp-section" data-wp-mode="measured">
+        <div class="meter-awp-row">
+         <button class="btn btn-sm btn-secondary" type="button" onclick="meterUseMeasuredWhiteTarget()">Use last white reading</button>
+        </div>
+        <div class="meter-awp-status">Takes the x / y of the white patch the meter last read.</div>
+       </div>
+      </div>
+     </div>
+    </span>
    </div>
   </div>
   <div class="field field-hdr" id="meterHdrConfig" style="display:none">

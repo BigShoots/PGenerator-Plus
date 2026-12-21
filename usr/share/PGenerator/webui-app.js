@@ -6689,9 +6689,9 @@ function meterUseMeasuredWhiteTarget(){
  if(!xEl||!yEl) return false;
  xEl.value=xy.x.toFixed(4);
  yEl.value=xy.y.toFixed(4);
- const customEl=document.getElementById('meterCustomD65Enabled');
- if(customEl) customEl.checked=true;
+ meterWhitePointSetMode('measured');
  updateMeterTargetWhitepointVisibility();
+ if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
  saveMeterSettings();
  meterOnGreyRefChange();
  meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
@@ -6855,12 +6855,63 @@ function meterSelectedTargetGamutKey(){
  return /^(bt709|bt2020|p3d65|p3dci)$/.test(val)?val:'';
 }
 
-// --- Alternative white point (AWP) ------------------------------------------
-// The server derives the CIE 1931 target from a display profile's spectra and
-// the chosen observer; the result goes into the Custom D65 x / y fields so
-// every chart, target and AutoCal path that already honours Custom D65 uses it.
+// --- White point target -----------------------------------------------------
+// One choice sets the target white: D65, an alternative white point (AWP)
+// calculated from the display's spectra, the white the meter last read, or a
+// typed x / y. Anything other than D65 is stored as Custom D65 plus an x / y
+// pair, which is what the charts, targets and AutoCal already read.
 let meterAwpPendingMeasure=false;
 let meterAwpSavedProfile='';
+let meterAwpSavedReference='';
+let meterAwpRequest=0;
+
+function meterWhitePointMode(){
+ const sel=document.getElementById('meterWhitePointMode');
+ return /^(?:awp|measured|manual)$/.test(String((sel&&sel.value)||''))?sel.value:'d65';
+}
+
+function meterWhitePointRenderPanel(){
+ const mode=meterWhitePointMode();
+ document.querySelectorAll('#meterCustomD65GearPopover [data-wp-mode]').forEach(el=>{
+  el.style.display=el.dataset.wpMode===mode?'':'none';
+ });
+ ['meterTargetWhiteX','meterTargetWhiteY'].forEach(id=>{
+  const el=document.getElementById(id);
+  if(el) el.readOnly=mode!=='manual';
+ });
+}
+
+// Presets, reports and saved settings switch Custom D65 directly; keep the
+// selector in step with it.
+function meterWhitePointSyncMode(){
+ const custom=document.getElementById('meterCustomD65Enabled');
+ const sel=document.getElementById('meterWhitePointMode');
+ if(!custom||!sel) return;
+ if(!custom.checked) sel.value='d65';
+ else if(meterWhitePointMode()==='d65') sel.value='manual';
+ meterWhitePointRenderPanel();
+}
+
+function meterWhitePointSetMode(mode){
+ const custom=document.getElementById('meterCustomD65Enabled');
+ const sel=document.getElementById('meterWhitePointMode');
+ if(sel) sel.value=mode;
+ if(custom) custom.checked=mode!=='d65';
+ meterWhitePointRenderPanel();
+}
+
+function meterWhitePointModeChanged(){
+ const mode=meterWhitePointMode();
+ meterWhitePointSetMode(mode);
+ const custom=document.getElementById('meterCustomD65Enabled');
+ if(custom) custom.dispatchEvent(new Event('change',{bubbles:true}));
+ if(mode==='awp') meterAwpCalculate();
+ if(mode!=='d65') setTimeout(()=>{
+  const pop=document.getElementById('meterCustomD65GearPopover');
+  const gear=document.getElementById('meterCustomD65Gear');
+  if(pop&&gear&&!pop.classList.contains('open')) gear.click();
+ },0);
+}
 
 function meterAwpProfileValue(entry){
  return (entry&&entry.source==='custom'?'custom':'system')+':'+String((entry&&entry.name)||'');
@@ -6881,7 +6932,7 @@ function meterAwpProfileInstrument(entry){
  return parts.length>1?parts[parts.length-1].replace(/_/g,' ').trim():'';
 }
 
-// Until the user picks a profile, follow the meter profile in use.
+// Until the user picks a display, follow the meter profile in use.
 function meterAwpSyncDefaultProfile(){
  const sel=document.getElementById('meterAwpProfile');
  if(!sel||sel.value||meterAwpSavedProfile) return;
@@ -6898,8 +6949,10 @@ function meterAwpSetStatus(text,isError){
 
 function meterAwpPopulateProfiles(){
  const sel=document.getElementById('meterAwpProfile');
+ const refSel=document.getElementById('meterAwpReference');
  if(!sel) return;
  const keep=String(meterAwpSavedProfile||sel.value||'');
+ const keepRef=String(meterAwpSavedReference||(refSel&&refSel.value)||'d65');
  const library=(typeof meterCcssLibrary!=='undefined'&&Array.isArray(meterCcssLibrary))?meterCcssLibrary:[];
  const items=library.filter(f=>f&&/\.ccss$/i.test(String(f.name||''))).map(f=>{
   let label=(typeof ccssFormatDropdownLabel==='function'&&ccssFormatDropdownLabel(f))||String(f.name||'');
@@ -6907,33 +6960,46 @@ function meterAwpPopulateProfiles(){
   if(instrument&&label.toLowerCase().indexOf(instrument.toLowerCase())<0) label+=' - '+instrument;
   return {value:meterAwpProfileValue(f),label:label+(f.source==='custom'?' (custom)':''),custom:f.source==='custom'};
  }).sort((a,b)=>(a.custom===b.custom?0:(a.custom?-1:1))||a.label.localeCompare(b.label,undefined,{sensitivity:'base',numeric:true}));
- sel.innerHTML='';
- const placeholder=document.createElement('option');
- placeholder.value='';
- placeholder.textContent='Choose display profile...';
- sel.appendChild(placeholder);
- items.forEach(item=>{
+ const option=(value,label)=>{
   const opt=document.createElement('option');
-  opt.value=item.value;
-  opt.textContent=item.label;
-  sel.appendChild(opt);
- });
+  opt.value=value;
+  opt.textContent=label;
+  return opt;
+ };
+ sel.innerHTML='';
+ sel.appendChild(option('','Choose a display...'));
+ items.forEach(item=>sel.appendChild(option(item.value,item.label)));
  const want=keep||meterAwpProfileFromMeterProfile();
  if(want&&items.some(item=>item.value===want)) sel.value=want;
+ if(refSel){
+  refSel.innerHTML='';
+  refSel.appendChild(option('d65','D65 daylight'));
+  refSel.appendChild(option('crt','Reference CRT'));
+  if(items.length){
+   const group=document.createElement('optgroup');
+   group.label='Reference display';
+   items.forEach(item=>group.appendChild(option(item.value,item.label)));
+   refSel.appendChild(group);
+  }
+  refSel.value=Array.from(refSel.options).some(opt=>opt.value===keepRef)?keepRef:'d65';
+ }
  const gear=document.getElementById('meterCustomD65Gear');
  if(gear&&!gear.dataset.awpBound){ gear.dataset.awpBound='1'; gear.addEventListener('click',meterAwpSyncDefaultProfile); }
 }
 
 function meterAwpOnChoiceChange(){
  const sel=document.getElementById('meterAwpProfile');
+ const refSel=document.getElementById('meterAwpReference');
  meterAwpSavedProfile=String((sel&&sel.value)||'');
- meterAwpSetStatus('');
+ meterAwpSavedReference=String((refSel&&refSel.value)||'d65');
  saveMeterSettings();
+ meterAwpCalculate();
 }
 
 async function meterAwpCalculate(){
  const sel=document.getElementById('meterAwpProfile');
  const obs=document.getElementById('meterAwpObserver');
+ const refSel=document.getElementById('meterAwpReference');
  const xEl=document.getElementById('meterTargetWhiteX');
  const yEl=document.getElementById('meterTargetWhiteY');
  if(!sel||!obs||!xEl||!yEl) return false;
@@ -6941,32 +7007,29 @@ async function meterAwpCalculate(){
  const value=String(sel.value||'');
  const cut=value.indexOf(':');
  if(cut<1){
-  meterAwpSetStatus('Choose a display profile, or measure this display with a spectrophotometer.',true);
+  meterAwpSetStatus('Choose a display, or measure this one with a spectrophotometer.',true);
   return false;
  }
- const btn=document.getElementById('meterAwpCalculateBtn');
- if(btn) btn.disabled=true;
+ const request=++meterAwpRequest;
  meterAwpSetStatus('Calculating...');
  let r=null;
  try{
   r=await fetchJSON('/api/awp/compute',{method:'POST',headers:{'Content-Type':'application/json'},_quiet:true,
-   body:JSON.stringify({source:value.slice(0,cut),ccss:value.slice(cut+1),observer:String(obs.value||'2015_2')})});
+   body:JSON.stringify({source:value.slice(0,cut),ccss:value.slice(cut+1),observer:String(obs.value||'2015_2'),reference:String((refSel&&refSel.value)||'d65')})});
  }catch(e){ r=null; }
- if(btn) btn.disabled=false;
+ if(request!==meterAwpRequest) return false;
  const x=r?Number(r.x):NaN,y=r?Number(r.y):NaN;
  if(!r||r.status!=='ok'||!(x>0&&x<1&&y>0&&y<1)){
-  meterAwpSetStatus((r&&r.message)||'Could not calculate an alternative white point.',true);
+  meterAwpSetStatus((r&&r.message)||'Could not calculate a white point.',true);
   return false;
  }
  xEl.value=x.toFixed(4);
  yEl.value=y.toFixed(4);
- const customEl=document.getElementById('meterCustomD65Enabled');
- if(customEl) customEl.checked=true;
+ meterWhitePointSetMode('awp');
  const signed=v=>(v<0?'\u2212':'+')+Math.abs(v).toFixed(4);
- const observerLabel=obs.options[obs.selectedIndex]?obs.options[obs.selectedIndex].textContent:'';
- meterAwpSetStatus('Target set to x '+x.toFixed(4)+', y '+y.toFixed(4)+' ('+signed(x-0.3127)+', '+signed(y-0.3290)+' from D65) for '
-  +(String(r.display||'').trim()||'the chosen profile')+', '+observerLabel+'.');
+ meterAwpSetStatus(signed(x-0.3127)+', '+signed(y-0.3290)+' from D65');
  updateMeterTargetWhitepointVisibility();
+ if(typeof window.meterUpdateGearVisibility==='function') window.meterUpdateGearVisibility();
  saveMeterSettings();
  meterOnGreyRefChange();
  meterRefreshActiveSeriesCharts({rebuildColorSteps:true});
@@ -6981,7 +7044,7 @@ function meterAwpMeasure(){
  meterOpenCcssCreateModal();
  meterAwpPendingMeasure=true;
  const progress=document.getElementById('meterCcssCreateProgress');
- if(progress) progress.textContent='Select the spectrophotometer and start. The measured profile is saved and its alternative white point is calculated when the run finishes.';
+ if(progress) progress.textContent='Select the spectrophotometer and start. When the run finishes, the white point is calculated from the saved profile.';
 }
 
 async function meterAwpUseMeasuredProfile(filename){
@@ -6992,7 +7055,7 @@ async function meterAwpUseMeasuredProfile(filename){
  if(sel&&Array.from(sel.options).some(opt=>opt.value===meterAwpSavedProfile)) sel.value=meterAwpSavedProfile;
  const ok=await meterAwpCalculate();
  const status=document.getElementById('meterAwpStatus');
- toast(ok?'Alternative white point calculated from the measured profile':((status&&status.textContent)||'Could not calculate an alternative white point'),!ok);
+ toast(ok?'White point calculated from the measured profile':((status&&status.textContent)||'Could not calculate a white point'),!ok);
  return ok;
 }
 
@@ -7006,6 +7069,7 @@ function meterTargetWhitePointEnabled(){
 }
 
 function updateMeterTargetWhitepointVisibility(){
+ meterWhitePointSyncMode();
  const field=document.getElementById('meterTargetWhitePointField');
  const toggle=document.getElementById('meterCustomD65ToggleWrap');
  const usesD65=meterTargetGamutUsesD65(meterActiveGamutKey());

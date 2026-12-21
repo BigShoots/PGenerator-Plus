@@ -556,11 +556,15 @@ body.layout-tablet .meter-live-primary-values{flex-wrap:nowrap!important;overflo
 .meter-whitepoint-row{display:flex;gap:6px;align-items:center;max-width:360px;flex-wrap:wrap}
 .meter-whitepoint-row input{flex:1 1 76px;min-width:0}
 .meter-whitepoint-row .btn{flex:0 0 auto;white-space:nowrap}
-.meter-awp{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);max-width:360px}
-.meter-awp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px}
-.meter-awp-row select{min-width:0}
-.meter-awp-row #meterAwpProfile{flex:1 1 180px}
-.meter-awp-row #meterAwpObserver{flex:0 1 128px}
+#meterSettingsGrid .meter-settings-d65-control > select{width:auto;min-width:138px;font-size:.82rem;padding:6px 24px 6px 10px}
+.meter-wp-section{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);max-width:360px}
+.meter-wp-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.meter-wp-grid > div{min-width:0}
+.meter-wp-grid .meter-wp-wide{grid-column:1/-1}
+.meter-wp-grid label{display:block;margin-bottom:3px}
+#meterSettingsGrid .meter-wp-grid select{width:100%;min-width:0;max-width:100%;text-overflow:ellipsis}
+.meter-whitepoint-row input[readonly]{opacity:.75;cursor:default}
+.meter-awp-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .meter-awp-row .btn{flex:0 0 auto;white-space:nowrap}
 .meter-awp-status{margin-top:6px;white-space:normal;overflow-wrap:anywhere;font-size:.68rem;line-height:1.45;color:var(--text2);min-height:1.45em}
 .meter-awp-status.is-error{color:var(--red)}

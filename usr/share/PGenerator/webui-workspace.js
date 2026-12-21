@@ -23476,6 +23476,8 @@ function saveMeterSettings(){
     custom_d65_enabled:chk('meterCustomD65Enabled'),
     target_white_x:val('meterTargetWhiteX'),
     target_white_y:val('meterTargetWhiteY'),
+    white_point_mode:val('meterWhitePointMode'),
+    awp_reference:val('meterAwpReference')||(typeof meterAwpSavedReference==='string'&&meterAwpSavedReference?meterAwpSavedReference:'d65'),
     awp_profile:val('meterAwpProfile')||(typeof meterAwpSavedProfile==='string'?meterAwpSavedProfile:''),
     awp_observer:val('meterAwpObserver'),
   sep_lum:chk('meterSeparateLumError'),
@@ -23711,7 +23713,10 @@ async function loadMeterSettings(attempt){
  setChk('meterCustomD65Enabled', s.custom_d65_enabled);
  setVal('meterTargetWhiteX', s.target_white_x);
  setVal('meterTargetWhiteY', s.target_white_y);
- if(typeof s.awp_profile==='string'){ meterAwpSavedProfile=s.awp_profile; try{ meterAwpPopulateProfiles(); }catch(e){} }
+ if(typeof s.awp_profile==='string') meterAwpSavedProfile=s.awp_profile;
+ if(typeof s.awp_reference==='string') meterAwpSavedReference=s.awp_reference;
+ try{ meterAwpPopulateProfiles(); }catch(e){}
+ if(/^(?:awp|measured|manual)$/.test(String(s.white_point_mode||''))&&s.custom_d65_enabled) setVal('meterWhitePointMode', s.white_point_mode);
  if(/^(?:2015_2|2015_10|1964_10|1978_2)$/.test(String(s.awp_observer||''))) setVal('meterAwpObserver', s.awp_observer);
  updateMeterTargetWhitepointVisibility();
  setChk('meterSeparateLumError', (greyMode==='eotf') ? s.sep_lum : false);
@@ -23838,6 +23843,7 @@ if(meterDisplayTypeCapabilityEl) meterDisplayTypeCapabilityEl.addEventListener('
  window.meterUpdateGearVisibility=function(){
   const pi=document.getElementById('meterPatchInsert');
   if(pi){const w=gearWrap('meterPatternInsertGear');if(w) w.classList.toggle('is-hidden',!pi.checked);if(!pi.checked&&gears.patternInsert) gears.patternInsert.close();}
+  try{ meterWhitePointSyncMode(); }catch(e){}
   const d65=document.getElementById('meterCustomD65Enabled');
   if(d65){const w=gearWrap('meterCustomD65Gear');if(w) w.classList.toggle('is-hidden',!d65.checked);if(!d65.checked&&gears.customD65) gears.customD65.close();}
   const stabilization=document.getElementById('meterStabilizationEnabled');
