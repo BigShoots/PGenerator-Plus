@@ -6882,7 +6882,7 @@ function meterSelectedTargetGamutKey(){
 }
 
 // --- White point target -----------------------------------------------------
-// One choice sets the target white: D65, an alternative white point (AWP)
+// One choice sets the target white: D65 or another fixed white, an alternative white point (AWP)
 // calculated from the display's spectra, a white patch read by the meter, or a
 // typed x / y. Anything other than D65 is stored as Custom D65 plus an x / y
 // pair, which is what the charts, targets and AutoCal already read.
@@ -6891,9 +6891,12 @@ let meterAwpSavedProfile='';
 let meterAwpSavedReference='';
 let meterAwpRequest=0;
 
+// Fixed whites other than D65, as CIE 1931 x / y.
+const METER_WHITE_POINT_PRESETS=Object.freeze({d93:[0.2831,0.2971],d60:[0.3217,0.3377],d50:[0.3457,0.3585]});
+
 function meterWhitePointMode(){
  const sel=document.getElementById('meterWhitePointMode');
- return /^(?:awp|measured|manual)$/.test(String((sel&&sel.value)||''))?sel.value:'d65';
+ return /^(?:d93|d60|d50|awp|measured|manual)$/.test(String((sel&&sel.value)||''))?sel.value:'d65';
 }
 
 function meterWhitePointRenderPanel(){
@@ -6929,6 +6932,13 @@ function meterWhitePointSetMode(mode){
 function meterWhitePointModeChanged(){
  const mode=meterWhitePointMode();
  meterWhitePointSetMode(mode);
+ const preset=METER_WHITE_POINT_PRESETS[mode];
+ if(preset){
+  const xEl=document.getElementById('meterTargetWhiteX');
+  const yEl=document.getElementById('meterTargetWhiteY');
+  if(xEl) xEl.value=preset[0].toFixed(4);
+  if(yEl) yEl.value=preset[1].toFixed(4);
+ }
  const custom=document.getElementById('meterCustomD65Enabled');
  if(custom) custom.dispatchEvent(new Event('change',{bubbles:true}));
  if(mode==='awp') meterAwpCalculate();

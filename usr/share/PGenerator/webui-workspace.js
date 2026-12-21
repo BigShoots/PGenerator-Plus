@@ -23716,7 +23716,7 @@ async function loadMeterSettings(attempt){
  if(typeof s.awp_profile==='string') meterAwpSavedProfile=s.awp_profile;
  if(typeof s.awp_reference==='string') meterAwpSavedReference=s.awp_reference;
  try{ meterAwpPopulateProfiles(); }catch(e){}
- if(/^(?:awp|measured|manual)$/.test(String(s.white_point_mode||''))&&s.custom_d65_enabled) setVal('meterWhitePointMode', s.white_point_mode);
+ if(/^(?:d93|d60|d50|awp|measured|manual)$/.test(String(s.white_point_mode||''))&&s.custom_d65_enabled) setVal('meterWhitePointMode', s.white_point_mode);
  if(/^(?:2015_2|2015_10|1964_10|1978_2)$/.test(String(s.awp_observer||''))) setVal('meterAwpObserver', s.awp_observer);
  updateMeterTargetWhitepointVisibility();
  setChk('meterSeparateLumError', (greyMode==='eotf') ? s.sep_lum : false);

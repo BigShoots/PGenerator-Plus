@@ -631,8 +631,8 @@ __PG_LOGO_DARK__
      <option value="auto">Auto (match signal)</option>
      <option value="bt709" selected>BT.709</option>
      <option value="bt2020">BT.2020</option>
-     <option value="p3d65">DCI-P3 / D65</option>
-      <option value="p3dci">DCI-P3 / DCI</option>
+     <option value="p3d65">P3-D65</option>
+     <option value="p3dci">DCI-P3 (theatrical)</option>
     </select>
   </div>
   <div class="field field-gamma">
@@ -646,10 +646,13 @@ __PG_LOGO_DARK__
      </select>
     </div>
   <div class="meter-xyz-toggle-row meter-settings-d65-field" id="meterCustomD65ToggleWrap">
-   <label class="meter-settings-field-caption" for="meterWhitePointMode">White Point <span class="meter-help-tip" title="The white the calibration aims for. D65 is the standard. The other choices replace it for D65 colorspaces." aria-label="White point help">?</span></label>
+   <label class="meter-settings-field-caption" for="meterWhitePointMode">White Point <span class="meter-help-tip" title="The white the calibration aims for. D65 is the standard. D93 is the Japanese broadcast white, D60 the ACES white and D50 the print proofing white. The other choices set it from the display or from your own values." aria-label="White point help">?</span></label>
    <div class="meter-settings-d65-control">
     <select id="meterWhitePointMode" class="inline-select" onchange="meterWhitePointModeChanged()">
      <option value="d65" selected>D65</option>
+     <option value="d93">D93 (9300 K)</option>
+     <option value="d60">D60 (ACES)</option>
+     <option value="d50">D50</option>
      <option value="awp">Alternative (AWP)</option>
      <option value="measured">Measured</option>
      <option value="manual">Custom x / y</option>

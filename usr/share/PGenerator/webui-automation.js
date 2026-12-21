@@ -8,7 +8,7 @@ var pgAutomation = {
  jobViews:{},followLive:true,liveSelection:null,logFollow:true,logNotices:[],logObserved:[]
 };
 const PG_AUTOMATION_SERIES=[['Grey','greyscale-21','Greyscale'],['Colors','colors-30','ColorChecker'],['Sats','saturations-24','Saturation']];
-const PG_AUTOMATION_LABELS={deitp:'ΔE ITP',de2000:'ΔE2000',bt1886:'BT.1886 (2.4)','2.2':'Gamma 2.2','2.4':'Gamma 2.4',srgb:'sRGB',st2084:'ST 2084',hlg:'HLG',bt709:'BT.709',p3d65:'DCI-P3 / D65',bt2020:'BT.2020'};
+const PG_AUTOMATION_LABELS={deitp:'ΔE ITP',de2000:'ΔE2000',bt1886:'BT.1886 (2.4)','2.2':'Gamma 2.2','2.4':'Gamma 2.4',srgb:'sRGB',st2084:'ST 2084',hlg:'HLG',bt709:'BT.709',p3d65:'P3-D65',bt2020:'BT.2020'};
 // Fields whose value changes the calibrated result. A job keeps template_id and
 // template_mode, so the pristine reference item can be rebuilt and compared
 // against it -- no stored copy of the template is needed.
