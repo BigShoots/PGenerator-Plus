@@ -3722,7 +3722,8 @@ async function meterDisplayPatch(step,options){
 	 meterCurrentPatchStep=freshStep;
 	 const psize=getMeterPatchSize();
  const signalRange=meterMeasurementPatchSignalRange();
-	 const payload=meterMeasurementSignalContext({name:'patch',r:freshStep.r,g:freshStep.g,b:freshStep.b,size:psize,input_max:meterStepInputMax(freshStep),signal_range:signalRange||undefined,pattern_session:String(displayToken),correction_lut:meterCorrectionLutForRun()||undefined});
+	 const wireStep=meterLiveWireStep(freshStep)||freshStep;
+	 const payload=meterMeasurementSignalContext({name:'patch',r:wireStep.r,g:wireStep.g,b:wireStep.b,size:psize,input_max:meterStepInputMax(wireStep),signal_range:signalRange||undefined,pattern_session:String(displayToken),correction_lut:meterCorrectionLutForRun()||undefined});
 	 if(options&&options.allowAfterStop) payload.allow_after_stop=true;
 	 if(displayToken!==meterPatternDisplayToken) return;
 	 const endpoint=meterPatternEndpoint();

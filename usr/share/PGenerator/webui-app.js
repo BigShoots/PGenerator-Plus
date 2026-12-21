@@ -15812,6 +15812,65 @@ function meterFreshSeriesStep(step){
  return fresh;
 }
 
+// Generator codes for a manual patch display or single read always follow the
+// LIVE output settings. A completed measurement keeps the exact steps it ran
+// with so its chart stays tied to that run, which means that after an output
+// change (RGB Limited -> Full, 8 -> 10 bit) the stored r/g/b still describe
+// the previous range. Sending those would put the old levels on screen until
+// the next series read replaced the steps. Only the wire codes are swapped;
+// the stored step, its targets and the chart are left alone.
+let meterLiveWireStepCache=null;
+function meterLiveWireStep(step){
+ if(!step||step.r==null||step.g==null||step.b==null) return step||null;
+ if(!meterActiveSeriesType||!meterActiveSeriesPoints||meterSeriesRunning) return step;
+ // Series and Auto Cal workers own their codes for the whole run.
+ try{
+  if(typeof meterAutoCalStatusActive==='function'&&meterAutoCalStatusActive()) return step;
+  if(typeof meterHideSeriesControlsForAutoCal==='function'&&meterHideSeriesControlsForAutoCal()) return step;
+ }catch(e){ return step; }
+ if(!Array.isArray(meterSeriesSteps)||!meterSeriesSteps.length) return step;
+ // Imported measurement workspaces carry no generator codes of their own.
+ if(Array.isArray(meterReadings)&&meterReadings.length&&meterReadings.every(meterSeriesReadingIsImported)) return step;
+ const name=String(step.name||'');
+ const ire=Number(step.ire);
+ const color=String(step.series_color||'');
+ // Only steps that belong to the active series are re-resolved.
+ const owned=meterSeriesSteps.some(candidate=>candidate===step
+  ||(name?String(candidate.name||'')===name:(Number(candidate.ire)===ire&&String(candidate.series_color||'')===color)));
+ if(!owned) return step;
+ let contextKey='';
+ try{ contextKey=meterFreshSeriesContextKey(); }catch(e){ return step; }
+ if(!meterLiveWireStepCache||meterLiveWireStepCache.key!==contextKey){
+  let liveSteps=null;
+  try{
+   liveSteps=(typeof meterBuildPreviewStepsJS==='function')
+    ?meterBuildPreviewStepsJS(meterActiveSeriesType,meterActiveSeriesPoints)
+    :meterBuildStepsJS(meterActiveSeriesType,meterActiveSeriesPoints);
+  }catch(e){ liveSteps=null; }
+  if(!Array.isArray(liveSteps)||!liveSteps.length) return step;
+  const byKey=new Map();
+  liveSteps.forEach(candidate=>{
+   if(!candidate) return;
+   const candidateName=String(candidate.name||'');
+   if(candidateName&&!byKey.has('name:'+candidateName)) byKey.set('name:'+candidateName,candidate);
+   const candidateIre=Number(candidate.ire);
+   const ireKey='ire:'+candidateIre+'|'+String(candidate.series_color||'');
+   if(Number.isFinite(candidateIre)&&!byKey.has(ireKey)) byKey.set(ireKey,candidate);
+  });
+  meterLiveWireStepCache={key:contextKey,byKey:byKey};
+ }
+ const live=(name&&meterLiveWireStepCache.byKey.get('name:'+name))
+  ||(!name&&Number.isFinite(ire)&&meterLiveWireStepCache.byKey.get('ire:'+ire+'|'+color))
+  ||null;
+ if(!live||live.r==null||live.g==null||live.b==null) return step;
+ const liveMax=meterStepInputMax(live);
+ if(Number(live.r)===Number(step.r)&&Number(live.g)===Number(step.g)&&Number(live.b)===Number(step.b)
+    &&liveMax===meterStepInputMax(step)) return step;
+ const wire=Object.assign({},step,{r:live.r,g:live.g,b:live.b});
+ if(live.input_max!=null) wire.input_max=live.input_max; else delete wire.input_max;
+ return wire;
+}
+
 function meterReadingIndexKeys(reading){
  if(!reading) return [];
  const keys=[];
@@ -17332,7 +17391,7 @@ function meterBuildManualReadPayload(step,ctx){
   correction_lut:meterCorrectionLutForRun()||undefined
  });
  if(step){
-  meterApplyReadStepPayload(readPayload,step);
+  meterApplyReadStepPayload(readPayload,meterLiveWireStep(step));
   readPayload.patch_size=getMeterPatchSize();
   if(opts.patternSignalRange!=null) readPayload.signal_range=opts.patternSignalRange;
  }
