@@ -14667,7 +14667,10 @@ function meterCcssCreateSyncHighResolution(){
  // high-resolution mode. Offer it for the single-instrument CCSS run only.
  const supported=!!(isCcss&&meter&&meterSupportsHighResolutionSpectrum(meter));
  checkbox.disabled=!supported||meterCcssCreateJobActive;
- if(!supported) checkbox.checked=false;
+ // Clear the tick only when it is known not to apply. While the meter list is
+ // being re-read (as it is at the start of a run) the meter is briefly unknown,
+ // and clearing the tick then silently dropped the choice before it was sent.
+ if(!supported&&(!isCcss||(meterCcssCreateInventoryReady&&meter))) checkbox.checked=false;
  if(help){
   if(!needsReference) help.textContent='High-resolution sampling is not used when creating a CCMX from a supplied matrix.';
   else if(!isCcss) help.textContent='CCMX creation drives the reference meter and the target colorimeter in one ArgyllCMS session, which has a single high-resolution switch, so it cannot be limited to the spectrophotometer. High-resolution sampling is available for CCSS creation only.';

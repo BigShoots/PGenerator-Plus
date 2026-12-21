@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import argparse
+import errno
 import io
 import json
 import os
@@ -574,7 +575,12 @@ class Runner:
                 try:
                     chunk = os.read(master_fd, 4096)
                 except OSError as exc:
-                    if self.child and self.child.poll() is not None:
+                    # Reading a pty master raises EIO once the child has closed
+                    # its end. That is what ccxxmake exiting normally looks like
+                    # here, and it can arrive before the exit status does, so it
+                    # is the end of output, not a failure. The exit status and
+                    # the output file decide the result below.
+                    if exc.errno == errno.EIO or (self.child and self.child.poll() is not None):
                         break
                     return self.fail("ccxxmake I/O failed", str(exc))
                 if not chunk:
@@ -608,7 +614,7 @@ class Runner:
                 break
 
         try:
-            returncode = 0 if self.child is None else self._wait_for_exit(2.0)
+            returncode = 0 if self.child is None else self._wait_for_exit(5.0)
         except Exception:
             returncode = self.child.poll() if self.child else 1
         if self.cancel_requested:
