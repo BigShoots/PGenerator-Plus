@@ -17308,7 +17308,7 @@ function meterApplySingleReadResult(result,requestedStep){
     meterBuildPatchThumbs(sortedSteps,completedIres,null);
    }
     updateLiveReading(rd);
-   toast('Reading: '+rd.luminance.toFixed(2)+' cd/m\\u00B2');
+   toast('Reading: '+rd.luminance.toFixed(2)+' cd/m\u00B2');
   }
  } else {
   toast(result&&result.message?result.message:'Measurement failed',true);
