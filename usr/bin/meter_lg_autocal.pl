@@ -14015,6 +14015,43 @@ sub lg_autocal_26_build_sdr26_1d_dpg_seeded {
 	 return lg_autocal_26_build_sdr26_1d_dpg_core($current_dpg,$anchors,\@seed_idx);
 }
 
+# Peak white is balanced by matching the three linear channels to each other
+# (lg_autocal_26_hdr20_dpg_white_balance_gain and the SDR peak routines). Equal
+# channels are the white the projection matrix is normalised to, and those
+# matrices are D65. With another target white selected, each channel is divided
+# by that white's own value in the same space, so equal channels are the
+# selected white and the peak converges on the white its dE is scored against.
+# D65 leaves every factor at exactly 1.
+my %AUTOCAL_PEAK_WHITE_SCALE=();
+sub autocal_set_peak_white_target {
+ my ($x,$y)=@_;
+ %AUTOCAL_PEAK_WHITE_SCALE=();
+ return if(!(defined($x) && defined($y) && $x+0 > 0 && $y+0 > 0 && $x+$y < 1));
+ return if(abs($x-0.3127) < 1e-6 && abs($y-0.3290) < 1e-6);
+ my %inverse=(
+  p3=>[[2.4934969,-0.9313836,-0.4027108],[-0.8294890,1.7626641,0.0236247],[0.0358458,-0.0761724,0.9568845]],
+  709=>[[3.2404542,-1.5371385,-0.4985314],[-0.9692660,1.8760108,0.0415560],[0.0556434,-0.2040259,1.0572252]],
+ );
+ my @d65=(0.3127/0.3290,1,(1-0.3127-0.3290)/0.3290);
+ my @white=($x/$y,1,(1-$x-$y)/$y);
+ foreach my $space (keys %inverse) {
+  my @scale;
+  foreach my $row (@{$inverse{$space}}) {
+   my $reference=$row->[0]*$d65[0]+$row->[1]*$d65[1]+$row->[2]*$d65[2];
+   my $value=$row->[0]*$white[0]+$row->[1]*$white[1]+$row->[2]*$white[2];
+   push @scale,(($reference > 0 && $value > 0) ? $value/$reference : 0);
+  }
+  $AUTOCAL_PEAK_WHITE_SCALE{$space}=\@scale if(!grep { !($_ > 0) } @scale);
+ }
+ return;
+}
+sub autocal_peak_white_rgb {
+ my ($space,@rgb)=@_;
+ my $scale=$AUTOCAL_PEAK_WHITE_SCALE{$space};
+ return @rgb if(ref($scale) ne "ARRAY" || @rgb != 3);
+ return map { $rgb[$_]/$scale->[$_] } 0..2;
+}
+
 # Compute the per-channel multiplicative correction gains (R,G,B) used
 # to update the HDR20 1D DPG at a single anchor from a measured greyscale
 # patch reading and the neutral target (Display-P3/D65 white at the
@@ -14234,6 +14271,7 @@ sub lg_autocal_26_sdr26_dpg_white_balance_gain {
 	  -0.9692660*$mX + 1.8760108*$mY +  0.0415560*$mZ,
 	  0.0556434*$mX + -0.2040259*$mY +  1.0572252*$mZ,
 	 );
+	 @mrgb=autocal_peak_white_rgb("709",@mrgb);
 	 # Lock = first-iter lowest linear-BT.709 channel + value. Subsequent
 	 # iters reuse this ref so the held channel does not flip (which
 	 # compounded past the achievable D65 floor in the previous design).
@@ -14316,6 +14354,7 @@ sub lg_autocal_26_sdr26_dpg_peak_r_hold_gain {
 	  -0.9692660*$mX + 1.8760108*$mY +  0.0415560*$mZ,
 	  0.0556434*$mX + -0.2040259*$mY +  1.0572252*$mZ,
 	 );
+	 @mrgb=autocal_peak_white_rgb("709",@mrgb);
 	 my @gain;
 	 # Peak anchor strategy for SDR: the panel has headroom at the 109%
 	 # code (after the pre-curve 0.88 attenuation, every channel sits
@@ -14453,7 +14492,7 @@ sub lg_autocal_26_hdr20_dpg_white_linear_rgb {
 	  $mX+=0; $mY+=0; $mZ+=0;
 	 }
 	 return () if(!($mY+0 > 0));
-	 return (
+	 return autocal_peak_white_rgb("p3",
 	  2.4934969*$mX + -0.9313836*$mY + -0.4027108*$mZ,
 	  -0.8294890*$mX + 1.7626641*$mY +  0.0236247*$mZ,
 	  0.0358458*$mX + -0.0761724*$mY +  0.9568845*$mZ,
@@ -14621,6 +14660,7 @@ sub lg_autocal_26_hdr20_dpg_white_balance_fine {
 	  -0.8294890*$mX + 1.7626641*$mY +  0.0236247*$mZ,
 	  0.0358458*$mX + -0.0761724*$mY +  0.9568845*$mZ,
 	 );
+	 @mrgb=autocal_peak_white_rgb("p3",@mrgb);
 	 my $sum=$mrgb[0]+$mrgb[1]+$mrgb[2];
 	 return (1.0,1.0,1.0,undef) if(!($sum+0 > 0));
 	 my $mean=$sum/3.0;
@@ -17519,6 +17559,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
      -0.9692660*$_rX + 1.8760108*$_rY +  0.0415560*$_rZ,
      0.0556434*$_rX + -0.2040259*$_rY +  1.0572252*$_rZ,
     );
+    @_rgb_first=autocal_peak_white_rgb("709",@_rgb_first);
     $_legal_peak_r_ref={ r=>$_rgb_first[0]+0 };
    }
    # Compute the current lock channel index for hysteresis tracking.
@@ -17530,6 +17571,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
     -0.9692660*$_curR + 1.8760108*$_curY +  0.0415560*$_curZ,
     0.0556434*$_curR + -0.2040259*$_curY +  1.0572252*$_curZ,
    );
+   @_cur_rgb=autocal_peak_white_rgb("709",@_cur_rgb);
    my $_cur_min_idx=0; my $_cur_min_val=$_cur_rgb[0];
    for my $_i (1..2) {
     if($_cur_rgb[$_i]+0 < $_cur_min_val+0) { $_cur_min_val=$_cur_rgb[$_i]+0; $_cur_min_idx=$_i; }
@@ -22750,6 +22792,7 @@ my ($target_x,$target_y)=(0.3127,0.3290);
 if(ref($config->{"target_white"}) eq "HASH" && ($config->{"target_white"}{"x"}||0)>0 && ($config->{"target_white"}{"y"}||0)>0) {
  ($target_x,$target_y)=($config->{"target_white"}{"x"}+0,$config->{"target_white"}{"y"}+0);
 }
+autocal_set_peak_white_target($target_x,$target_y);
 my $full_workflow=(ref($config) eq "HASH" && $config->{"full_workflow"}) ? 1 : 0;
 my $full_autocal_phase=(ref($config) eq "HASH") ? ($config->{"full_autocal_phase"}||"") : "";
 $full_autocal_phase="touchup-greyscale" if($full_workflow && $full_autocal_phase eq "" && autocal_config_is_touchup($config));
