@@ -6929,7 +6929,10 @@ function meterWhitePointSetMode(mode){
  meterWhitePointRenderPanel();
 }
 
-function meterWhitePointModeChanged(){
+// quiet: change the white without opening the options popover, for callers
+// that show the choice themselves (the Auto Cal prompt). Resolves once the
+// target x / y are final, which for AWP is after the calculation.
+function meterWhitePointModeChanged(quiet){
  const mode=meterWhitePointMode();
  meterWhitePointSetMode(mode);
  const preset=METER_WHITE_POINT_PRESETS[mode];
@@ -6941,12 +6944,48 @@ function meterWhitePointModeChanged(){
  }
  const custom=document.getElementById('meterCustomD65Enabled');
  if(custom) custom.dispatchEvent(new Event('change',{bubbles:true}));
- if(mode==='awp') meterAwpCalculate();
+ const settled=(mode==='awp')?meterAwpCalculate():Promise.resolve(true);
+ if(quiet===true) return settled;
  if(mode!=='d65') setTimeout(()=>{
   const pop=document.getElementById('meterCustomD65GearPopover');
   const gear=document.getElementById('meterCustomD65Gear');
   if(pop&&gear&&!pop.classList.contains('open')) gear.click();
  },0);
+ return settled;
+}
+
+// The white point choice for the Auto Cal opening prompt: the same list as
+// the Calibration page, with the x / y it resolves to. Alternative, Measured
+// and Custom use the display, reading or values already set on that page.
+function meterWhitePointBuildPromptRow(){
+ const main=document.getElementById('meterWhitePointMode');
+ if(!main||!meterTargetGamutUsesD65(meterActiveGamutKey())) return null;
+ const row=document.createElement('div');
+ row.className='fac-whitepoint';
+ const label=document.createElement('label');
+ label.textContent='White point';
+ label.htmlFor='meterFullAutoCalWhitePoint';
+ const select=document.createElement('select');
+ select.id='meterFullAutoCalWhitePoint';
+ select.className='inline-select';
+ Array.from(main.options).forEach(opt=>select.appendChild(new Option(opt.textContent,opt.value)));
+ select.value=meterWhitePointMode();
+ const value=document.createElement('span');
+ value.className='fac-whitepoint-xy';
+ const show=()=>{
+  const wp=meterTargetWhitePoint();
+  value.textContent='x '+wp.x.toFixed(4)+'  y '+wp.y.toFixed(4);
+ };
+ select.onchange=async()=>{
+  main.value=select.value;
+  value.textContent='...';
+  try{ await meterWhitePointModeChanged(true); }catch(e){}
+  select.value=meterWhitePointMode();
+  show();
+ };
+ show();
+ row.appendChild(label);row.appendChild(select);row.appendChild(value);
+ return row;
 }
 
 function meterAwpProfileValue(entry){

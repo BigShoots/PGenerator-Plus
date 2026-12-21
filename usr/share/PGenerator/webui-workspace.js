@@ -8480,15 +8480,11 @@ function meterFullAutoCalConfirmDialog(options){
 	   });
 	   message.appendChild(list);
 	  }
-	  // The opening prompt names a white other than D65, so it is clear the
-	  // whole run (greyscale and 3D LUT) aims for it.
-	  const whiteText=(opts.showPostCalTouchupChoice&&typeof meterWhitePointSummary==='function')?meterWhitePointSummary():'';
-	  if(whiteText){
-	   const white=document.createElement('div');
-	   white.className='fac-whitepoint';
-	   white.textContent=whiteText;
-	   message.appendChild(white);
-	  }
+	  // The opening prompt carries the white point choice. It is read when the
+	  // greyscale stage starts, after this prompt, so a change here applies to
+	  // the whole run (greyscale and 3D LUT).
+	  const whiteRow=(opts.showPostCalTouchupChoice&&typeof meterWhitePointBuildPromptRow==='function')?meterWhitePointBuildPromptRow():null;
+	  if(whiteRow) message.appendChild(whiteRow);
 	 }
 	 if(touchupChoiceRow){
 	  touchupChoiceRow.style.display=opts.showPostCalTouchupChoice?'':'none';
