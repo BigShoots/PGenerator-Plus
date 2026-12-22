@@ -1302,6 +1302,14 @@ async function meterLutSolveStart(series,readings,opts){
   lg_autocal_3dlut_mid_sat_blend:signalMode==='hdr10'?0:1,
   solve_matrix_only:signalMode==='hdr10'?1:undefined
  };
+ // Selected white point: with greyscale included the cube brings white and
+ // the greys to it; colours are placed relative to it either way.
+ if(typeof meterTargetWhitePointEnabled==='function'&&meterTargetWhitePointEnabled()){
+  const wp=meterTargetWhitePoint();
+  body.custom_d65_enabled=true;
+  body.target_white_x=Number(wp.x).toFixed(4);
+  body.target_white_y=Number(wp.y).toFixed(4);
+ }
  // Build 3D LUT already collected greyscale + cube size; other callers can still confirm.
  if(!(opts&&opts.auto)){
   const ok=await meterShowChoiceModal({

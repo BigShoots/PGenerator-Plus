@@ -1395,6 +1395,25 @@ sub model_from_readings {
   $wrgb_white_ratio=$white_y/$add_y;
  }
  my $neutral_neighborhood_identity=neutral_neighborhood_identity_enabled($config);
+ # Export cube with greyscale included: move the neutral axis to the target
+ # white. Each grey keeps its luminance step, scaled by the luminance the
+ # target white costs at full drive, and chromatic targets use the same scale
+ # so colours stay in step with white.
+ my $white_retarget=($target_gamut eq "p3dci") ? undef
+  : export_white_retarget($config,\%contrib,vec_sub($white100,$black));
+ if($white_retarget) {
+  my $f=$white_retarget->{"luminance_factor"};
+  my $unit=autocal_xy_to_xyz_unit(@{$white_retarget->{"target_xy"}});
+  my $black_meas_y=$black->[1]||0;
+  foreach my $level (keys %white_axis) {
+   next if($level == 0 || ref($white_axis{$level}) ne "ARRAY");
+   my $net_y=($white_axis{$level}[1]||0)-$black_meas_y;
+   $net_y=0 if($net_y < 0);
+   $white_axis{$level}=vec_add($black,vec_scale($unit,$net_y*$f));
+  }
+  $white_y=$black_meas_y+($white_y-$black_meas_y)*$f;
+  $chromatic_white_y*=$f;
+ }
  return {
   method => $method,
   signal_mode => $signal_mode,
@@ -1432,7 +1451,8 @@ sub model_from_readings {
   wrgb_mid_sat_matrix_blend_strength => (ref($config) eq "HASH" && defined($config->{"lg_autocal_3dlut_mid_sat_blend_strength"})
    && ($config->{"lg_autocal_3dlut_mid_sat_blend_strength"}+0) > 0)
    ? ($config->{"lg_autocal_3dlut_mid_sat_blend_strength"}+0) : 0.55,
-  gamut_drive_matrix => build_gamut_drive_matrix(\%contrib,$target_gamut,$signal_mode,$target_gamma),
+  gamut_drive_matrix => build_gamut_drive_matrix(\%contrib,$target_gamut,$signal_mode,$target_gamma,$white_retarget),
+  white_retarget => $white_retarget,
   peak_y => \%peak_y,
   peak_inverse => $peak_inverse,
   drift => $drift,
@@ -1450,7 +1470,9 @@ sub native_rgb_to_xyz_matrix {
  # chromaticities, normalized so RGB(1,1,1) maps to the target white (the
  # greyscale calibration white: D65 unless another white was chosen). Luminance
  # cancels in the downstream gamut matrix.
- my ($contrib)=@_;
+ # With $white_xy the matrix is normalized to that white instead (the panel's
+ # own measured white, for a cube that has to move white itself).
+ my ($contrib,$white_xy)=@_;
  my @cols;
  foreach my $kind (qw(red green blue)) {
   my $xyz=$contrib->{$kind}{100};
@@ -1462,7 +1484,9 @@ sub native_rgb_to_xyz_matrix {
  my $m=matrix_from_columns($cols[0],$cols[1],$cols[2]);
  my $inv=matrix3_inverse($m);
  return undef if(!$inv);
- my $w=autocal_xy_to_xyz_unit(autocal3d_target_white_xy());
+ my $w=(ref($white_xy) eq "ARRAY")
+  ? autocal_xy_to_xyz_unit($white_xy->[0],$white_xy->[1])
+  : autocal_xy_to_xyz_unit(autocal3d_target_white_xy());
  my $scale=matrix3_vector_multiply($inv,$w);
  return matrix_from_columns(vec_scale($cols[0],$scale->[0]),vec_scale($cols[1],$scale->[1]),vec_scale($cols[2],$scale->[2]));
 }
@@ -1480,7 +1504,11 @@ sub build_gamut_drive_matrix {
  # SDR legacy solve showed the same non-white-preserving rows
  # (1.046/0.989/0.981 on a C2) and the matching interior-patch skew
  # (post-cal Blue Sky lin R +7.5%, G -7.3%).
- my ($contrib,$target_gamut,$signal_mode,$target_gamma)=@_;
+ # $white_retarget (export cubes that include greyscale): the native matrix is
+ # normalized to the panel's measured white, so R=G=B is driven to the target
+ # white, and the result is scaled so the strongest channel of white stays at
+ # full drive.
+ my ($contrib,$target_gamut,$signal_mode,$target_gamma,$white_retarget)=@_;
  my $mode=lc($signal_mode||"");
  my $gamma=lc($target_gamma//"");
  if($mode eq "sdr") {
@@ -1489,12 +1517,55 @@ sub build_gamut_drive_matrix {
   return undef unless($mode =~ /^(hdr10|hlg|dv)$/);
   return undef unless($gamma eq "2.2" || $gamma eq "2.4");
  }
- my $m_native=native_rgb_to_xyz_matrix($contrib);
+ my $retarget=(ref($white_retarget) eq "HASH" && ref($white_retarget->{"native_xy"}) eq "ARRAY"
+  && ($white_retarget->{"luminance_factor"}||0) > 0) ? 1 : 0;
+ my $m_native=native_rgb_to_xyz_matrix($contrib,$retarget ? $white_retarget->{"native_xy"} : undef);
  return undef if(!$m_native);
  my $inv_native=matrix3_inverse($m_native);
  return undef if(!$inv_native);
  my $m_target=rgb_to_xyz_matrix_for_gamut($target_gamut);
- return matrix3_multiply($inv_native,$m_target);
+ my $m=matrix3_multiply($inv_native,$m_target);
+ if($retarget && $m) {
+  my $f=$white_retarget->{"luminance_factor"}+0;
+  $m=[ map { [ map { $_*$f } @{$_} ] } @{$m} ];
+ }
+ return $m;
+}
+
+sub export_white_retarget {
+ # Export cubes that include greyscale have no 1D LUT beside them, so the cube
+ # has to bring white and the greys to the target white (D65 unless another
+ # white was chosen). Returns the panel's measured white chromaticity and the
+ # luminance left once the strongest channel of the target white sits at full
+ # drive, or undef when the cube must leave the neutral axis alone (LG Auto
+ # Cal, greyscale not included, or a target white the panel cannot reach).
+ my ($config,$contrib,$white_net)=@_;
+ return undef if(ref($config) ne "HASH" || !$config->{"solve_only"});
+ return undef if(neutral_axis_identity_enabled($config));
+ return undef if(defined($config->{"export_white_retarget"}) && !($config->{"export_white_retarget"}+0));
+ return undef if(sanitize_target_gamut($config->{"target_gamut"}) eq "p3dci");
+ return undef if(ref($white_net) ne "ARRAY");
+ my $sum=($white_net->[0]||0)+($white_net->[1]||0)+($white_net->[2]||0);
+ return undef if($sum <= 0 || ($white_net->[1]||0) <= 0);
+ my $native_xy=[$white_net->[0]/$sum,$white_net->[1]/$sum];
+ my $m_native=native_rgb_to_xyz_matrix($contrib,$native_xy);
+ return undef if(!$m_native);
+ my $inv=matrix3_inverse($m_native);
+ return undef if(!$inv);
+ my ($tx,$ty)=autocal3d_target_white_xy();
+ my $drive=matrix3_vector_multiply($inv,autocal_xy_to_xyz_unit($tx,$ty));
+ my $max=0;
+ foreach my $v (@{$drive}) {
+  return undef if(!defined($v) || $v <= 0);
+  $max=$v if($v > $max);
+ }
+ return undef if($max <= 0);
+ return {
+  native_xy => $native_xy,
+  target_xy => [$tx,$ty],
+  luminance_factor => 1/$max,
+  white_drive => [ map { $_/$max } @{$drive} ],
+ };
 }
 
 sub gamut_matrix_output {
@@ -2564,7 +2635,7 @@ sub _trl_slope {
 sub baseline_drive_pct {
  my ($model,$fr,$fg,$fb)=@_;
  $fr=clamp($fr,0,1); $fg=clamp($fg,0,1); $fb=clamp($fb,0,1);
- if(abs($fr-$fg) < 1e-6 && abs($fg-$fb) < 1e-6) {
+ if(!$model->{"white_retarget"} && abs($fr-$fg) < 1e-6 && abs($fg-$fb) < 1e-6) {
   return [ $fr*100, $fg*100, $fb*100 ];
  }
  my $M=$model->{"gamut_drive_matrix"};
@@ -2967,6 +3038,7 @@ sub run_solve_only {
  $state->{"neutral_axis_source"}=$model->{"neutral_axis_source"};
  $state->{"wrgb_mid_sat_matrix_blend"}=json_bool($model->{"wrgb_mid_sat_matrix_blend"});
  $state->{"wrgb_chroma_luma_comp"}=json_bool($model->{"wrgb_chroma_luma_comp"});
+ $state->{"white_retarget"}=$model->{"white_retarget"} if($model->{"white_retarget"});
  write_state($state);
  log_line("solve_only complete: nodes=".scalar(@nodes)." cube=$cube_size mode=".($solve_report->{"mode"}||"")." greys=".($model->{"neutral_axis_identity"}?"identity":"included")." mid_sat_blend=".($model->{"wrgb_mid_sat_matrix_blend"}?1:0));
  return 1;
