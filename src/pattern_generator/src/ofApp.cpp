@@ -1328,16 +1328,26 @@ void ofApp::dovi_metadata_create() {
 		ofSet10bitColor(1023,1023,1023,1023); 
 		fbo_dovi.begin();
 		short_img.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-		short_img.drawSubsection(0,0,ofGetWindowWidth(),1,0,0,ofGetWindowWidth(),1);
-		short_img.drawSubsection(0,1,1153,1,0,1);
+		// The metadata is 3 x 1024 pixels plus one. A 1920 wide frame carries it on
+		// row 0 and the start of row 1. A wider frame holds all of it on row 0, and
+		// the rest of both rows was never written, so drawing it put a full white
+		// line at the top of the picture (the right end of row 0, the start of row 1).
+		int dv_meta_row0 = ofGetWindowWidth() < 3073 ? ofGetWindowWidth() : 3073;
+		short_img.drawSubsection(0,0,dv_meta_row0,1,0,0,dv_meta_row0,1);
+		if (ofGetWindowWidth() < 3073) short_img.drawSubsection(0,1,1153,1,0,1);
 		fbo_dovi.end();
 	} else {
 		img.setFromPixels(pix);
 		ofSetColor(255,255,255,255); 
 		fbo_dovi.begin();
 		img.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-		img.drawSubsection(0,0,ofGetWindowWidth(),1,0,0,ofGetWindowWidth(),1);
-		img.drawSubsection(0,1,1153,1,0,1);
+		// The metadata is 3 x 1024 pixels plus one. A 1920 wide frame carries it on
+		// row 0 and the start of row 1. A wider frame holds all of it on row 0, and
+		// the rest of both rows was never written, so drawing it put a full white
+		// line at the top of the picture (the right end of row 0, the start of row 1).
+		int dv_meta_row0 = ofGetWindowWidth() < 3073 ? ofGetWindowWidth() : 3073;
+		img.drawSubsection(0,0,dv_meta_row0,1,0,0,dv_meta_row0,1);
+		if (ofGetWindowWidth() < 3073) img.drawSubsection(0,1,1153,1,0,1);
 		fbo_dovi.end();	
 	}	
 }	
@@ -1600,8 +1610,13 @@ void ofApp::dovi_metadata_inject(int bit_depth) {
 		short_img.setFromPixels(short_pix);
 		fbo_dovi.begin();
 		short_img.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-		short_img.drawSubsection(0,0,ofGetWindowWidth(),1,0,0,ofGetWindowWidth(),1);
-		short_img.drawSubsection(0,1,1153,1,0,1);
+		// The metadata is 3 x 1024 pixels plus one. A 1920 wide frame carries it on
+		// row 0 and the start of row 1. A wider frame holds all of it on row 0, and
+		// the rest of both rows was never written, so drawing it put a full white
+		// line at the top of the picture (the right end of row 0, the start of row 1).
+		int dv_meta_row0 = ofGetWindowWidth() < 3073 ? ofGetWindowWidth() : 3073;
+		short_img.drawSubsection(0,0,dv_meta_row0,1,0,0,dv_meta_row0,1);
+		if (ofGetWindowWidth() < 3073) short_img.drawSubsection(0,1,1153,1,0,1);
 		fbo_dovi.end();
 		fbo10.draw(0,0,ofGetWindowWidth(),ofGetWindowHeight());
 		fbo_dovi.draw(0,0,ofGetWindowWidth(),2);		
@@ -1611,8 +1626,13 @@ void ofApp::dovi_metadata_inject(int bit_depth) {
 		img.setFromPixels(pix);
 		fbo_dovi.begin();
 		img.getTexture().setTextureMinMagFilter(GL_NEAREST, GL_NEAREST);
-		img.drawSubsection(0,0,ofGetWindowWidth(),1,0,0,ofGetWindowWidth(),1);
-		img.drawSubsection(0,1,1153,1,0,1);
+		// The metadata is 3 x 1024 pixels plus one. A 1920 wide frame carries it on
+		// row 0 and the start of row 1. A wider frame holds all of it on row 0, and
+		// the rest of both rows was never written, so drawing it put a full white
+		// line at the top of the picture (the right end of row 0, the start of row 1).
+		int dv_meta_row0 = ofGetWindowWidth() < 3073 ? ofGetWindowWidth() : 3073;
+		img.drawSubsection(0,0,dv_meta_row0,1,0,0,dv_meta_row0,1);
+		if (ofGetWindowWidth() < 3073) img.drawSubsection(0,1,1153,1,0,1);
 		fbo_dovi.end();
 		fbo8.draw(0,0,ofGetWindowWidth(),ofGetWindowHeight());
 		fbo_dovi.draw(0,0,ofGetWindowWidth(),2);
