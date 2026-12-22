@@ -22476,6 +22476,16 @@ sub read_initial_picture_settings {
  return { status=>"error", message=>$last_message };
 }
 
+sub lg_autocal_model_year {
+ my ($config)=@_;
+ foreach my $key (qw(lg_generation preflight_lg_generation)) {
+  my $generation=ref($config) eq "HASH" ? $config->{$key} : undef;
+  return int($generation->{"platform_year"}) if(ref($generation) eq "HASH" && $generation->{"platform_year"});
+ }
+ my $status=api_json("GET","/api/lg/status",undef,10);
+ return ref($status) eq "HASH" ? int($status->{"model_year"}||0) : 0;
+}
+
 sub restore_factory_levels_for_autocal {
  my ($config,$state)=@_;
  return undef if(ref($config) ne "HASH" || exists($config->{"restore_factory_levels"}) && !$config->{"restore_factory_levels"});
@@ -22483,7 +22493,7 @@ sub restore_factory_levels_for_autocal {
  my $signal_mode=lc($config->{"signal_mode"}||"sdr");
  return undef if($signal_mode ne "" && $signal_mode ne "sdr");
  my $picture_mode=$config->{"picture_mode"}||"";
- my $recipe=lg_recipe($signal_mode||"sdr");
+ my $recipe=lg_recipe($signal_mode||"sdr",model_year=>lg_autocal_model_year($config));
  return "The reviewed LG AutoCal settings recipe is unavailable" if(ref($recipe) ne "HASH");
  my %levels=map {$_->{wire_key}=>$_->{value}} @{$recipe->{settings}||[]};
  my ($contrast,$brightness)=@levels{qw(contrast brightness)};

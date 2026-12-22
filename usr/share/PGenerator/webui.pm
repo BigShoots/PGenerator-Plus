@@ -32,7 +32,7 @@ use PGCalibrationMath qw(
 use PGSignalCode qw(
  signal_code_nominal_range signal_code_policy signal_percent_to_code
 );
-use PGLGCapabilities qw(lg_recipe lg_setting_contracts lg_setting_values_agree lg_normalize_setting_value lg_operation_contract lg_best_settings_plan lg_settings_selection_plan lg_calibration_mode_contract lg_picture_mode_read_forbidden);
+use PGLGCapabilities qw(lg_recipe lg_recipe_value_known lg_setting_contracts lg_setting_values_agree lg_normalize_setting_value lg_operation_contract lg_best_settings_plan lg_settings_selection_plan lg_calibration_mode_contract lg_picture_mode_read_forbidden);
 use Fcntl qw(O_NONBLOCK O_WRONLY LOCK_EX LOCK_UN);
 use File::Path qw(make_path);
 use File::Temp ();
@@ -17844,6 +17844,9 @@ sub webui_automation_readiness_data (@) {
  $check->(@$items ? (1,"queue-present","Queue contains items") : (0,"queue-present","Add at least one automation item"));
  $progress->(undef,"Checking TV connection") if(!$static_only);
  my $lg=$static_only ? {} : PGAutomation::decode_json(eval { &webui_lg_status_json("Automation readiness") }||"")||{};
+ # 0 on a static start, which never asks about the TV: the runner repeats this
+ # check with the real model year before it changes anything.
+ my $lg_model_year=int($lg->{model_year}||0);
  # `paired` alone is not a connection: a sleeping TV is paired, so gate on `connected`.
  my $lg_connected=$static_only ? 1 : ($lg->{connected} && !$lg->{disconnected}) ? 1 : 0;
  $progress->(undef,"Checking physical meter");
@@ -17924,7 +17927,7 @@ sub webui_automation_readiness_data (@) {
   my $settings=ref($item->{settings}) eq "HASH" ? $item->{settings} : {};
   my $calibration_recipe;
   if($item->{stages}{calibration}) {
-   $calibration_recipe=lg_recipe($signal);
+   $calibration_recipe=lg_recipe($signal,model_year=>$lg_model_year);
    $check->(ref($calibration_recipe) eq "HASH","item-$index-settings-recipe",
     ref($calibration_recipe) eq "HASH"
      ? "Resolved reviewed LG AutoCal settings recipe ".($calibration_recipe->{recipe_id}||"")
@@ -17946,6 +17949,18 @@ sub webui_automation_readiness_data (@) {
       my $actual_json=eval { JSON::PP->new->canonical(1)->allow_nonref(1)->encode($settings->{$key}) }//"";
       my $expected_json=eval { JSON::PP->new->canonical(1)->allow_nonref(1)->encode($expected) }//"";
       my $matches=lg_setting_values_agree($recipe_contracts->{$key},$expected,$settings->{$key});
+      if(!$matches && lg_recipe_value_known($signal,$key,$settings->{$key},$recipe_contracts->{$key})) {
+       # The job carries the default of another model year (SDR contrast is 85
+       # up to 2025 and 95 from 2026). Use this TV's own default.
+       if($lg_model_year) {
+        $settings->{$key}=$expected;
+        $check->(1,"item-$index-recipe-$key","$key set to $expected_json, the default for this $lg_model_year TV (the job had $actual_json)",$index);
+       } else {
+        $recipe_settings{$key}=$settings->{$key};
+        $check->(1,"item-$index-recipe-$key","$key will be checked against this TV's model year before calibration",$index);
+       }
+       next;
+      }
       $check->($matches,"item-$index-recipe-$key",
        $matches
         ? "$key matches the reviewed AutoCal recipe"
