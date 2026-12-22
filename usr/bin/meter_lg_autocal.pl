@@ -3380,7 +3380,7 @@ sub autocal_dpg_terminal_error {
 # Do not continue on stale readings or claim a finished curve / final dE.
 sub autocal_dpg_read_failure {
  my ($state,$prefix,$patch,$reason)=@_;
- my $label=$prefix eq "hdr20" ? "HDR20" : "SDR26";
+ my $label=$prefix eq "hdr20" ? hdr20_run_label($state) : "SDR26";
  my $message="$label 1D DPG measurement failed at $patch: ".($reason||"No usable meter reading");
  $state->{"${prefix}_1d_dpg_exit_reason"}="read_failed";
  $state->{"${prefix}_1d_dpg_uploaded"}=JSON::PP::false;
@@ -13573,7 +13573,7 @@ sub commit_final_1d_lut {
 	    ? $state->{"hdr20_1d_dpg_white_ref"}+0
 	    : $white_y;
 	   $state->{"hdr20_1d_tonemap_peak_luminance"}=$tm_peak+0 if(defined($tm_peak) && $tm_peak+0 > 0);
-	   $state->{"message"}="HDR20 1D DPG greyscale committed; calibration mode HELD for 3D LUT stage (full autocal)";
+	   $state->{"message"}=hdr20_run_label($config)." 1D DPG greyscale committed; calibration mode HELD for 3D LUT stage (full autocal)";
 	   write_state($state);
 	   return ($picture,undef,1);
 	  }
@@ -13609,7 +13609,7 @@ sub commit_final_1d_lut {
 	  if(!$single_socket_committed && lg_calibration_end_retry_forbidden($state)) {
 	   $state->{"final_1d_lut_uploaded"}=JSON::PP::false;
 	   $state->{"final_1d_lut_upload_verified"}=JSON::PP::false;
-	   my $recovery=$state->{"calibration_recovery_message"}||"The HDR20 1D DPG write was accepted, but CAL_END was not confirmed. Restart the TV before another calibration.";
+	   my $recovery=$state->{"calibration_recovery_message"}||"The ".hdr20_run_label($config)." 1D DPG write was accepted, but CAL_END was not confirmed. Restart the TV before another calibration.";
 	   $state->{"message"}=$recovery;
 	   write_state($state);
 	   return ($picture,$recovery,0);
@@ -13635,8 +13635,8 @@ sub commit_final_1d_lut {
 	  $state->{"final_1d_lut_skipped"}=JSON::PP::false;
 	  $state->{"calibration_mode"}=JSON::PP::false;
 	  my $commit_msg=$single_socket_committed
-	   ? "HDR20 1D DPG calibration committed on single socket; calibration mode ended"
-	   : "HDR20 1D DPG calibration committed (single-socket commit FAILED: held-session CAL_END was used as fallback)";
+	   ? hdr20_run_label($config)." 1D DPG calibration committed on single socket; calibration mode ended"
+	   : hdr20_run_label($config)." 1D DPG calibration committed (single-socket commit FAILED: held-session CAL_END was used as fallback)";
 	  $state->{"message"}=($state->{"hdr20_1d_tonemap_pending"})
 	   ? $commit_msg."; HDR tone-map upload pending wizard confirmation"
 	   : $commit_msg;
@@ -14907,7 +14907,7 @@ sub lg_autocal_26_queue_hdr20_1d_dpg_upload {
 	  dpg_data=>$dpg_data,
 	  helper_timeout=>90,
 	 },120);
-	 preserve_unconfirmed_lg_calibration_session($state,$response,$picture_mode,"HDR20 1D DPG write");
+	 preserve_unconfirmed_lg_calibration_session($state,$response,$picture_mode,hdr20_run_label($config)." 1D DPG write");
 	 my $uploaded=(ref($response) eq "HASH" && ($response->{status}//"") eq "ok") ? 1 : 0;
 	 $state->{"hdr20_1d_dpg_uploaded"}=$uploaded ? JSON::PP::true : JSON::PP::false;
 	 $state->{"hdr20_1d_dpg_upload_message"}=(ref($response) eq "HASH" && $response->{message})
@@ -14964,7 +14964,7 @@ sub lg_autocal_26_commit_hdr20_1d_dpg_single_socket {
 	  calibration_mode_active=>JSON::PP::false,
 	  helper_timeout=>90,
 	 },120);
-	 preserve_unconfirmed_lg_calibration_session($state,$response,$picture_mode,"HDR20 single-socket 1D DPG write");
+	 preserve_unconfirmed_lg_calibration_session($state,$response,$picture_mode,hdr20_run_label($config)." single-socket 1D DPG write");
 	 # SDR/HDR require real CAL_START/CAL_END responses. Some LG Dolby Vision
 	 # firmware returns its narrow error-code-20 driver rejection for those
 	 # session commands while still accepting and persisting 1D_DPG_DATA.
@@ -15455,7 +15455,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			if($ok) { $cal_active=1; last; }
 			log_line("HDR20 1D DPG greyscale: upload attempt ".$t."/".$tries." failed: ".$msg);
 			if(ref($state) eq "HASH") {
-				$state->{"message"}="HDR20 1D DPG upload attempt ".$t."/".$tries." failed; retrying: ".$msg;
+				$state->{"message"}=hdr20_run_label($config)." 1D DPG upload attempt ".$t."/".$tries." failed; retrying: ".$msg;
 				write_state($state);
 			}
 			select(undef,undef,undef,0.6*$t) unless($t>=$tries || cancelled());
@@ -15490,12 +15490,12 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 	# starts from a known reference and every read (incl. white) is taken in
 	# the same calibration state.
 	if($test_mode) {
-		$state->{"current_name"}="HDR20 1D DPG (test snapshot)";
+		$state->{"current_name"}=hdr20_run_label($config)." 1D DPG (test snapshot)";
 		$state->{"phase"}="writing";
 		$state->{"message"}="Uploading test-mode 1D DPG snapshot (post-2% state) for single-anchor calibration";
 		write_state($state);
 		my ($bok,$bmsg)=$upload_dpg->($current_dpg);
-		return "HDR20 1D DPG test snapshot upload failed: ".$bmsg if(!$bok);
+		return hdr20_run_label($config)." 1D DPG test snapshot upload failed: ".$bmsg if(!$bok);
 	} else {
 		# Full autocal only: upload identity BT2020 gamut + identity 3D LUT
 		# BEFORE the DPG loop, inside the same CAL_START session. The 3D LUT
@@ -15503,7 +15503,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 		# 50-52 show this order. The subsequent 3D LUT stage replaces the
 		# identity with the calibrated version. Greyscale-only skips this.
 		if(ref($config) eq "HASH" && $config->{"full_workflow"}) {
-			$state->{"current_name"}="HDR20 1D DPG (3D LUT container)";
+			$state->{"current_name"}=hdr20_run_label($config)." 1D DPG (3D LUT container)";
 			$state->{"phase"}="writing";
 			$state->{"message"}="Uploading identity 3D LUT + BT2020 gamut container before DPG calibration (full autocal)";
 			write_state($state);
@@ -15520,16 +15520,16 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 				log_line("HDR20 1D DPG greyscale: identity 3D LUT + BT2020 gamut container uploaded (CAL_START active)");
 			} else {
 				my $detail=(ref($resp) eq "HASH" && $resp->{message}) ? $resp->{message} : "unknown error";
-				return "HDR20 1D DPG identity 3D LUT container upload failed: ".$detail;
+				return hdr20_run_label($config)." 1D DPG identity 3D LUT container upload failed: ".$detail;
 			}
 		}
-		$state->{"current_name"}="HDR20 1D DPG (identity baseline)";
+		$state->{"current_name"}=hdr20_run_label($config)." 1D DPG (identity baseline)";
 		$state->{"phase"}="writing";
 		$state->{"message"}="Entering calibration mode and uploading identity 1D DPG baseline";
 		write_state($state);
 		{
 			my ($bok,$bmsg)=$upload_dpg->($current_dpg);
-			return "HDR20 1D DPG identity baseline upload failed: ".$bmsg if(!$bok);
+			return hdr20_run_label($config)." 1D DPG identity baseline upload failed: ".$bmsg if(!$bok);
 		}
 	}
 
@@ -15581,7 +15581,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 		log_line("HDR20 1D DPG greyscale: TEST MODE using snapshot white_ref=".sprintf("%.4f",$white_ref)." (provisional 100% read + white calibration skipped)");
 	} elsif(ref($white_step) eq "HASH" && !cancelled()) {
 		my $rs=fixed_lg_autocal_step($config,$white_step);
-		$state->{"current_name"}="HDR20 1D DPG 100% (white reference)";
+		$state->{"current_name"}=hdr20_run_label($config)." 1D DPG 100% (white reference)";
 		$state->{"phase"}="reading";
 		$state->{"message"}="Reading 100% to seed the white reference";
 		set_state_active_step($state,$rs,ddc_target_for_step($rs));
@@ -15928,7 +15928,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			$state->{"total_steps"}=$total_steps;
 			$state->{"current_name"}="Auto Cal ".$label;
 			$state->{"phase"}="reading";
-			$state->{"message"}=sprintf("Reading %s for HDR20 1D DPG (%d/%d, target dE<=%.2f)",$label,$i,$budget,$target_de);
+			$state->{"message"}=sprintf("Reading %s for %s 1D DPG (%d/%d, target dE<=%.2f)",$label,hdr20_run_label($config),$i,$budget,$target_de);
 			set_state_active_step($state,$rs,$target);
 			clear_state_step_measurements($state) if($i==1);
 			write_state($state);
@@ -16482,7 +16482,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			$state->{"hdr20_1d_dpg_upload_message"}=$umsg;
 			# Headline the point's own result. The run-wide worst value on its
 			# own read as a calibration failure on the live card.
-			$state->{"message"}=autocal_dpg_upload_headline("HDR20",$label,$i,$budget,$uploaded,$de,$best_de,"run max",$max_de_overall,$target_de);
+			$state->{"message"}=autocal_dpg_upload_headline(hdr20_run_label($config),$label,$i,$budget,$uploaded,$de,$best_de,"run max",$max_de_overall,$target_de);
 			write_state($state);
 			# Per-iter trace: push (iter, measured Y, target Y, dE, gain, damp, DPG idx
 			# values) into the state JSON so a run that stalls at 1.4% / 4% IRE is
@@ -16783,7 +16783,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			# unchanged. The upload rewrites the DPG already on the panel; it
 			# exists to carry archive_history, which is the only path a curve
 			# has into Calibration History.
-			$state->{"current_name"}="HDR20 1D DPG (archiving)";
+			$state->{"current_name"}=hdr20_run_label($config)." 1D DPG (archiving)";
 			$state->{"phase"}="writing";
 			$state->{"message"}="Archiving the calibrated curve to Calibration History";
 			write_state($state);
@@ -16808,7 +16808,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 		}
 		my ($smoothed,$changed)=$apply_smoothing ? smooth_dpg_low_end($committed) : (undef,0);
 		if($changed) {
-			$state->{"current_name"}="HDR20 1D DPG (shadow smoothing)";
+			$state->{"current_name"}=hdr20_run_label($config)." 1D DPG (shadow smoothing)";
 			$state->{"phase"}="writing";
 			$state->{"message"}="Smoothing the calibrated shadow curve before the final upload";
 			write_state($state);
@@ -16866,11 +16866,11 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 	# Carried-forward near-black anchors belong in an honest completion summary.
 	my $_hdr_skipped=(ref($state->{"hdr20_1d_dpg_skipped_anchors"}) eq "ARRAY") ? scalar(@{$state->{"hdr20_1d_dpg_skipped_anchors"}}) : 0;
 	my $_hdr_skip_note=$_hdr_skipped ? sprintf(", %d near-black patch%s left uncorrected (below meter floor)",$_hdr_skipped,($_hdr_skipped==1?"":"es")) : "";
-	$state->{"message"}=sprintf("HDR20 1D DPG greyscale complete: %d inner iters across %d anchors, final max dE=%.3f, target<=%.2f, exit=%s%s",$total_inner_iters,scalar(@done),$max_de_overall_committed,$target_de,$exit_reason,$_hdr_skip_note);
+	$state->{"message"}=sprintf(hdr20_run_label($config)." 1D DPG greyscale complete: %d inner iters across %d anchors, final max dE=%.3f, target<=%.2f, exit=%s%s",$total_inner_iters,scalar(@done),$max_de_overall_committed,$target_de,$exit_reason,$_hdr_skip_note);
 	write_state($state);
 	log_line("HDR20 1D DPG greyscale: ".$total_inner_iters." inner iters across ".scalar(@done)." anchors, final max dE=".sprintf("%.3f",$max_de_overall_committed)." (committed; trajectory=".sprintf("%.3f",$max_de_overall)."), target=".$target_de.", exit=".$exit_reason.", cal_held=".$cal_active.$_hdr_skip_note);
 	my $terminal_error=autocal_dpg_terminal_error(
-		"HDR20 1D DPG",
+		hdr20_run_label($config)." 1D DPG",
 		$upload_failed,
 		$state->{"hdr20_1d_dpg_white_converged"},
 		$exit_reason,
@@ -22908,6 +22908,15 @@ sub read_step_once_impl {
 # worst value on its own read as a calibration failure on the live card, so
 # lead with this point's own dE and its best so far. "best" can never read
 # worse than the point, and a missing value prints n/a rather than -1.
+# HDR10 and Dolby Vision share one 20-point ladder, called hdr20 in the code.
+# On screen a run is named after its signal, so a Dolby Vision run never
+# reads as an HDR one. Takes the config or the state; both carry signal_mode.
+sub hdr20_run_label {
+	my ($run)=@_;
+	my $signal=(ref($run) eq "HASH") ? lc($run->{"signal_mode"}//"") : "";
+	return $signal eq "dv" ? "Dolby Vision" : "HDR10";
+}
+
 sub autocal_dpg_upload_headline {
 	my ($family,$label,$i,$budget,$uploaded,$de,$best_de,$max_name,$max_de,$target_de)=@_;
 	my $point=defined($de) ? $de+0 : (defined($best_de) ? $best_de+0 : undef);
@@ -24170,9 +24179,9 @@ eval {
 				 }
 				 if(!cancelled() && ref($config) eq "HASH" && $config->{"lg_autocal_hdr20_dpg_mode"} && (lc($signal_mode) eq "hdr10" || lc($signal_mode) eq "dv")) {
 				  log_line("autocal routing: entering HDR20 1D DPG greyscale branch");
-				  $state->{"current_name"}="HDR20 1D DPG greyscale";
+				  $state->{"current_name"}=hdr20_run_label($config)." 1D DPG greyscale";
 				  $state->{"phase"}="adjusting";
-				  $state->{"message"}="Running HDR20 1D DPG-driven greyscale calibration (10 BISECTIVE anchors, 2.2 target gamma)";
+				  $state->{"message"}="Running ".hdr20_run_label($config)." greyscale calibration";
 				  write_state($state);
 				  my $hdr20_dpg_error=lg_autocal_26_run_hdr20_dpg_greyscale($config,$state,$white_y,$target_x,$target_y,$picture_mode);
 				  if($hdr20_dpg_error) {
