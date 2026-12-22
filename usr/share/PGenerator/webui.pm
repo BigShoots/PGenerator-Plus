@@ -17279,7 +17279,8 @@ sub webui_automation_generation_year (@) {
  return $year if($year);
  my $series=uc($generation->{series}||"");
  if($series=~/^[A-Z](6|7|8|9|X|1|2|3|4|5)$/) {
-  my %year_for_suffix=(6=>2016,7=>2017,8=>2018,9=>2019,X=>2020,1=>2021,2=>2022,3=>2023,4=>2024,5=>2025);
+  # LG used the 6 suffix in 2016 and 2026; no 2016 set runs a webOS above 6.
+  my %year_for_suffix=(6=>(int($generation->{webos_major}||0) > 6 ? 2026 : 2016),7=>2017,8=>2018,9=>2019,X=>2020,1=>2021,2=>2022,3=>2023,4=>2024,5=>2025);
   return $year_for_suffix{$1}||0;
  }
  return 0;

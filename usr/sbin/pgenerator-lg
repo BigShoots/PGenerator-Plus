@@ -6309,12 +6309,13 @@ sub lg_generation_info (@) {
  # Older sets often return only modelName and omit platform/webOS status.
  # Infer the model year from LG's single-character OLED generation suffix so
  # C8/C9/CX and equivalent B/G/E/W models retain the no-readback profile.
+ # The internal platform token names the year outright, so the suffix is only
+ # read when that token is missing.
  my $series_year=0;
- if($series =~ /^[A-Z](6|7|8|9|X|1|2|3|4|5)$/) {
-  # A bare C6/G6 retail token is ambiguous: LG used the same suffix in 2016
-  # and 2026. Keep the retail-only fallback on 2016; a 2026 set is identified
-  # safely by its W26* internal platform token.
-  my %year_for_suffix=(6=>2016,7=>2017,8=>2018,9=>2019,X=>2020,1=>2021,2=>2022,3=>2023,4=>2024,5=>2025);
+ if(!$platform_year && $series =~ /^[A-Z](6|7|8|9|X|1|2|3|4|5)$/) {
+  # LG used the 6 suffix in 2016 and again in 2026. No 2016 set runs a webOS
+  # above 6, so a newer release settles it; without one the older year stands.
+  my %year_for_suffix=(6=>($webos_major > 6 ? 2026 : 2016),7=>2017,8=>2018,9=>2019,X=>2020,1=>2021,2=>2022,3=>2023,4=>2024,5=>2025);
   $series_year=$year_for_suffix{$1}||0;
  }
  my $ddc_only=0;
