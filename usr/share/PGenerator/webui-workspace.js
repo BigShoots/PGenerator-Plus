@@ -10534,30 +10534,55 @@ function meterAutoCalAfterDisplayType(){
   meterAutoCalAfterUseCase();
   return;
  }
- meterAutoCalShowUseCaseStep(mode);
-}
-function meterAutoCalShowUseCaseStep(mode){
- const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
- if(hdrNote) hdrNote.style.display=(mode==='hdr10')?'':'none';
- // Dolby Vision keeps its pinned output format, so the PC/TV/Console choices
- // are hidden and the step shows only the calibration targets.
- const dvStep=(mode==='dv');
- const useCaseBox=document.getElementById('meterAutoCalUseCaseBox');
- if(useCaseBox){
-  useCaseBox.querySelectorAll('input[name="meterAutoCalUseCase"]').forEach(input=>{
-   const row=input.closest('label');
-   if(row) row.style.display=dvStep?'none':'flex';
-   if(dvStep) input.checked=(input.value==='keep');
-  });
-  const heading=useCaseBox.children[0];
-  const intro=useCaseBox.children[1];
-  if(heading&&!heading.dataset.defaultText) heading.dataset.defaultText=heading.textContent;
-  if(heading) heading.textContent=dvStep?'Calibration targets':heading.dataset.defaultText;
-  if(intro&&intro.id!=='meterAutoCalUseCaseTargets') intro.style.display=dvStep?'none':'';
+ if(!meterAutoCalShowUseCaseStep(mode)){
+  window._meterAutoCalUseCaseChoice='keep';
+  meterAutoCalAfterUseCase();
  }
- try{ meterAutoCalUseCaseWhitePointReset(); }catch(e){}
+}
+// The step has two views that share one box. "targets" (the white point) is
+// the same in every signal mode and comes first. "output" (PC / TV / Console
+// output format) follows for SDR and HDR10; Dolby Vision's transport is pinned
+// (8-bit RGB Full), so it has no output view.
+let meterAutoCalUseCaseView='targets';
+function meterAutoCalUseCaseRenderView(view,mode){
+ meterAutoCalUseCaseView=view;
+ const targetsView=(view==='targets');
+ const box=document.getElementById('meterAutoCalUseCaseBox');
+ if(box){
+  box.querySelectorAll('input[name="meterAutoCalUseCase"]').forEach(input=>{
+   const row=input.closest('label');
+   if(row) row.style.display=targetsView?'none':'flex';
+  });
+  const heading=box.children[0];
+  const intro=box.children[1];
+  if(heading&&!heading.dataset.defaultText) heading.dataset.defaultText=heading.textContent;
+  if(heading) heading.textContent=targetsView?'Calibration targets':heading.dataset.defaultText;
+  if(intro&&intro.id!=='meterAutoCalUseCaseTargets') intro.style.display=targetsView?'none':'';
+ }
+ const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
+ if(hdrNote) hdrNote.style.display=(!targetsView&&mode==='hdr10')?'':'none';
+ const targets=document.getElementById('meterAutoCalUseCaseTargets');
+ if(targets) targets.style.display=targetsView?'':'none';
+ const statusEl=document.getElementById('meterAutoCalUseCaseStatus');
+ if(statusEl) statusEl.textContent='';
  meterAutoCalPhase='usecase';
- meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:(dvStep?'Choose the white point for this calibration.':'Choose how this display is normally used.')});
+ meterAutoCalSetOverlay(true,targetsView
+  ?{phase:'usecase',current_name:'Calibration Targets',message:'Choose the white point for this calibration.'}
+  :{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
+}
+// Opens the step on its first view. Returns false when there is nothing to
+// ask (Dolby Vision with a target whose white is fixed, such as P3-DCI).
+function meterAutoCalShowUseCaseStep(mode){
+ try{ meterAutoCalUseCaseWhitePointReset(); }catch(e){}
+ const whiteApplies=(typeof meterTargetGamutUsesD65!=='function'||typeof meterActiveGamutKey!=='function')
+  ?true:!!meterTargetGamutUsesD65(meterActiveGamutKey());
+ if(whiteApplies){
+  meterAutoCalUseCaseRenderView('targets',mode);
+  return true;
+ }
+ if(mode==='dv') return false;
+ meterAutoCalUseCaseRenderView('output',mode);
+ return true;
 }
 // The use case step sets the output format and the target white, and the
 // pre-cal report is measured and scored with both. Full Auto Cal therefore
@@ -10574,7 +10599,11 @@ async function meterAutoCalAskUseCaseFirst(){
  meterAutoCalUseCaseAnswered=false;
  const mode=String(getVal('signal_mode')||'').toLowerCase();
  meterAutoCalStopRequested=false;
- meterAutoCalShowUseCaseStep(mode);
+ if(!meterAutoCalShowUseCaseStep(mode)){
+  window._meterAutoCalUseCaseChoice='keep';
+  meterAutoCalUseCaseAnswered=true;
+  return true;
+ }
  meterActionPending=true;
  meterUpdateReadButtons();
  const ok=await new Promise(resolve=>{ meterAutoCalEarlyUseCaseResolver=resolve; });
@@ -10630,12 +10659,15 @@ const METER_AUTOCAL_USECASE_OUTPUT={
 const METER_AUTOCAL_USECASE_GAMMA={pc:'2.2',tv:'bt1886',console:'2.2'};
 async function meterAutoCalUseCaseContinue(){
  const sel=document.querySelector('input[name="meterAutoCalUseCase"]:checked');
- const choice=sel?sel.value:'keep';
+ const stepMode=String(getVal('signal_mode')||'').toLowerCase();
+ const targetsView=(meterAutoCalUseCaseView==='targets');
+ // Dolby Vision has no output view, so its output format is always kept.
+ const choice=(sel&&stepMode!=='dv')?sel.value:'keep';
  const statusEl=document.getElementById('meterAutoCalUseCaseStatus');
  const btn=document.getElementById('meterAutoCalUseCaseContinueBtn');
  // White point first: the run's target white was captured when the wizard
  // opened, so the choice made on this step replaces it for every stage.
- if(typeof meterAutoCalUseCaseWhitePointApply==='function'){
+ if(targetsView&&typeof meterAutoCalUseCaseWhitePointApply==='function'){
   if(btn) btn.disabled=true;
   const whiteError=await meterAutoCalUseCaseWhitePointApply();
   if(btn) btn.disabled=false;
@@ -10645,6 +10677,11 @@ async function meterAutoCalUseCaseContinue(){
   }
   if(meterAutoCalPendingConfig) meterAutoCalPendingConfig.wp=meterTargetWhitePoint();
   if(statusEl) statusEl.textContent='';
+ }
+ // SDR and HDR10 go on to the output format view of the same step.
+ if(targetsView&&stepMode!=='dv'){
+  meterAutoCalUseCaseRenderView('output',stepMode);
+  return;
  }
  if(choice!=='keep'){
   const want=METER_AUTOCAL_USECASE_OUTPUT[choice];
