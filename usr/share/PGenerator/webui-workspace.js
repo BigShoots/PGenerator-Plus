@@ -8031,7 +8031,15 @@ function meterFullAutoCalMergeCleanupConfigFromStatus(status){
 }
 
 function meterFullAutoCalEnsureStatusPhase(status,phase){
- if(meterFullAutoCalRunning&&meterFullAutoCalPhase===phase) return true;
+ if(meterFullAutoCalRunning&&meterFullAutoCalPhase===phase){
+  // A status left over from an earlier run must not advance this one. The
+  // worker echoes the run id it was started with, so a different id means the
+  // status is stale (for example the previous run's "complete" seen while this
+  // run is still switching the Dolby Vision map mode before its first read).
+  const staleRunId=meterFullAutoCalStatusRunId(status);
+  if(staleRunId&&meterFullAutoCalRunId&&staleRunId!==meterFullAutoCalRunId) return false;
+  return true;
+ }
  if(status&&status.full_workflow&&!meterFullAutoCalCanDriveStatus(status)) return false;
  if(status&&status.full_workflow&&!meterFullAutoCalStatusMatchesRun(status)) return false;
  if(!(status&&status.full_workflow&&meterFullAutoCalStatusPhase(status)===phase)) return false;
@@ -9432,7 +9440,11 @@ function meterDvAutoCalForceTargetGamma(value){
 // stage (meterFullAutoCalStart3d); Dolby Vision has no 3D LUT, so it moves
 // into the panel-profile-upload stage instead (meterFullAutoCalStageOrder).
 async function meterFullAutoCalAdvancePastGreyscale(status){
- if(String((meterFullAutoCalConfig&&meterFullAutoCalConfig.signalMode)||'').toLowerCase()==='dv'){
+ // Fall back to the live signal mode when the wizard config is not stored
+ // yet, so a Dolby Vision run can never fall through to the 3D LUT stage.
+ const advanceSignalMode=String((meterFullAutoCalConfig&&meterFullAutoCalConfig.signalMode)
+  ||(typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
+ if(advanceSignalMode==='dv'){
   await meterDvAutoCalStartProfile(status);
  }else{
   await meterFullAutoCalStart3d(status);
@@ -10149,7 +10161,9 @@ async function meterPollAutoCal(options){
 	   return;
 	  }
 	  meterAutoCalLatestStatus=r;
-	  if(r.full_workflow&&!meterFullAutoCalStatusMatchesRun(r)) return;
+	  // While a Full Auto Cal is running, a status carrying another run id is a
+	  // leftover from an earlier run, whether or not it is flagged full_workflow.
+	  if((r.full_workflow||meterFullAutoCalRunning)&&!meterFullAutoCalStatusMatchesRun(r)) return;
 	  meterAutoCalSyncLgCalibrationMode(r);
 	  if(r.status==='complete'&&r.full_workflow&&meterFullAutoCalCompletionHandled(r)){
 	   if(meterAutoCalPolling){clearInterval(meterAutoCalPolling);meterAutoCalPolling=null;}
