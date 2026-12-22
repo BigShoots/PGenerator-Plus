@@ -10521,16 +10521,11 @@ async function meterStartAutoCal(options){
  return true;
 }
 
-// Step after the display type. SDR and HDR10 go on to the use-case (output
-// format) step. Dolby Vision's transport is pinned (8-bit RGB Full), so none
-// of the PC/TV/Console output choices apply and it goes straight on.
+// Step after the display type: the use-case step, which also holds the
+// calibration targets (white point). Dolby Vision's transport is pinned
+// (8-bit RGB Full), so it sees only the targets there.
 function meterAutoCalAfterDisplayType(){
  const mode=String(getVal('signal_mode')||'').toLowerCase();
- if(mode==='dv'){
-  window._meterAutoCalUseCaseChoice='keep';
-  meterAutoCalGammaTargetProceed();
-  return;
- }
  // Full Auto Cal asks the use case before its pre-cal report readings
  // (meterAutoCalAskUseCaseFirst), so the step is not repeated here.
  const answered=meterAutoCalUseCaseAnswered&&!!(meterAutoCalPendingConfig&&meterAutoCalPendingConfig.fullWorkflow);
@@ -10544,9 +10539,25 @@ function meterAutoCalAfterDisplayType(){
 function meterAutoCalShowUseCaseStep(mode){
  const hdrNote=document.getElementById('meterAutoCalUseCaseHdrNote');
  if(hdrNote) hdrNote.style.display=(mode==='hdr10')?'':'none';
+ // Dolby Vision keeps its pinned output format, so the PC/TV/Console choices
+ // are hidden and the step shows only the calibration targets.
+ const dvStep=(mode==='dv');
+ const useCaseBox=document.getElementById('meterAutoCalUseCaseBox');
+ if(useCaseBox){
+  useCaseBox.querySelectorAll('input[name="meterAutoCalUseCase"]').forEach(input=>{
+   const row=input.closest('label');
+   if(row) row.style.display=dvStep?'none':'flex';
+   if(dvStep) input.checked=(input.value==='keep');
+  });
+  const heading=useCaseBox.children[0];
+  const intro=useCaseBox.children[1];
+  if(heading&&!heading.dataset.defaultText) heading.dataset.defaultText=heading.textContent;
+  if(heading) heading.textContent=dvStep?'Calibration targets':heading.dataset.defaultText;
+  if(intro&&intro.id!=='meterAutoCalUseCaseTargets') intro.style.display=dvStep?'none':'';
+ }
  try{ meterAutoCalUseCaseWhitePointReset(); }catch(e){}
  meterAutoCalPhase='usecase';
- meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:'Choose how this display is normally used.'});
+ meterAutoCalSetOverlay(true,{phase:'usecase',current_name:'Display Use Case',message:(dvStep?'Choose the white point for this calibration.':'Choose how this display is normally used.')});
 }
 // The use case step sets the output format and the target white, and the
 // pre-cal report is measured and scored with both. Full Auto Cal therefore
@@ -10562,8 +10573,6 @@ async function meterAutoCalAskUseCaseFirst(){
  meterAutoCalEarlyUseCaseResolve(false);
  meterAutoCalUseCaseAnswered=false;
  const mode=String(getVal('signal_mode')||'').toLowerCase();
- // Dolby Vision has no use case step.
- if(mode==='dv') return true;
  meterAutoCalStopRequested=false;
  meterAutoCalShowUseCaseStep(mode);
  meterActionPending=true;
