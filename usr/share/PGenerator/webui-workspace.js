@@ -18630,8 +18630,10 @@ function meterCie3dD65Vector(referenceY){
  if(mode.indexOf('cie1976_')===0) return {a:0,b:0,c:100,reference:true};
  if(meterCieIsOpponentMode(mode)) return {a:0,b:0,c:0,reference:true};
  if(mode.indexOf('ciemb_')===0) return {a:d65.x*k,b:(1-d65.x)*k,c:d65.y*k,reference:true};
- const y=Math.max(1e-9,d65.y),z=Math.max(0,1-d65.x-d65.y);
- return {a:d65.x*k/y,b:z*k/y,c:k,reference:true};
+ // XYZ view: the marker follows the selected target white.
+ const white=(mode==='cie1931_2')?meterCieWhiteMarker():d65;
+ const y=Math.max(1e-9,white.y),z=Math.max(0,1-white.x-white.y);
+ return {a:white.x*k/y,b:z*k/y,c:k,reference:true,label:white.label||'D65'};
 }
 function meterCie3dBoundsForVectors(vectors){
  const vals=(vectors||[]).filter(v=>v&&[v.a,v.b,v.c].every(Number.isFinite));
@@ -19203,12 +19205,13 @@ function drawCIEChart3DLegacy(readings,opts){
   }});
  }
  // D65
- const d65c=meterCieChartCoordFromXy(0.3127,0.329,1);
+ const d65Marker=meterCieWhiteMarker();
+ const d65c=d65Marker.xy?meterCieChartCoordFromXy(d65Marker.xy.x,d65Marker.xy.y,1):meterCieChartCoordFromXy(0.3127,0.329,1);
  const d65=cie3dProject(d65c.x,d65c.y,0,layout);
  prims.push({z:d65.z, draw:()=>{
   ctx.fillStyle=pgThemeColor('--text-primary','#fff');ctx.beginPath();ctx.arc(d65.sx,d65.sy,3.2*markerScale,0,Math.PI*2);ctx.fill();
   ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';
-  ctx.fillText('D65',d65.sx+5,d65.sy+3);
+  ctx.fillText((typeof d65Marker!=='undefined'&&d65Marker.label)||(typeof d65Vector!=='undefined'&&d65Vector.label)||'D65',d65.sx+5,d65.sy+3);
  }});
  // Axes: origin at (0,0,0) → x, y(chroma), Y
  const o=cie3dProject(0,0,0,layout);
@@ -19491,7 +19494,7 @@ function drawCIEChart3D(readings,opts){
   ctx.fillStyle=pgThemeColor('--text-primary','#fff');
   ctx.beginPath();ctx.arc(d65.sx,d65.sy,3.2,0,Math.PI*2);ctx.fill();
   ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';
-  ctx.fillText('D65',d65.sx+5,d65.sy+3);
+  ctx.fillText((typeof d65Marker!=='undefined'&&d65Marker.label)||(typeof d65Vector!=='undefined'&&d65Vector.label)||'D65',d65.sx+5,d65.sy+3);
  }});
 
  const o=cie3dProject(bounds.aMin,bounds.bMin,bounds.cMin,layout);
@@ -19832,9 +19835,9 @@ function drawCIEChart(readings){
   try{ meterStrokeMeasuredGamut(ctx,toX,toY,readings); }catch(e){}
  }
  // D65 white point
- const d65=meterCieD65Coord();
+ const d65=meterCieWhiteMarker();
  ctx.fillStyle=pgThemeColor('--text-primary','#fff');ctx.beginPath();ctx.arc(toX(d65.x),toY(d65.y),3.2,0,Math.PI*2);ctx.fill();
- ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText('D65',toX(d65.x)+5,toY(d65.y)+3);
+ ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText(d65.label,toX(d65.x)+5,toY(d65.y)+3);
  // Gamut / legend at plot top-right (zoom inset draws below these lines).
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
  ctx.fillText(targetGamutAvailable?gamut.label:'Native observer measurements',pad.l+w-2,pad.t+10);
@@ -20195,9 +20198,9 @@ function drawCIEChartPreset(steps){
   try{ meterStrokeMeasuredGamut(ctx,toX,toY,steps||readings||[]); }catch(e){}
  }
  // D65
- const d65=meterCieD65Coord();
+ const d65=meterCieWhiteMarker();
  ctx.fillStyle=pgThemeColor('--text-primary','#fff');ctx.beginPath();ctx.arc(toX(d65.x),toY(d65.y),3.2,0,Math.PI*2);ctx.fill();
- ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText('D65',toX(d65.x)+5,toY(d65.y)+3);
+ ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText(d65.label,toX(d65.x)+5,toY(d65.y)+3);
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
  ctx.fillText(targetGamutAvailable?gamut.label:'Native observer measurements',pad.l+w-2,pad.t+10);
  if(!meterCieTargetsAvailable()){

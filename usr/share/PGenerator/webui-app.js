@@ -11693,6 +11693,25 @@ function meterCieD65Coord(){
  const p=CIE_D65_COORDS[mode]||CIE_D65_COORDS.cie1931_2;
  return {x:p[0],y:p[1],Y:1,reference:true};
 }
+// The white marker on the chromaticity charts. With a target white other than
+// D65 selected it sits on that white and carries its name. A target white is
+// a CIE 1931 xy, so it is only placed on the CIE 1931 and CIE 1976 2 degree
+// charts; the other observers keep D65, which is defined for each of them.
+function meterCieWhiteMarker(){
+ const mode=meterChromaticityChartMode();
+ const d65={...meterCieD65Coord(),label:'D65',xy:null};
+ if(mode!=='cie1931_2'&&mode!=='cie1976_2') return d65;
+ if(typeof meterTargetWhitePointEnabled!=='function'||!meterTargetWhitePointEnabled()) return d65;
+ const wp=meterTargetWhitePoint();
+ if(!wp||!(wp.x>0)||!(wp.y>0)||(Math.abs(wp.x-0.3127)<5e-5&&Math.abs(wp.y-0.3290)<5e-5)) return d65;
+ const names={d93:'D93',d60:'D60',d50:'D50',awp:'AWP',measured:'Measured white',manual:'Target white'};
+ let x=wp.x,y=wp.y;
+ if(mode==='cie1976_2'){
+  const d=-2*wp.x+12*wp.y+3;
+  x=4*wp.x/d;y=9*wp.y/d;
+ }
+ return {x,y,Y:1,reference:true,label:names[meterWhitePointMode()]||'Target white',xy:{x:wp.x,y:wp.y}};
+}
 function meterCieTargetsAvailable(){
  return true;
 }

@@ -1179,6 +1179,14 @@ sub _three_d_payload {
         lg_autocal_hdr20_postcal_shadow_enable => $cal->{shadow_fix} ? 1 : 0,
         low_light => ref($item->{low_light}) eq 'HASH' ? $item->{low_light} : {},
     };
+    # The 3D LUT is built around the same white the greyscale stage aimed at.
+    my $white = $cal->{target_white} || $item->{target_white};
+    if (ref($white) eq 'HASH' && ($white->{x} || 0) > 0 && ($white->{y} || 0) > 0
+        && (abs($white->{x} - 0.3127) > 0.00005 || abs($white->{y} - 0.3290) > 0.00005)) {
+        $body->{custom_d65_enabled} = JSON::PP::true;
+        $body->{target_white_x} = 0 + $white->{x};
+        $body->{target_white_y} = 0 + $white->{y};
+    }
     if ($signal eq 'hdr10') {
         $body->{upload_command} = 'BT2020_3D_LUT_DATA';
         $body->{get_command} = 'GET_3D_LUT_DATA';

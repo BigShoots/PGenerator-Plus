@@ -770,6 +770,32 @@ function pgAutomationUpdateReadingsHint(){
  const hint=pgAutomationEl('ReadingsHint');
  if(hint)hint.style.display=pgAutomationChecked('Pre')||pgAutomationChecked('Post')?'none':'';
 }
+// White point presets for an item. The item stores only x and y; the list is
+// a quick way to fill them, and it shows which preset the values match.
+const PG_AUTOMATION_WHITE_PRESETS={d65:[.3127,.3290],d93:[.2831,.2971],d60:[.3217,.3377],d50:[.3457,.3585]};
+function pgAutomationWhitePresetSync(){
+ const sel=pgAutomationEl('WhitePreset');
+ if(!sel)return;
+ const x=parseFloat(pgAutomationEl('WhiteX')?.value||''),y=parseFloat(pgAutomationEl('WhiteY')?.value||'');
+ const match=Object.keys(PG_AUTOMATION_WHITE_PRESETS).find(k=>Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][0]-x)<5e-5&&Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][1]-y)<5e-5);
+ sel.value=match||'custom';
+}
+function pgAutomationWhitePresetChanged(){
+ const sel=pgAutomationEl('WhitePreset');
+ if(!sel)return;
+ let xy=PG_AUTOMATION_WHITE_PRESETS[sel.value]||null;
+ if(sel.value==='page'){
+  // The white point selected on the Calibration page (an alternative,
+  // measured or custom white), copied into this item as x and y.
+  const wp=(typeof meterTargetWhitePoint==='function')?meterTargetWhitePoint():null;
+  xy=(wp&&wp.x>0&&wp.y>0)?[wp.x,wp.y]:PG_AUTOMATION_WHITE_PRESETS.d65;
+ }
+ if(xy){
+  pgAutomationEl('WhiteX').value=Number(xy[0]).toFixed(4);
+  pgAutomationEl('WhiteY').value=Number(xy[1]).toFixed(4);
+ }
+ if(sel.value==='page')pgAutomationWhitePresetSync();
+}
 function pgAutomationNumber(id,fallback,min,max){
  const value=Number(pgAutomationValue(id,fallback));
  if(!Number.isFinite(value)||value<min||value>max)throw new Error((pgAutomationEl(id)?.labels?.[0]?.textContent||id)+' must be between '+min+' and '+max+'.');
@@ -865,7 +891,7 @@ function pgAutomationFillRecipe(recipe){
  set('Gamma',recipe.target_gamma||cal.target_gamma||(recipe.signal_format==='sdr'?'bt1886':recipe.signal_format==='hlg'?'hlg':'st2084'));
  set('Gamut',recipe.target_gamut||cal.target_gamut||(recipe.signal_format==='sdr'?'bt709':'p3d65'));
  set('Delta',cal.target_delta_e??recipe.target_delta_e??.5);set('Formula',cal.delta_e_formula||recipe.delta_e_formula||'deitp');
- set('WhiteX',cal.target_white?.x??recipe.target_white?.x??.3127);set('WhiteY',cal.target_white?.y??recipe.target_white?.y??.329);
+ set('WhiteX',cal.target_white?.x??recipe.target_white?.x??.3127);set('WhiteY',cal.target_white?.y??recipe.target_white?.y??.329);pgAutomationWhitePresetSync();
  const source=cal.profile_source||(cal.method==='hybrid'?'hybrid'+(cal.lattice_size||5):cal.method)||'hybrid3';
  set('Method',recipe.signal_format==='hdr10'?'matrix':source);set('LatticeSize',cal.lattice_size||5);set('CubeSize',cal.solve_cube_size||17);
  check('Residuals',cal.lattice_residuals??true);check('DarkDetail',cal.dark_detail);check('ShadowFix',cal.shadow_fix);
