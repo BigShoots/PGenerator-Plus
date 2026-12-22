@@ -150,6 +150,12 @@ static YCbCr RGB2YCbCr(RGB rgb, int bits, int colorimetry, int rgb_quant_range) 
 	int Cb = std::round(((-k.Kr/d) * R - (k.Kg/d) * G + ((d/2)/d) * B)*scalar1/scalar2 + offset); // Chrominance Blue
 	int Cr = std::round((((e/2)/e) * R - (k.Kg/e) * G - (k.Kb/e) * B)*scalar1/scalar2 + offset); // Chrominance Red
 
+	// Keep each code inside the draw depth. A saturated full-range primary can
+	// round to one past the maximum, and the framebuffer would wrap it to 0.
+	int code_max = (1 << bits) - 1;
+	Y = Y < 0 ? 0 : (Y > code_max ? code_max : Y);
+	Cb = Cb < 0 ? 0 : (Cb > code_max ? code_max : Cb);
+	Cr = Cr < 0 ? 0 : (Cr > code_max ? code_max : Cr);
 	return YCbCr(Y, Cb, Cr);
 }
 

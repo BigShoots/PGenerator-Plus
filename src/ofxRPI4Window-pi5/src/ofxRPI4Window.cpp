@@ -2596,6 +2596,9 @@ void ofxRPI4Window::HDRWindowSetup()
 			}
 		}
 
+		// hdr_primaries comes from the conf and indexes DisplayChromacityList.
+		// Anything outside the table falls back to P3-D65.
+		if (hdr_primaries < 0 || hdr_primaries >= (int)(sizeof(DisplayChromacityList)/sizeof(DisplayChromacityList[0]))) hdr_primaries = 2;
 #if 1
 		eglSurfaceAttrib(display, surface, SurfaceAttribs[0],EGLint(DisplayChromacityList[hdr_primaries].RedX * EGL_METADATA_SCALING_EXT));
 		eglSurfaceAttrib(display, surface, SurfaceAttribs[1],EGLint(DisplayChromacityList[hdr_primaries].RedY * EGL_METADATA_SCALING_EXT));
@@ -4032,6 +4035,8 @@ void ofxRPI4Window::SetActivePlane(uint32_t plane_id, ofRectangle currentWindowR
 }
 void ofxRPI4Window::updateHDR_Infoframe(hdmi_eotf eotf, int idx)
 {
+	// idx indexes DisplayChromacityList; out of range falls back to P3-D65.
+	if (idx < 0 || idx >= (int)(sizeof(DisplayChromacityList)/sizeof(DisplayChromacityList[0]))) idx = 2;
 	bool ok;
 	uint64_t blob_id = 0;
 	ofLog() << "DRM: Setting HDR infoframe";
