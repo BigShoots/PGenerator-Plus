@@ -11,7 +11,7 @@
       { "logical_control": "hdr_dynamic_tone_mapping", "wire_key": "hdrDynamicToneMapping", "value": "off", "essential": false, "when_available": true }
     ],
     "panel_light_policy": "calibration_target_dependent",
-    "evidence_limit": "The exact values are documented for the 2023 and 2024 workflows. On other supported model years this is a PGenerator reference recipe, not a claim about firmware defaults or route support.",
+    "evidence_limit": "The exact values are documented for the 2023 and 2024 workflows. On other supported model years this is a PGenerator reference recipe, not a claim about firmware defaults or route support. The 2026 sets default to SDR contrast 95. Keep 85 there too: measured on a 2026 C6, 95 clips 105% and 109% to the same level and the 1D LUT calibration fails near white.",
     "evidence": [
       { "source_id": "calibration-software-lg-2023-guide", "strength": "official", "scope": "2023 reference preparation values; operation support must still be resolved for the connected TV." },
       { "source_id": "calibration-software-lg-2024-guide", "strength": "official", "scope": "2024 reference preparation values; operation support must still be resolved for the connected TV." }

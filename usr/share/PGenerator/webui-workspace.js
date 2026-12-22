@@ -6159,6 +6159,7 @@ async function meterAutoCalResetDdc(){
  // deltas are applied in BT.709 code space. Mirrors the HDR path's
  // meterAutoCalHdrCalmanReset; non-fatal if the TV rejects any step.
  sdrCalmanReset=await meterAutoCalSdrCalmanReset(pictureMode);
+ await meterAutoCalApplySdrLevels(pictureMode);
  }
  response.picture_mode_reset=pictureModeReset;
  const pictureModeProbe=pictureModeReset||hdrCalmanReset;
@@ -6279,6 +6280,54 @@ async function meterAutoCalSdrCalmanReset(pictureMode){
   if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
  }
  throw new Error(lastMessage||'Unable to run the LG SDR calibration reset.');
+}
+
+// Auto Cal needs SDR contrast 85 and brightness 50. The resets above only send
+// them over the calibration channel, and a 2026 C6 went on measuring at its own
+// default contrast of 95. There 105% and 109% clip to the same level, so the
+// 105% point is cut again and again without effect and takes 95-99% down with
+// it. Write both as picture settings too, as automation does, and check them.
+async function meterAutoCalApplySdrLevels(pictureMode){
+ const want={contrast:85,brightness:50};
+ const seenFrom=picture=>{
+  const seen={};
+  Object.keys(want).forEach(key=>{
+   const raw=picture?picture[key]:null;
+   if(raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw))) seen[key]=Number(raw);
+  });
+  return seen;
+ };
+ let seen={};
+ for(let attempt=1;attempt<=3;attempt++){
+  meterAutoCalSetOverlay(true,{current_name:'Setting LG picture levels...',message:'Setting contrast '+want.contrast+' and brightness '+want.brightness+(attempt>1?' (retry '+attempt+'/3)':'')});
+  let response=null;
+  try{
+   response=await fetchJSON('/api/lg/picture-settings/set',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({settings:want,picture_mode:pictureMode,signal_mode:'sdr',helper_timeout:90,readback_keys:['pictureMode','contrast','brightness']}),
+    _quiet:true,
+    _timeoutMs:100000
+   });
+  }catch(e){response=null;}
+  if(meterAutoCalLgCalibrationRefused(response)) throw meterAutoCalLgCalibrationRefusalError(response,'Unable to set LG picture levels.');
+  seen=seenFrom(response&&response.picture_settings);
+  if(!Object.keys(seen).length){
+   try{seen=seenFrom(await meterAutoCalLoadClipControls());}catch(e){seen={};}
+  }
+  if(Object.keys(want).every(key=>seen[key]===want[key])) return seen;
+  // Accepted, but this TV does not report the values: nothing more to check.
+  if(response&&response.status==='ok'&&!Object.keys(seen).some(key=>seen[key]!==want[key])) break;
+  if(attempt<3) await new Promise(resolve=>setTimeout(resolve,1200*attempt));
+ }
+ const wrong=Object.keys(want).filter(key=>key in seen&&seen[key]!==want[key]);
+ if(wrong.length){
+  throw new Error('The TV reports '+wrong.map(key=>key+' '+seen[key]+' instead of '+want[key]).join(' and ')
+   +'. Auto Cal cannot calibrate near white like this. Set '+wrong.map(key=>key+' to '+want[key]).join(' and ')+' in the TV picture menu, then retry');
+ }
+ meterAutoCalResetNotice=(meterAutoCalResetNotice?meterAutoCalResetNotice+' ':'')
+  +'Contrast and brightness could not be read back from this TV. Check that contrast is 85 and brightness is 50.';
+ return seen;
 }
 
 async function meterAutoCalReset3dLutBaseline(){
