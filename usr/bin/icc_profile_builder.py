@@ -529,7 +529,8 @@ def mhc2_exact_white_start(entries):
         253.0 * (entries - 1) / 255.0))))
 
 
-def vcgt_from_mhc2(matrix, adjustment_luts, wire, entries=VCGT_ENTRIES):
+def vcgt_from_mhc2(matrix, adjustment_luts, wire, entries=VCGT_ENTRIES,
+                   profile_type="windows-hdr"):
     """Reproduce MHC2's neutral-axis behaviour as a vcgt table.
 
     vcgt is only ever used for the grey axis, and on that axis MHC2's 3x3
@@ -538,15 +539,25 @@ def vcgt_from_mhc2(matrix, adjustment_luts, wire, entries=VCGT_ENTRIES):
     MHC2's own neutral output therefore gives a vcgt that matches it exactly
     where it is used, so the fallback path and the preferred path agree
     instead of the fallback approximating with per-channel scaling.
+
+    The table is indexed by the wire signal, so it has to be decoded and
+    re-encoded with the transfer the MHC2 curves were built for: PQ for HDR,
+    sRGB for SDR. Decoding an SDR signal as PQ puts the neutral gain in the
+    wrong place on the curve and leaves most of a white error uncorrected.
     """
     inverse_wire = mat_inv(wire)
+    sdr = profile_type == "windows-sdr"
     curves = [[], [], []]
     for index in range(entries):
         position = index / float(entries - 1)
-        linear = [pq_to_nits(position) / 10000.0] * 3
+        linear = [srgb_to_linear(position) if sdr
+                  else pq_to_nits(position) / 10000.0] * 3
         target = mat_vec_mul(inverse_wire, mat_vec_mul(matrix, mat_vec_mul(wire, linear)))
         for channel in range(3):
-            encoded = nits_to_pq(max(0.0, target[channel]) * 10000.0)
+            if sdr:
+                encoded = linear_to_srgb(max(0.0, min(1.0, target[channel])))
+            else:
+                encoded = nits_to_pq(max(0.0, target[channel]) * 10000.0)
             if adjustment_luts:
                 table = adjustment_luts[channel]
                 spot = max(0.0, min(1.0, encoded)) * (len(table) - 1)
@@ -6582,7 +6593,8 @@ def build(payload, output_dir):
         hdr_neutral_headroom=(
             profile_type == "windows-hdr" and calibration_mode != "none"
             and PROFILE_MODELS[profile_model]["family"] != "clut"))
-    calibration = vcgt_from_mhc2(matrix, adjustment_luts, mhc2_wire_matrix(mhc2_type))
+    calibration = vcgt_from_mhc2(matrix, adjustment_luts, mhc2_wire_matrix(mhc2_type),
+                                 profile_type=mhc2_type)
     calibration_degenerate = False
     # A calibration is a trim: below the display's knee it must track the
     # wire near-identically (the dense MSI sets stay within ~1%). Sparse
@@ -6684,7 +6696,8 @@ def build(payload, output_dir):
             adjustment_luts_override=raw_adjustment_luts,
             hdr_neutral_headroom=has_active_mhc2_measurements)
         raw_calibration = vcgt_from_mhc2(
-            raw_matrix, raw_adjustment_luts, mhc2_wire_matrix(mhc2_type))
+            raw_matrix, raw_adjustment_luts, mhc2_wire_matrix(mhc2_type),
+            profile_type=mhc2_type)
         if mhc2_profile_rows is profile_rows:
             mhc2 = raw_mhc2
             matrix = raw_matrix
@@ -6882,7 +6895,8 @@ def build(payload, output_dir):
                     # S-curve. A calibration is a trim, never a 25% peak cut.
                     if win_peak >= 0.75 * white["xyz"][1]:
                         modeled_calibration = vcgt_from_mhc2(
-                            win_matrix, win_luts, mhc2_wire_matrix(mhc2_type))
+                            win_matrix, win_luts, mhc2_wire_matrix(mhc2_type),
+                            profile_type=mhc2_type)
             elif (not keeps_mhc2 and applied_calibration is None
                   and experiment.get("calibration_source") == "mhc2"):
                 # The MHC2-equivalent curves as the live stages apply them,
