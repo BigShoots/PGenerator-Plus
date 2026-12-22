@@ -762,6 +762,8 @@ function lgPopulatePictureModeSelect(current){
  }
  lgPictureModeSignalMode=configured;
  select.disabled=lgPictureModePending||!lgStatusConnected(state);
+ // The Full Auto Cal wizard draws its own list from the same state.
+ try{ if(typeof meterFullAutoCalPictureModeUnlock==='function') meterFullAutoCalPictureModeUnlock(); }catch(e){}
 }
 
 function lgSelectedPairingMode(){

@@ -8373,6 +8373,7 @@ function meterFullAutoCalPictureModeSyncUi(){
 // Full Auto Cal target and the card can never disagree. lgSetPictureMode()
 // switches a 2022+ set (verified by readback) and, on an older set, records
 // the target and tells the operator to change the TV with the remote.
+let meterFullAutoCalPictureModeChanging=false;
 async function meterFullAutoCalPictureModeChanged(){
  const select=document.getElementById('meterFullAutoCalPictureMode');
  const card=document.getElementById('lgPictureMode');
@@ -8383,12 +8384,26 @@ async function meterFullAutoCalPictureModeChanged(){
   card.value=value;
  }
  select.disabled=true;
+ meterFullAutoCalPictureModeChanging=true;
  meterFullAutoCalPictureModeSyncUi();
  try{ await lgSetPictureMode(); }
  finally{
+  meterFullAutoCalPictureModeChanging=false;
   select.disabled=false;
   meterFullAutoCalPictureModeRender();
  }
+}
+
+// A picture-mode read (the page polls one about every 30 s) locks the list
+// while it runs. A wizard opened during that read drew its list locked and
+// nothing drew it again, so it stayed on "Select mode". Redraw it once the
+// read ends. Only a locked list is redrawn: a redraw clears the confirm box.
+function meterFullAutoCalPictureModeUnlock(){
+ const opts=meterFullAutoCalConfirmOptions||{};
+ if(!opts.showPictureModeChoice||meterFullAutoCalPictureModeChanging) return;
+ if(typeof lgPictureModePending!=='undefined'&&lgPictureModePending) return;
+ const select=document.getElementById('meterFullAutoCalPictureMode');
+ if(select&&select.disabled) meterFullAutoCalPictureModeRender();
 }
 
 function meterFullAutoCalResolveConfirm(accepted){
