@@ -1718,6 +1718,11 @@ sub webui_handle_request (@) {
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$json";
     }
      elsif($method eq "POST") {
+      # Leaving the Relative DV map mode ends a full-range calibration pass:
+      # put legal black back before the change (and any renderer restart)
+      # so code 0 is not carried into Absolute-mode verification.
+      &webui_dv_cal_black_restore("output change")
+       if($body=~/"dv_map_mode"\s*:\s*"?[01]"?\s*[,}]/ || $body=~/"signal_mode"\s*:\s*"(?!dv")/);
       # Apply config changes
       my ($result,$need_restart,$restart_id)=&webui_apply_config($body);
       my $len=length($result);
@@ -3548,6 +3553,34 @@ sub webui_meter_series_stop_cleanup (@) {
  unlink(@paths) if(@paths);
 }
 
+# Dolby Vision calibration patch range (issue #87). A Relative-mode DV
+# calibration stage running with the range resolved to full sends
+# "dv_black_code":0 with each patch and read, so the surround around a windowed
+# patch and every black it shows is code 0 instead of the legal 256. Nothing is
+# stored between requests: a request without the field draws legal black.
+# Only standard DV honours it, and only for a pattern the caller named itself
+# (a stale patch turned into idle by the stop guard stays legal).
+sub webui_pattern_dv_full_black (@) {
+ my ($body,$signal_mode)=@_;
+ return 0 if(lc($signal_mode||"") ne "dv" || !defined($body));
+ return ($body=~/"dv_black_code"\s*:\s*"?0"?\s*[,}]/) ? 1 : 0;
+}
+
+# The last pattern this server installed used full-range black. A stop or
+# cancel puts legal black back while that pattern is still the one on screen.
+our $_webui_dv_full_black_sig :shared = "";
+
+sub webui_dv_cal_black_restore (@) {
+ my ($reason)=@_;
+ my $sig=$_webui_dv_full_black_sig;
+ return 0 if($sig eq "");
+ $_webui_dv_full_black_sig="";
+ return 0 if(&webui_pattern_file_signature() ne $sig);
+ &log("WebUI: restoring legal Dolby Vision black after full-range calibration (".($reason||"stop").")");
+ &webui_pattern('{"name":"stop"}');
+ return 1;
+}
+
 sub webui_pattern_stop_guard_set (@) {
  my ($reason)=@_;
  $reason="" if(!defined($reason));
@@ -4337,6 +4370,9 @@ sub webui_meter_read (@) {
 			 my $cmd_low_light_mode=$avg_mode;
 			 my $cmd_continuous=$is_continuous ? "1" : "0";
 			 $read_command.=" $cmd_signal_range $cmd_transport_signal_range $cmd_request_id $patch_input_max $cmd_read_timeout $cmd_low_light_mode $cmd_continuous $average_sample_count ".($correction_lut ne "" ? $correction_lut : "-") if(!$calibrate_only);
+			 # Full-range DV calibration stage: the session draws this read's
+			 # patch with code 0 black around it. Absent for every other read.
+			 $read_command.=" 0" if(!$calibrate_only && &webui_pattern_dv_full_black($body,$signal_mode));
 		 $read_command.="\n";
  if(!&webui_meter_session_send_command($read_command)) {
   &log("WebUI: meter session command send failed, restarting daemon");
@@ -5298,12 +5334,16 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  # 10-bit codes whenever the Pi output configuration changed.
  $_chroma_max_bpc=10 if($pattern_provider eq "companion" && $signal_mode eq "hdr10");
  my $dv_series=($signal_mode eq "dv") ? 1 : 0;
+ # Manual Dolby Vision work uses the same patch range setting as Auto Cal:
+ # full 0..4095 only while the generator signals Relative map mode and the
+ # setting resolves to full (auto: a 2026 LG). Legal otherwise, as before.
+ my $dv_manual_full=$dv_series ? &webui_dv_cal_patch_range_manual_full($body,$dv_map_mode,"series") : 0;
  my $chroma_signal_code_policy=&webui_signal_code_policy(
   $signal_mode,$chroma_patch_limited,{
    max_bpc=>$_chroma_max_bpc,
    dv_series=>$dv_series,
    dv_series_code_bits=>12,
-   dv_series_full_range=>0,
+   dv_series_full_range=>$dv_manual_full,
    dv_interface=>$dv_interface,
   });
  my $chroma_range=signal_code_nominal_range($chroma_signal_code_policy);
@@ -5319,7 +5359,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  my $dv_greyscale_tunnel_codes=($dv_series && $type eq "greyscale") ? 1 : 0;
  my $dv_series_code_bits=$dv_series ? 12 : 8;
  my $dv_series_code_max=$dv_series ? 4095 : 255;
- my $dv_series_full_range=0;
+ my $dv_series_full_range=$dv_manual_full;
  my $dv_series_code_min=$dv_series ? 256 : 0;
  my $dv_series_code_span=$dv_series ? 3504 : 255;
  my $dv_series_code_limit=$dv_series_code_min + $dv_series_code_span;
@@ -6684,6 +6724,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
    dv_series => (($signal_mode eq "dv") ? 1 : 0),
    dv_series_code_bits => (($signal_mode eq "dv") ? 12 : 8),
   );
+  $series_opts{"dv_series_full_range"}=1 if($dv_manual_full);
   ($insert_patch_code,$insert_patch_input_max)=&webui_grey_code_for_stimulus($patch_insert_patch_level,$signal_mode,$target_gamma,$greyscale_patch_limited,\%series_opts) if($patch_insert_patch_enabled);
   ($insert_time_code,$insert_time_input_max)=&webui_grey_code_for_stimulus($patch_insert_time_level,$signal_mode,$target_gamma,$greyscale_patch_limited,\%series_opts) if($patch_insert_time_enabled);
  }
@@ -6699,6 +6740,9 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  # prefix, and no shell ever re-splits the arguments, so request-derived
  # values cannot reassemble into command syntax.
  my @series_argv=("sudo","--","/bin/bash","/usr/bin/meter_series.sh",$series_id,$display_type,$delay_ms,$patch_size,$steps_file,$_meter_series_file,$ccss_file,$patch_insert,$refresh_rate,$disable_aio,$signal_mode,$max_luma,$dv_map_mode,$measurement_meter_port,$ready_file,$require_device_ready,$pattern_signal_range,$transport_signal_range,$pattern_delay_ms,$patch_insert_patch_enabled,$patch_insert_patch_every,$patch_insert_patch_duration_ms,$patch_insert_patch_level,$patch_insert_time_enabled,$patch_insert_time_frequency_ms,$patch_insert_time_duration_ms,$patch_insert_time_level,$low_light_mode,"${insert_patch_code}:${insert_patch_input_max}","${insert_time_code}:${insert_time_input_max}",$series_color_format,$measurement_meter_usb_id,$observer,$pattern_provider,$min_luma,$max_cll,$max_fall,$low_light_trigger,$low_light_requested_sample_count,$correction_lut);
+	 # Full-range DV series: arg 41 makes the patch surround and insertion
+	 # black code 0. Legal series keep exactly the argument list they had.
+	 push @series_argv,"0" if($dv_manual_full);
 	 open(my $debug_log,">>/tmp/webui_series_debug.log");
 	 print $debug_log "[".scalar(localtime())."] Launching series: type=$type series_id=$series_id\n";
 	 if($type eq "greyscale" && $points==26 && $lg_autocal_26) {
@@ -8490,6 +8534,8 @@ sub webui_meter_stop (@) {
   my @stale=glob("/tmp/spotread_series_* /tmp/spotread_cmd_* /tmp/spotread_session_*");
   unlink(@stale) if @stale;
  }
+ # A cancelled full-range DV calibration stage must not leave code 0 black up.
+ &webui_dv_cal_black_restore("meter stop");
  return '{"status":"ok","message":"Measurement stopped"}';
 }
 
@@ -8981,6 +9027,23 @@ sub webui_dv_cal_patch_range_resolve (@) {
   $info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
  }
  return PGDvCalPatchRange::resolve($setting,$info);
+}
+
+# Manual Dolby Vision work (series started from the Calibration page) uses the
+# same setting. There is no Auto Cal stage, so the DV map mode the generator
+# is signalling decides: full only in Relative (2) with the setting resolved
+# to full. Absolute and Perceptual stay legal, as does everything on auto
+# with a TV that is not a 2026 LG.
+sub webui_dv_cal_patch_range_manual_full (@) {
+ my ($body,$map_mode,$what)=@_;
+ my %config;
+ $config{"dv_cal_patch_range_setting"}=lc($1)
+  if(defined($body) && $body=~/"dv_cal_patch_range_setting"\s*:\s*"(auto|legal|full)"/i);
+ my $resolved=&webui_dv_cal_patch_range_resolve(\%config);
+ my $full=PGDvCalPatchRange::full_range_for_map_mode($resolved,$map_mode);
+ &log("WebUI: ".($what||"manual")." ".PGDvCalPatchRange::log_line($resolved)
+  .($full ? ", Relative map mode" : (($resolved->{"range"}||"") eq "full" ? ", legal because the map mode is not Relative" : "")));
+ return $full ? 1 : 0;
 }
 
 # Apply the resolved range to a Relative-mode DV calibration worker request:
@@ -14279,12 +14342,14 @@ sub webui_meter_stabilization_active (@) {
 }
 
 sub webui_meter_stabilization_code (@) {
- my ($stimulus,$signal_mode,$signal_range,$max_bpc)=@_;
+ my ($stimulus,$signal_mode,$signal_range,$max_bpc,$dv_full_range)=@_;
  my %opts=(
   max_bpc => (defined($max_bpc) ? $max_bpc : ""),
   dv_series => (lc($signal_mode||"") eq "dv" ? 1 : 0),
   dv_series_code_bits => (lc($signal_mode||"") eq "dv" ? 12 : 8),
  );
+ # A full-range Dolby Vision calibration stage maps the stimulus over 0..4095.
+ $opts{dv_series_full_range}=1 if($dv_full_range && lc($signal_mode||"") eq "dv");
  return &webui_grey_code_for_stimulus($stimulus,$signal_mode,"",$signal_range,\%opts);
 }
 
@@ -15637,6 +15702,7 @@ sub webui_pattern (@) {
  my ($name)=$body=~/"name"\s*:\s*"([^"]+)"/;
  return '{"status":"error","message":"Missing pattern name"}' if(!$name);
  $name=~s/[^a-zA-Z0-9_ -]//g;
+ my $requested_name=$name;
  my $idle_only=$body=~/"only_if_idle"\s*:\s*true/i;
  my $unowned_only=$body=~/"only_if_unowned"\s*:\s*true/i;
  my $idle_policy_request=$name eq "screensaver" || ($name eq "stop" && $idle_only);
@@ -15724,6 +15790,18 @@ my $diag_video=&webui_pattern_diag_video_path($name);
  my $magenta_rgb=($signal_mode eq "dv") ? "3760,256,3760" : &webui_pattern_scale_triplet(255,0,255,255,$pat_bits);
  my $yellow_rgb=($signal_mode eq "dv") ? "3760,3760,256" : &webui_pattern_scale_triplet(255,255,0,255,$pat_bits);
  my $gray50_rgb=($signal_mode eq "dv") ? "2008,2008,2008" : &webui_pattern_scale_triplet(128,128,128,255,$pat_bits);
+ # Full-range DV calibration stage (dv_black_code 0): black and the surround
+ # are code 0. Only for a pattern the caller asked for by name (a stop shown
+ # as the stabilisation patch counts), never for an idle request or a patch
+ # the stop guard turned into idle.
+ my $dv_full_black=(($name eq $requested_name || ($requested_name eq "stop" && $name eq "stabilization"))
+  && !$idle_policy_request && !$unowned_only
+  && $name=~/^(?:patch|stabilization|black|stop|window)$/)
+  ? &webui_pattern_dv_full_black($body,$signal_mode) : 0;
+ if($dv_full_black) {
+  $black_rgb="0,0,0";
+  $pattern_debug_extra.=" dv_black_code=0";
+ }
  if($diag_video ne "") {
   return '{"status":"error","message":"AVS HD 709 videos are available only in SDR"}' if($signal_mode ne "sdr");
   my $diag_quant_range=int($transport_signal_range || $pattern_signal_range || 2);
@@ -15845,7 +15923,7 @@ elsif($pat eq "" && $name eq "uploaded_diag_video") {
   my ($pr,$pg,$pb,$sz,$imax);
   if($name eq "stabilization") {
    ($pr,$imax)=&webui_meter_stabilization_code(
-    $stabilization_stimulus,$signal_mode,$pattern_signal_range,$pgenerator_conf{"max_bpc"}
+    $stabilization_stimulus,$signal_mode,$pattern_signal_range,$pgenerator_conf{"max_bpc"},$dv_full_black
    );
    $pg=$pr;
    $pb=$pr;
@@ -15895,7 +15973,7 @@ elsif($pat eq "" && $name eq "uploaded_diag_video") {
   if($sz >= 101 && $sz <= 998) {
    my $apl_pct=$sz - 100;
    $win_pct=10;
-   my $apl_signal_range=($signal_mode eq "dv") ? 1 : $signal_range;
+   my $apl_signal_range=($signal_mode eq "dv") ? ($dv_full_black ? 2 : 1) : $signal_range;
    $bg_rgb=&webui_pattern_apl_bg_triplet($pr,$pg,$pb,$target_bits,$win_pct,$apl_pct,$apl_signal_range,$black_rgb);
   }
   if($win_pct>=100) {
@@ -15986,6 +16064,9 @@ elsif($pat eq "" && $name eq "uploaded_diag_video") {
   &log("WebUI: failed to install pattern $name: $error");
   return '{"status":"error","message":"Could not install the pattern command"}';
  }
+ # Remember a full-range DV black on screen so a stop or cancel can restore
+ # legal black; any other pattern clears it.
+ $_webui_dv_full_black_sig=$dv_full_black ? &webui_pattern_file_signature() : "";
  $idle_card_image->unlink_on_destroy(0) if($idle_card_image);
  if(ref($idle_card_shown) eq "HASH") {
   # Renew even unchanging content after one complete movement sequence. Use

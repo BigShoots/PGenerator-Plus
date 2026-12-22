@@ -3733,6 +3733,7 @@ async function meterDisplayPatch(step,options){
 	 const wireStep=meterLiveWireStep(freshStep)||freshStep;
 	 const payload=meterMeasurementSignalContext({name:'patch',r:wireStep.r,g:wireStep.g,b:wireStep.b,size:psize,input_max:meterStepInputMax(wireStep),signal_range:signalRange||undefined,pattern_session:String(displayToken),correction_lut:meterCorrectionLutForRun()||undefined});
 	 if(options&&options.allowAfterStop) payload.allow_after_stop=true;
+	 if(typeof meterDvCalBlackFields==='function') meterDvCalBlackFields(payload);
 	 if(displayToken!==meterPatternDisplayToken) return;
 	 const endpoint=meterPatternEndpoint();
 	 const send=async()=>{
@@ -5106,7 +5107,10 @@ function meterStabilizationMeasurementOnlyEnabled(){
 
 function meterRestoreStabilizationAfterMeasurement(){
  if(!meterStabilizationMeasurementOnlyEnabled()) return Promise.resolve(null);
- return meterStopCalibrationPattern().catch(()=>null);
+ // Between reads of a full-range DV calibration pass the idle black and the
+ // stabilisation surround stay at code 0 (dv_black_code); otherwise legal.
+ const extra=(typeof meterDvCalBlackFields==='function')?meterDvCalBlackFields({}):{};
+ return meterStopCalibrationPattern(extra).catch(()=>null);
 }
 
 function meterStabilizationUiIdle(){
@@ -5164,11 +5168,12 @@ function meterClearDisplayPattern(){
   :null;
  try{ meterPatternDisplayQueue=meterPatternDisplayQueue.catch(()=>null).then(send); }catch(e){}
 }
-async function meterStopCalibrationPattern(){
+async function meterStopCalibrationPattern(extra){
  const displayToken=++meterPatternDisplayToken;
  const endpoint=meterPatternEndpoint();
+ const body=Object.assign({name:'stop'},(extra&&typeof extra==='object')?extra:{});
  const send=()=>displayToken===meterPatternDisplayToken
-  ?fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'stop'}),_quiet:true,_timeoutMs:5000})
+  ?fetchJSON(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),_quiet:true,_timeoutMs:5000})
   :null;
  meterPatternDisplayQueue=meterPatternDisplayQueue.catch(()=>null).then(send);
  return meterPatternDisplayQueue;
@@ -9317,6 +9322,8 @@ function meterDvAutoCalApplyMapMode(value){
   if(typeof config==='object'&&config) config.dv_map_mode=value;
   meterActiveSeriesDvMapMode=value;
   if(typeof meterSyncTargetGammaControl==='function') meterSyncTargetGammaControl();
+  // The DV patch range label says what Auto resolves to in this map mode.
+  try{ if(typeof meterDvCalPatchRangeRefreshLabels==='function') meterDvCalPatchRangeRefreshLabels(); }catch(e){}
   // This value was already persisted and applied by /api/config. Keep the
   // saved snapshot in step with that one field so the post-cal report does
   // not mistake our own Relative -> Absolute switch for an unapplied user
@@ -13356,6 +13363,11 @@ async function meterRunSeries(options){
 	  // the launch command is identical to no-handler at all).
 	  const _ll=meterLowLightReadState();
 	  if(_ll) _seriesBody.low_light=_ll;
+	  // Dolby Vision patch range for manual series: the server resolves it with
+	  // the same rule as Auto Cal (full only in Relative map mode).
+	  if(String(getVal('signal_mode')||'').toLowerCase()==='dv'&&typeof meterDvCalPatchRangeSetting==='function'){
+	   _seriesBody.dv_cal_patch_range_setting=meterDvCalPatchRangeSetting();
+	  }
 	  const r=await fetchJSON('/api/meter/series',{method:'POST',headers:{'Content-Type':'application/json'},
 		   body:JSON.stringify(_seriesBody),_timeoutMs:10000});
 	  if(!r||r.status!=='started'){

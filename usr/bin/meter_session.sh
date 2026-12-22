@@ -68,6 +68,8 @@ OBSERVER_FLAG=""
 [[ "$OBSERVER" != "1931_2" ]] && OBSERVER_FLAG="-Q $OBSERVER"
 PATTERN_PROVIDER="${13:-local}"
 [[ "$PATTERN_PROVIDER" == "companion" || "$PATTERN_PROVIDER" == "madtpg" ]] || PATTERN_PROVIDER="local"
+# Per-READ patch surround black for full-range Dolby Vision calibration.
+DV_BLACK_CODE=""
 
 # SpyderX supports its built-in display calibrations and device-specific CCMX
 # matrices. It does not expose CCSS spectral-sample or manual refresh-override
@@ -409,6 +411,11 @@ patch_request_body() {
  # Calibration-workspace correction LUT: the WebUI applies it to the patch.
  if [[ -n "${CORRECTION_LUT:-}" ]]; then
   payload="$payload,\"correction_lut\":\"$CORRECTION_LUT\""
+ fi
+ # Full-range Dolby Vision calibration stage: black around the patch is code 0.
+ # Set per READ only; every other patch keeps the legal black.
+ if [[ "${DV_BLACK_CODE:-}" == "0" ]]; then
+  payload="$payload,\"dv_black_code\":0"
  fi
  payload="$payload}"
  printf '%s' "$payload"
@@ -1153,6 +1160,8 @@ fi
 
 # --- Main command loop ---
 while read -t "$IDLE_TIMEOUT" -u 4 line; do
+ # A READ sets this for its own patch; no other command inherits it.
+ DV_BLACK_CODE=""
  case "$line" in
   CALIBRATE)
    # A cold session can be forced through calibration before its command loop
@@ -1167,10 +1176,10 @@ while read -t "$IDLE_TIMEOUT" -u 4 line; do
    ;;
   READ\ *)
 	    STARTUP_CALIBRATION_COMPLETED=0
-	    # Parse: READ R G B PSIZE IRE NAME [SETTLE_MS] [SIGNAL_MODE] [MAX_LUMA] [PATTERN_SIGNAL_RANGE] [TRANSPORT_SIGNAL_RANGE] [REQUEST_ID] [INPUT_MAX] [READ_TIMEOUT] [LOW_LIGHT_MODE] [CONTINUOUS] [REQUESTED_SAMPLE_COUNT] [CORRECTION_LUT]
+	    # Parse: READ R G B PSIZE IRE NAME [SETTLE_MS] [SIGNAL_MODE] [MAX_LUMA] [PATTERN_SIGNAL_RANGE] [TRANSPORT_SIGNAL_RANGE] [REQUEST_ID] [INPUT_MAX] [READ_TIMEOUT] [LOW_LIGHT_MODE] [CONTINUOUS] [REQUESTED_SAMPLE_COUNT] [CORRECTION_LUT] [DV_BLACK_CODE]
 	    # The final integer is the execution contract. LOW_LIGHT_MODE is retained
 	    # only for result telemetry and never changes or respawns spotread.
-	    read -r _ R G B PSIZE IRE NAME SETTLE_MS SIGNAL_MODE MAX_LUMA SIGNAL_RANGE TRANSPORT_SIGNAL_RANGE REQUEST_ID INPUT_MAX CMD_READ_TIMEOUT CMD_LOW_LIGHT_MODE CMD_CONTINUOUS CMD_REQUESTED_SAMPLE_COUNT CMD_CORRECTION_LUT <<< "$line"
+	    read -r _ R G B PSIZE IRE NAME SETTLE_MS SIGNAL_MODE MAX_LUMA SIGNAL_RANGE TRANSPORT_SIGNAL_RANGE REQUEST_ID INPUT_MAX CMD_READ_TIMEOUT CMD_LOW_LIGHT_MODE CMD_CONTINUOUS CMD_REQUESTED_SAMPLE_COUNT CMD_CORRECTION_LUT CMD_DV_BLACK_CODE <<< "$line"
    [[ -z "$PSIZE" ]] && PSIZE=10
    [[ -z "$IRE" ]] && IRE=0
    [[ -z "$NAME" ]] && NAME="manual"
@@ -1188,6 +1197,10 @@ while read -t "$IDLE_TIMEOUT" -u 4 line; do
 		     # Correction LUT for this read's patch ("-" = none).
 		     CORRECTION_LUT=""
 		     [[ "$CMD_CORRECTION_LUT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,118}$ ]] && CORRECTION_LUT="$CMD_CORRECTION_LUT"
+		     # Black code for this read's patch surround: "0" only while a
+		     # full-range Dolby Vision calibration stage runs, else legal.
+		     DV_BLACK_CODE=""
+		     [[ "$CMD_DV_BLACK_CODE" == "0" && "${SIGNAL_MODE,,}" == "dv" ]] && DV_BLACK_CODE=0
 		     [[ "$SIGNAL_RANGE" == "-" ]] && SIGNAL_RANGE=""
 		     [[ "$TRANSPORT_SIGNAL_RANGE" == "-" ]] && TRANSPORT_SIGNAL_RANGE=""
 		     [[ "$INPUT_MAX" == "-" ]] && INPUT_MAX=255

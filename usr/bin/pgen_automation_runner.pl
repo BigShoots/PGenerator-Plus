@@ -1007,6 +1007,19 @@ sub _dv_cal_patch_range_payload {
     return (dv_cal_patch_range_setting => $dv_range->{setting}, dv_cal_patch_range => $dv_range->{range});
 }
 
+# A full-range stage draws its blacks at code 0 (the workers send that with
+# each patch). When the stage ends, show the legal idle black again so code 0
+# is not left up for the Absolute-mode verification that follows. A Stop
+# leaves this to the stop cleanup, which ends on the idle pattern itself.
+sub _dv_cal_black_restore {
+    my ($dv_range, $stage) = @_;
+    return 0 if ref($dv_range) ne 'HASH' || !$dv_range->{full} || $STOP_REQUESTED;
+    my $pattern = _api('POST', '/api/pattern', {name => 'stop', signal_mode => 'dv'});
+    my $ok = ref($pattern) eq 'HASH' && ($pattern->{status} || '') eq 'ok' ? 1 : 0;
+    _log_action("DV calibration patch range: legal black restored after the $stage stage".($ok ? '' : ' (idle pattern not confirmed)'));
+    return $ok;
+}
+
 sub _grey_steps {
     my ($item, $dv_range) = @_;
     my $signal = _signal($item);
@@ -3234,6 +3247,7 @@ sub _calibration_greyscale_stage {
         return 0;
     }
     my $grey = _wait_worker('/api/meter/lg-autocal/status', 'greyscale AutoCal', $item);
+    _dv_cal_black_restore($dv_range, 'greyscale');
     my $copied = _copy_worker_files($item_number, 'grey', $grey);
     if ($STOP_REQUESTED) {
         _log('LG greyscale AutoCal worker retained for stop cleanup');
@@ -3283,6 +3297,7 @@ sub _calibration_volume_stage {
             return 0;
         }
         my $dv = _wait_worker('/api/lg/dv-profile/status', 'Dolby Vision profile', $item);
+        _dv_cal_black_restore($dv_range, 'DV config');
         my $copied = _copy_worker_files($item_number, 'dv', $dv);
         if ($STOP_REQUESTED) {
             _log('Dolby Vision profile worker retained for stop cleanup');

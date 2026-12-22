@@ -5347,7 +5347,7 @@ sub patch_payload_for_step {
 	 };
  $payload->{"signal_range"}=$pattern_range if($pattern_range ne "");
  $payload->{"transport_signal_range"}=$transport_range if($transport_range ne "");
- return $payload;
+ return dv_cal_black_fields($config,$payload);
 }
 
 # Pattern insertion state (module-level, persists across reads within a run).
@@ -5381,6 +5381,36 @@ sub dv_cal_full_range {
  my ($config)=@_;
  return 0 if(ref($config) ne "HASH" || lc($config->{"signal_mode"}||"") ne "dv");
  return (lc($config->{"dv_cal_patch_range"}||"legal") eq "full") ? 1 : 0;
+}
+
+# Full range also moves every black this stage shows to code 0: the surround
+# around a windowed patch, the insertion black and the settle black. The field
+# rides on each /api/pattern and /api/meter/read request, so nothing outlives
+# the stage; legal runs send exactly what they sent before.
+our $dv_cal_full_black_sent=0;
+sub dv_cal_black_fields {
+ my ($config,$payload)=@_;
+ return $payload if(ref($payload) ne "HASH" || !dv_cal_full_range($config));
+ $payload->{"dv_black_code"}=0;
+ $dv_cal_full_black_sent=1;
+ return $payload;
+}
+
+# When the stage ends (complete, error or stop) put legal black back so code 0
+# is not left on screen for the Absolute-mode verification or normal use.
+sub dv_cal_restore_legal_black {
+ my ($reason)=@_;
+ return 0 if(!$dv_cal_full_black_sent);
+ $dv_cal_full_black_sent=0;
+ my $result=eval { api_json("POST","/api/pattern",{ name=>"stop" },5) };
+ my $ok=(ref($result) eq "HASH" && ($result->{"status"}||"") ne "error") ? 1 : 0;
+ eval { log_line("DV calibration patch range: legal black restored after the stage (".($reason||"end").") ".($ok ? "ok" : "failed")); };
+ return $ok;
+}
+
+END {
+ local ($?,$@);
+ dv_cal_restore_legal_black("exit");
 }
 
 sub _patch_insert_resolve {
@@ -5467,6 +5497,7 @@ sub apply_pattern_insert_before_read {
  };
  $base_payload->{"signal_range"}=$pattern_range if($pattern_range ne "");
  $base_payload->{"transport_signal_range"}=$transport_range if($transport_range ne "");
+ dv_cal_black_fields($config,$base_payload);
   for my $ins (@inserts) {
    my ($code,$input_max)=_patch_insert_resolve($config,$ins->{"kind"},$ins->{"level"});
   my $dur_s=$ins->{"duration_ms"}/1000.0;
@@ -18808,6 +18839,7 @@ sub park_black_for_settle {
  };
  $payload->{"signal_range"}=$pattern_range if($pattern_range ne "");
  $payload->{"transport_signal_range"}=$transport_range if($transport_range ne "");
+ dv_cal_black_fields($config,$payload);
  api_json("POST","/api/pattern",$payload,10);
  my $settle_ms=defined($override_ms) ? int($override_ms) : ((ref($config) eq "HASH" && defined($config->{"post_commit_settle_ms"})) ? int($config->{"post_commit_settle_ms"}) : 25000);
  $settle_ms=0 if($settle_ms < 0);
@@ -22037,6 +22069,8 @@ sub autocal_completion_pattern_cleanup {
  my $stop_result=api_json("POST","/api/pattern",{ name=>"stop" },10);
  my $mode="stop";
  my $ok=(ref($stop_result) eq "HASH" && ($stop_result->{"status"}||"") ne "error") ? 1 : 0;
+ # The idle stop is legal black, so the full-range DV black is already gone.
+ $dv_cal_full_black_sent=0 if($ok);
  if(!$ok) {
   my $pattern_range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||"";
   my $transport_range=$config->{"transport_signal_range"}||$config->{"signal_range"}||"";
@@ -22666,6 +22700,7 @@ sub read_step_once_impl {
 			 $read_sequence++;
 			 my $start_timeout=(ref($step) eq "HASH" && $step->{"autocal_probe_stimulus"}) ? 35 : 55;
 			 $start_timeout=70 if($ire <= 5 && !(ref($step) eq "HASH" && $step->{"autocal_probe_stimulus"}));
+			 dv_cal_black_fields($config,$payload);
 			 my $start=api_json("POST","/api/meter/read",$payload,$start_timeout);
 		 return (undef,$start->{"message"}||"Unable to start meter read") if(($start->{"status"}||"") eq "error");
 		 # The session extends its per-sample budget by 30s after one communication

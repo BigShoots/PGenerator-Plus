@@ -7731,16 +7731,13 @@ function meterDvCalPatchRangeResolved(){
  return setting==='auto'?meterDvCalPatchRangeAutoRange():setting;
 }
 
-// Full range is used only for the Relative-mode calibration passes: the DV
-// greyscale AutoCal and the DV Config reads (the Auto Cal tab or a Full Auto
-// Cal run, with the DV map mode on Relative). Pre-cal and post-cal reports run
-// in Absolute and manual series stay legal, matching the server.
+// Full range is used only while the DV map mode is Relative, the calibration
+// state: the Auto Cal greyscale and DV Config passes, and manual reads,
+// patches and series in Relative. Pre-cal and post-cal reports and any other
+// Absolute work stay legal, matching the server.
 function meterDvCalPatchFullRangeActive(){
  if(typeof meterChartIsDv!=='function'||!meterChartIsDv()) return false;
  if(meterDvMapModeValue()!=='2') return false;
- const calibrating=(typeof meterSeriesTab!=='undefined'&&meterSeriesTab==='autocal')
-  ||(typeof meterFullAutoCalRunning!=='undefined'&&!!meterFullAutoCalRunning);
- if(!calibrating) return false;
  return meterDvCalPatchRangeResolved()==='full';
 }
 
@@ -7748,9 +7745,22 @@ function meterDvCalPatchCodes(){
  return meterDvCalPatchFullRangeActive()?{min:0,max:4095,span:4095}:{min:256,max:3760,span:3504};
 }
 
+// While full range is active every black the generator shows for the pass is
+// code 0, including the surround around a windowed patch. The server reads
+// dv_black_code per request, so a request without it (any legal pass, and
+// everything after the pass) draws the legal 256 black.
+function meterDvCalBlackFields(payload){
+ if(payload&&typeof payload==='object'&&meterDvCalPatchFullRangeActive()) payload.dv_black_code=0;
+ return payload;
+}
+
 function meterDvCalPatchRangeAutoLabel(){
  const st=(typeof window!=='undefined'&&window.lgStatusState)||{};
- if(meterDvCalPatchRangeAutoRange()==='full') return 'Auto (Full 0-4095, 2026 LG)';
+ if(meterDvCalPatchRangeAutoRange()==='full'){
+  // Full applies only in Relative; say so while the map mode is Absolute.
+  const relative=(typeof meterDvMapModeValue!=='function')||meterDvMapModeValue()==='2';
+  return relative?'Auto (Full 0-4095, 2026 LG)':'Auto (Full in Relative mode, 2026 LG)';
+ }
  if(Number(st.modelYear)>0) return 'Auto (Legal 256-3760 for this TV)';
  return 'Auto (Legal 256-3760, TV model unknown)';
 }
@@ -17995,7 +18005,7 @@ function meterBuildManualReadPayload(step,ctx){
  // mode selected from the current step's chart target. AutoCal and series
  // persist the raw card configuration separately and resolve their own steps.
  readPayload.low_light=meterEffectiveLowLightReadState(step);
- return readPayload;
+ return meterDvCalBlackFields(readPayload);
 }
 
 // Relocate meter-settings popover contents at runtime (delay + refresh).

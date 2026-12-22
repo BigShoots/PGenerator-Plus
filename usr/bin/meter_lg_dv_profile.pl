@@ -147,7 +147,7 @@ my $dv_full_range=(lc($config->{"dv_cal_patch_range"}||"legal") eq "full") ? 1 :
 $config->{"dv_cal_patch_range"}=$dv_full_range ? "full" : "legal";
 {
  my $reason=$config->{"dv_cal_patch_range_reason"};
- $reason=(defined($reason) && $reason ne "") ? $reason : "not supplied, legal";
+ $reason=(defined($reason) && $reason ne "") ? $reason : ($dv_full_range ? "requested" : "not supplied, legal");
  print STDERR '['.PGCalibrationLog::timestamp()."] DV calibration patch range: ".$config->{"dv_cal_patch_range"}." ($reason)\n";
 }
 
@@ -158,6 +158,31 @@ write_state(status=>"running",message=>"Starting Dolby Vision profile measuremen
 # AutoCal: legal 256..3760, or full 0..4095 when the range resolved to full.
 my $input_max=4095;
 my $black_code=$dv_full_range ? 0 : 256;
+
+# Full range also makes the surround around each windowed patch and every
+# black this pass shows code 0. The field rides on each request, so nothing
+# outlives the pass; a legal pass sends exactly what it sent before.
+my $dv_full_black_sent=0;
+sub dv_black_fields {
+ my ($payload)=@_;
+ return $payload if(!$dv_full_range || ref($payload) ne "HASH");
+ $payload->{"dv_black_code"}=0;
+ $dv_full_black_sent=1;
+ return $payload;
+}
+
+# Put legal black back when the pass ends (complete, error or stop) so code 0
+# is not left up for the Absolute-mode verification or normal use.
+my $dv_black_owner_pid=$$;
+END {
+ local ($?,$@);
+ if($dv_full_black_sent && $$ == $dv_black_owner_pid && !$config->{"fixture_mode"}) {
+  $dv_full_black_sent=0;
+  my $result=eval { api_json("POST","/api/pattern",{ name=>"stop" },5) };
+  my $ok=(ref($result) eq "HASH" && ($result->{"status"}||"") ne "error") ? 1 : 0;
+  print STDERR '['.PGCalibrationLog::timestamp()."] DV calibration patch range: legal black restored after the pass ".($ok ? "ok" : "failed")."\n";
+ }
+}
 my $white_code=$dv_full_range ? 4095 : 3760;
 my @patches=(
  { name=>"black", r=>$black_code, g=>$black_code, b=>$black_code, kind=>"black" },
@@ -268,6 +293,7 @@ sub apply_pattern_insert_before_read {
  };
  $base->{"signal_range"}=$pattern_range if($pattern_range ne "");
  $base->{"transport_signal_range"}=$transport_range if($transport_range ne "");
+ dv_black_fields($base);
  for my $ins (@inserts) {
   return "cancelled" if(cancelled());
   my ($code,$input_max)=patch_insert_resolve($config,$ins->{"kind"},$ins->{"level"});
@@ -367,6 +393,7 @@ sub read_patch_impl {
  # Pattern insertion is NOT forwarded to /api/meter/read -- that endpoint does
  # not implement it. apply_pattern_insert_before_read (called by the patch loop)
  # drives it here, the same way the greyscale worker does.
+ dv_black_fields($payload);
  my $start=api_json("POST","/api/meter/read",$payload,55);
  return (undef,"cancelled") if(cancelled());
  return (undef,$start->{"message"}||"Unable to start meter read") if(($start->{"status"}||"") eq "error");

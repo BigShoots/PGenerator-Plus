@@ -104,6 +104,11 @@ REQUESTED_SAMPLE_COUNT="${39:-1}"
 # (arg 40; empty = none). The Patch Companion applies its own.
 CORRECTION_LUT="${40:-}"
 [[ "$CORRECTION_LUT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,118}$ ]] || CORRECTION_LUT=""
+# Dolby Vision patch range black (arg 41): "0" when the WebUI resolved the
+# full 0..4095 range for this Relative-mode series, so the patch surround and
+# the insertion black are code 0. Absent means the legal 256 black.
+DV_BLACK_CODE="${41:-}"
+[[ "$DV_BLACK_CODE" == "0" && "${SIGNAL_MODE,,}" == "dv" ]] || DV_BLACK_CODE=""
 case "$REQUESTED_SAMPLE_COUNT" in
  1|2|3|5) ;;
  *) echo "Invalid requested_sample_count" >&2; exit 1 ;;
@@ -384,6 +389,10 @@ patch_request_body() {
  # Calibration-workspace correction LUT: the WebUI applies it to the patch.
  if [[ -n "${CORRECTION_LUT:-}" ]]; then
   payload="$payload,\"correction_lut\":\"$CORRECTION_LUT\""
+ fi
+ # Full-range Dolby Vision series: black around the patch is code 0.
+ if [[ "${DV_BLACK_CODE:-}" == "0" ]]; then
+  payload="$payload,\"dv_black_code\":0"
  fi
  payload="$payload}"
  printf '%s' "$payload"
@@ -1266,6 +1275,15 @@ patch_insert_code_for_level() {
    return 0
   fi
  fi
+ if [[ "${SIGNAL_MODE,,}" == "dv" && "${DV_BLACK_CODE:-}" == "0" ]]; then
+  awk -v level="$level" 'BEGIN {
+   value = int((level / 100.0) * 4095.0 + 0.5)
+   if (value < 0) value = 0
+   if (value > 4095) value = 4095
+   print value
+  }'
+  return 0
+ fi
  if [[ "${SIGNAL_MODE,,}" == "dv" ]]; then
   awk -v level="$level" 'BEGIN {
    value = int(256.0 + (level / 100.0) * 3504.0 + 0.5)
@@ -1312,7 +1330,7 @@ post_insert_patch() {
  # this transition, a near-black read starts while the panel and meter still
  # carry the bright insertion state, producing repeatable but false XYZ.
  local black_code=0
- if [[ "${SIGNAL_MODE,,}" == "dv" ]]; then black_code=256; fi
+ if [[ "${SIGNAL_MODE,,}" == "dv" ]]; then black_code="${DV_BLACK_CODE:-256}"; fi
  post_patch "$black_code" "$black_code" "$black_code" 100 "$SIGNAL_MODE" "$MAX_LUMA" "$PATTERN_SIGNAL_RANGE" "$TRANSPORT_SIGNAL_RANGE" "$input_max" 1
  sleep 0.5
  PATCH_INSERT_FIRED=1
