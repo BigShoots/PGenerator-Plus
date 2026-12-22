@@ -8,6 +8,7 @@ const IFACE_NAMES={
  usb0:'Ethernet (USB)',
  wlan0:'WiFi',
  ap0:'WiFi AP',
+ pan0:'Bluetooth PAN',
  bnep:'Bluetooth PAN',
  bnep0:'Bluetooth PAN',
 };
@@ -1664,6 +1665,8 @@ async function loadInfo(quiet){
   if(gi){gi.innerHTML='';addInfo(gi,'Current',info.gpu_mem);}
  }
  if(info.interfaces){
+  if(!info.interfaces.eth0&&info.ethernet&&info.ethernet!=='absent')
+   addInfo(g,IFACE_NAMES.eth0,info.ethernet==='connected'?'No IP address':'Not connected');
   Object.entries(info.interfaces).forEach(([iface,ip])=>{
    const name=IFACE_NAMES[iface]||iface;
    addInfo(g,name,ip);

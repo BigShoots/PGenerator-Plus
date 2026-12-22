@@ -705,6 +705,12 @@ sub wifi_ap_prepare_interface(@) {
   $ap_interface="ap0" if($ap_info ne "");
  }
  $ap_interface=$base_interface if($ap_interface eq "");
+ # The hotspot may have run on the Wi-Fi client interface before ap0 existed.
+ # Its address must not stay there: two interfaces would share one subnet.
+ if($ap_interface ne $base_interface && defined $ip && &pgen_cmd_exists($ip)
+    && &pgen_capture($iw||"iw","dev",$ap_interface,"info") ne "" && &wifi_ap_gateway_ready($base_interface,$ap_net)) {
+  &pgen_system_quiet($ip,"addr","del","$ap_net.1/24","dev",$base_interface);
+ }
  &pgen_system_quiet($ip,"link","set",$ap_interface,"up") if(defined $ip && &pgen_cmd_exists($ip));
  if(defined $ip && &pgen_cmd_exists($ip)) {
   &pgen_system_quiet($ip,"addr","flush","dev",$ap_interface);

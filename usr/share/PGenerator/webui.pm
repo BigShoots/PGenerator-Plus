@@ -12341,6 +12341,36 @@ sub webui_hdmi_port_board (@) {
  return "other";
 }
 
+# {"eth0":"192.168.1.5","wlan0":"..."} from `ip -o -4 addr` output. Every address
+# of an interface is listed. An address that ap0 also holds is dropped elsewhere:
+# the hotspot can leave its own address behind on wlan0.
+sub webui_interfaces_json (@) {
+ my ($live,$cached)=@_;
+ my (%addrs,%seen);
+ foreach my $line (split(/\n/,$live//"")) {
+  next if($line!~/^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\//);
+  my ($iface,$addr)=($1,$2);
+  $iface=~s/\@.*$//;
+  next if($iface eq "lo" || $seen{"$iface $addr"}++);
+  push @{$addrs{$iface}},$addr;
+ }
+ if(!%addrs && ref($cached) eq "HASH") {
+  foreach my $iface (keys %$cached) {
+   my ($addr)=($cached->{$iface}//"")=~/^\s*(\d+\.\d+\.\d+\.\d+)\s*$/;
+   $addrs{$iface}=[$addr] if($iface ne "lo" && defined($addr));
+  }
+ }
+ my %hotspot=map { $_=>1 } @{$addrs{ap0}||[]};
+ my %order=(eth0=>0,wlan0=>1,ap0=>2,pan0=>3,usb0=>4);
+ my @out;
+ foreach my $iface (sort { ($order{$a}//9) <=> ($order{$b}//9) || $a cmp $b } keys %addrs) {
+  my @list=$iface eq "ap0" ? @{$addrs{$iface}} : grep { !$hotspot{$_} } @{$addrs{$iface}};
+  next if(!@list);
+  push @out,'"'.&_webui_json_escape($iface).'":"'.join(", ",@list).'"';
+ }
+ return "{".join(",",@out)."}";
+}
+
 sub webui_info_json (@) {
  my $hostname=&read_from_file($hostname_file);
  $hostname=~s/\s+//g;
@@ -12349,31 +12379,20 @@ sub webui_info_json (@) {
  my $uptime=&read_from_file($uptime_file);
  ($uptime)=$uptime=~/^([\d.]+)/;
 
- # Read network info from device_info cached .info files (non-blocking)
- my @ips;
- my %ip_seen;
- my @ip_files=glob("$info_dir/GET_IP-*.info");
- foreach my $f (@ip_files) {
+ # Live addresses first. The device_info cache keeps one address per interface
+ # and can be stale, so it only fills in when ip gives no answer.
+ my %cached_ip;
+ foreach my $f (glob("$info_dir/GET_IP-*.info")) {
   my ($iface)=$f=~/GET_IP-(.+)\.info$/;
-  next if(!$iface || $iface eq "lo");
-  my $addr=&read_from_file($f);
-  chomp($addr);
-  next if(!$addr || $addr eq "N/A" || $addr eq "None" || $addr eq "");
-  $addr=~s/"/\\"/g;
-  push @ips, "\"$iface\":\"$addr\"";
-  $ip_seen{$iface}=1;
+  next if(!$iface);
+  $cached_ip{$iface}=&read_from_file($f);
  }
- my $live_ip_out=`ip -o -4 addr show scope global 2>/dev/null`;
- foreach my $line (split(/\n/,$live_ip_out)) {
-  next if($line !~ /^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\/\d+/);
-  my ($iface,$addr)=($1,$2);
-  next if(!$iface || $iface eq "lo" || $ip_seen{$iface});
-  $iface=~s/"/\\"/g;
-  $addr=~s/"/\\"/g;
-  push @ips, "\"$iface\":\"$addr\"";
-  $ip_seen{$iface}=1;
+ my $ip_json=&webui_interfaces_json(`timeout 3 ip -o -4 addr show scope global 2>/dev/null`,\%cached_ip);
+ my $ethernet="absent";
+ if(-d "/sys/class/net/eth0") {
+  my $carrier=&read_from_file("/sys/class/net/eth0/carrier");
+  $ethernet=(defined($carrier) && $carrier=~/^1/) ? "connected" : "unplugged";
  }
- my $ip_json="{".join(",",@ips)."}";
  my $ver=$version;
 
  # Current resolution
@@ -12422,7 +12441,7 @@ sub webui_info_json (@) {
   $gpu_mem="CMA ${cma_total}M" if(defined $cma_total);
  }
  my $hdmi_port_json=&webui_hdmi_port_status();
- return "{\"hostname\":\"$hostname\",\"version\":\"$ver\",\"temperature\":\"$temp\",\"uptime\":\"$uptime\",\"resolution\":\"$resolution\",\"interfaces\":$ip_json,\"wifi\":{\"ssid\":\"$wifi_ssid\",\"freq\":\"$wifi_freq\",\"band\":\"$wifi_band\",\"signal\":\"$wifi_signal\",\"state\":\"$wifi_state\"},\"calibration\":{\"connected\":$cal_conn,\"ip\":\"$cal_ip\",\"software\":\"$cal_sw\"},\"total_ram\":\"$total_ram\",\"gpu_mem\":\"$gpu_mem\",\"hdmi_port\":$hdmi_port_json}";
+ return "{\"hostname\":\"$hostname\",\"version\":\"$ver\",\"temperature\":\"$temp\",\"uptime\":\"$uptime\",\"resolution\":\"$resolution\",\"interfaces\":$ip_json,\"ethernet\":\"$ethernet\",\"wifi\":{\"ssid\":\"$wifi_ssid\",\"freq\":\"$wifi_freq\",\"band\":\"$wifi_band\",\"signal\":\"$wifi_signal\",\"state\":\"$wifi_state\"},\"calibration\":{\"connected\":$cal_conn,\"ip\":\"$cal_ip\",\"software\":\"$cal_sw\"},\"total_ram\":\"$total_ram\",\"gpu_mem\":\"$gpu_mem\",\"hdmi_port\":$hdmi_port_json}";
 }
 
 sub _webui_log_ipv4_class (@) {
