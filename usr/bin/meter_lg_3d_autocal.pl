@@ -1154,23 +1154,93 @@ sub reading_set_xyz {
  $reading->{"luminance"}=$xyz->[1]+0 if(exists $reading->{"luminance"} || defined($reading->{"Y"}));
 }
 
+# Two reads of the same 100% patch agree when luminance and chromaticity are
+# both close. Panel drift between reads is a few percent at most, so anything
+# beyond these limits is a bad read (a stale patch, or a read that straddled a
+# meter reconnect), not drift.
+sub drift_anchor_reads_agree {
+ my ($a,$b,$y_tol,$xy_tol)=@_;
+ return 0 if(ref($a) ne "ARRAY" || ref($b) ne "ARRAY");
+ my ($ya,$yb)=(($a->[1]||0)+0,($b->[1]||0)+0);
+ return 0 if($ya <= 0 || $yb <= 0);
+ my $hi=($ya > $yb) ? $ya : $yb;
+ return 0 if(abs($ya-$yb)/$hi > $y_tol);
+ my $sa=($a->[0]||0)+$ya+($a->[2]||0);
+ my $sb=($b->[0]||0)+$yb+($b->[2]||0);
+ return 0 if($sa <= 0 || $sb <= 0);
+ my $dx=$a->[0]/$sa-$b->[0]/$sb;
+ my $dy=$ya/$sa-$yb/$sb;
+ return (sqrt($dx*$dx+$dy*$dy) <= $xy_tol) ? 1 : 0;
+}
+
+sub read_drift_anchor_patch {
+ my ($config,$state,$kind,$label,$note)=@_;
+ die "cancelled\n" if(cancelled());
+ my $step=patch_step($kind,100,"drift_anchor",$config);
+ $state->{"phase"}="drift_anchor";
+ $state->{"current_name"}=($label||"Drift anchor")." ".uc(substr($kind,0,1));
+ $state->{"message"}="WRGB drift re-anchor - ".($note||"reading")." ".$kind;
+ write_state($state);
+ my ($reading,$error)=read_step($config,$step,$state);
+ die "Drift anchor $kind failed: $error\n" if($error);
+ my $xyz=reading_xyz($reading);
+ die "Drift anchor $kind returned no XYZ\n" if(!$xyz);
+ return $xyz;
+}
+
 # Capture one WRGB 100% drift anchor (black-subtracted primaries).
+# Every anchor read is checked before it is used, because one wrong primary
+# skews the drift matrix for every profile reading. Later anchors are compared
+# with the previous accepted anchor. The first anchor has nothing to compare
+# with and every reading is mapped back to it, so its patches are read twice.
+# A patch that disagrees is read again until two reads agree; if none do, the
+# anchor is rejected as unstable.
 sub capture_volume_drift_anchor {
- my ($config,$state,$black,$label)=@_;
+ my ($config,$state,$black,$label,$previous)=@_;
  $black=[0,0,0] if(ref($black) ne "ARRAY");
+ my $max_rereads=3;
  my %raw;
  foreach my $kind (qw(white red green blue)) {
-  die "cancelled\n" if(cancelled());
-  my $step=patch_step($kind,100,"drift_anchor",$config);
-  $state->{"phase"}="drift_anchor";
-  $state->{"current_name"}=($label||"Drift anchor")." ".uc(substr($kind,0,1));
-  $state->{"message"}="WRGB drift re-anchor - reading ".$kind;
-  write_state($state);
-  my ($reading,$error)=read_step($config,$step,$state);
-  die "Drift anchor $kind failed: $error\n" if($error);
-  my $xyz=reading_xyz($reading);
-  die "Drift anchor $kind returned no XYZ\n" if(!$xyz);
-  $raw{$kind}=$xyz;
+  $raw{$kind}=read_drift_anchor_patch($config,$state,$kind,$label);
+ }
+ my %prev;
+ if(ref($previous) eq "HASH") {
+  $prev{"white"}=$previous->{"white"} if(ref($previous->{"white"}) eq "ARRAY");
+  foreach my $kind (qw(red green blue)) {
+   $prev{$kind}=vec_add($previous->{$kind},$black) if(ref($previous->{$kind}) eq "ARRAY");
+  }
+ }
+ foreach my $kind (qw(white red green blue)) {
+  my @reads=($raw{$kind});
+  my $accepted;
+  if($prev{$kind}) {
+   # Against the previous anchor: real drift over one interval stays well
+   # inside these limits.
+   $accepted=$raw{$kind} if(drift_anchor_reads_agree($raw{$kind},$prev{$kind},0.12,0.010));
+  }
+  my $tries=0;
+  while(!$accepted && $tries < $max_rereads) {
+   $tries++;
+   my $again=read_drift_anchor_patch($config,$state,$kind,$label,$prev{$kind} ? "re-reading" : "confirming");
+   if($prev{$kind} && drift_anchor_reads_agree($again,$prev{$kind},0.12,0.010)) {
+    $accepted=$again;
+   } else {
+    # Two reads of this anchor that agree with each other: use the later
+    # one. With a previous anchor this also accepts a real step change that
+    # repeats, instead of rejecting it forever.
+    foreach my $earlier (@reads) {
+     if(drift_anchor_reads_agree($again,$earlier,0.05,0.005)) { $accepted=$again; last; }
+    }
+   }
+   log_line(sprintf("drift anchor %s %s: read %d Y=%.3f %s",$label||"",$kind,$tries+1,
+    $again->[1]||0,$accepted ? "accepted" : "disagrees, reading again"))
+    if($prev{$kind} || !$accepted || $tries > 1);
+   push @reads,$again;
+  }
+  die "Drift anchor unstable: $kind 100% gave readings that do not agree (".
+   join(", ",map { sprintf("%.2f",$_->[1]||0) } @reads)." cd/m2). Check the meter position and connection, then run again.\n"
+   if(!$accepted);
+  $raw{$kind}=$accepted;
  }
  my $t=time();
  return {
@@ -6185,7 +6255,8 @@ eval {
   my ($label,$step_index)=@_;
   return unless($volume_drift_on);
   eval {
-   my $a=capture_volume_drift_anchor($config,$state,$volume_black,$label);
+   my $a=capture_volume_drift_anchor($config,$state,$volume_black,$label,
+    @volume_drift_anchors ? $volume_drift_anchors[$#volume_drift_anchors] : undef);
    push @volume_drift_anchors,$a;
    $config->{"low_light_expected_white_y"}=$a->{"white_y"}+0
     if(defined($a->{"white_y"}) && ($a->{"white_y"}+0) > 0);
@@ -6197,7 +6268,9 @@ eval {
   if($@) {
    my $err=$@; $err=~s/\s+$//;
    log_line("volume drift anchor failed ($label): $err");
-   die "$err\n" if($err =~ /cancelled/i);
+   # A cancel stops the run. So does an anchor whose reads never agree: the
+   # meter cannot be trusted at that point and the LUT would be built on it.
+   die "$err\n" if($err =~ /cancelled|Drift anchor unstable/i);
   }
  };
 
