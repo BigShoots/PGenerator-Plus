@@ -987,7 +987,10 @@ sub _dv_cal_patch_range {
         my $clients = PGAutomation::read_json_file('/var/lib/PGenerator/lg/clients.json');
         $info = PGDvCalPatchRange::lg_info_from_clients(ref($clients) eq 'HASH' ? $clients : {});
     }
-    return PGDvCalPatchRange::resolve(_dv_cal_patch_range_setting($item), $info);
+    # Auto prefers a measured result for this TV and firmware: the greyscale
+    # worker measures it, so the DV config stage of the same run uses it.
+    my $measured = PGDvCalPatchRange::measured_lookup(PGDvCalPatchRange::load_measured_store(), $info);
+    return PGDvCalPatchRange::resolve(_dv_cal_patch_range_setting($item), $info, $measured);
 }
 
 # Log the resolved range once per stage and keep it with the item's
@@ -1012,8 +1015,12 @@ sub _dv_cal_patch_range_payload {
 # is not left up for the Absolute-mode verification that follows. A Stop
 # leaves this to the stop cleanup, which ends on the idle pattern itself.
 sub _dv_cal_black_restore {
-    my ($dv_range, $stage) = @_;
-    return 0 if ref($dv_range) ne 'HASH' || !$dv_range->{full} || $STOP_REQUESTED;
+    my ($dv_range, $stage, $worker) = @_;
+    # On auto the greyscale worker may have measured full range for a TV the
+    # model list called legal; its status carries the range it finished in.
+    my $full = (ref($dv_range) eq 'HASH' && $dv_range->{full})
+        || (ref($worker) eq 'HASH' && ($worker->{dv_cal_patch_range} || '') eq 'full');
+    return 0 if ref($dv_range) ne 'HASH' || !$full || $STOP_REQUESTED;
     my $pattern = _api('POST', '/api/pattern', {name => 'stop', signal_mode => 'dv'});
     my $ok = ref($pattern) eq 'HASH' && ($pattern->{status} || '') eq 'ok' ? 1 : 0;
     _log_action("DV calibration patch range: legal black restored after the $stage stage".($ok ? '' : ' (idle pattern not confirmed)'));
@@ -3247,7 +3254,7 @@ sub _calibration_greyscale_stage {
         return 0;
     }
     my $grey = _wait_worker('/api/meter/lg-autocal/status', 'greyscale AutoCal', $item);
-    _dv_cal_black_restore($dv_range, 'greyscale');
+    _dv_cal_black_restore($dv_range, 'greyscale', $grey);
     my $copied = _copy_worker_files($item_number, 'grey', $grey);
     if ($STOP_REQUESTED) {
         _log('LG greyscale AutoCal worker retained for stop cleanup');

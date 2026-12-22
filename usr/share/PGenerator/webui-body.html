@@ -822,12 +822,13 @@ __PG_LOGO_DARK__
           mode on every series tab, so it covers manual reads and series as
           well as Auto Cal. Applies while the generator signals Relative map
           mode; Absolute mode (pre-cal and post-cal reports) stays legal. -->
-     <label id="meterDvCalPatchRangeWrap" style="display:none;align-items:center;gap:6px;font-size:.72rem;color:var(--text2)" title="Code range for Dolby Vision calibration patches: Auto Cal greyscale and DV Config, and manual reads, patches and series. It applies while the DV map mode is Relative. Absolute mode always uses legal range. Auto picks full range for a 2026 LG TV and legal range for any other TV.">DV patch range
+     <label id="meterDvCalPatchRangeWrap" style="display:none;align-items:center;gap:6px;font-size:.72rem;color:var(--text2)" title="Code range for Dolby Vision calibration patches: Auto Cal greyscale and DV Config, and manual reads, patches and series. It applies while the DV map mode is Relative. Absolute mode always uses legal range. Auto measures the TV at the start of each greyscale Auto Cal, and Detect measures it on demand. Until the TV has a clear measurement, Auto picks full range for a 2026 LG TV and legal range for any other TV.">DV patch range
       <select id="meterDvCalPatchRange" class="inline-select" onchange="meterDvCalPatchRangeChanged(this)">
        <option value="auto" selected>Auto (Legal 256-3760, TV model unknown)</option>
        <option value="legal">Legal (256-3760)</option>
        <option value="full">Full (0-4095)</option>
       </select>
+      <button type="button" id="meterDvCalPatchRangeDetectBtn" class="btn btn-sm btn-secondary" onclick="event.preventDefault();meterDvCalPatchRangeDetect()" title="Measure which code range this TV uses in Dolby Vision Relative mode. Reads code 0, code 256 and legal white with the meter. Auto then uses the result for this TV and firmware.">Detect</button>
      </label>
     </div>
     <div id="meterToneMapPanel" style="display:none;margin:0 0 10px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15;max-width:520px">
@@ -2334,7 +2335,7 @@ __PG_AUTOMATION_CARD__
 		       <option value="full">Full (0-4095)</option>
 		      </select>
 		     </span>
-		     <span class="fac-option-hint">Code range for the greyscale and DV Config patches, read while the TV is in Relative mode. Pre-cal and post-cal reports always use legal range. Auto picks full range for a 2026 LG TV and legal range for any other TV.</span>
+		     <span class="fac-option-hint">Code range for the greyscale and DV Config patches, read while the TV is in Relative mode. Pre-cal and post-cal reports always use legal range. Auto measures the TV at the start of the greyscale stage. If the measurement is unclear and the TV has no earlier result, Auto picks full range for a 2026 LG TV and legal range for any other TV.</span>
 		    </div>
 		    <label id="meterFullAutoCalShadowFixRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">

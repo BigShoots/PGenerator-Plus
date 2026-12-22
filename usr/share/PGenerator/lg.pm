@@ -1879,7 +1879,10 @@ sub lg_status_data (@) {
  my $model_name=$client->{"model_name"}||"";
  # What Auto resolves to for the Dolby Vision calibration patch range on this
  # TV (issue #87), so the Calibration page can show it beside the setting.
- my $dv_cal_auto=PGDvCalPatchRange::resolve("auto",PGDvCalPatchRange::lg_info_from_clients($clients,$client));
+ # A measured result for this TV and firmware wins over the model list.
+ my $dv_cal_info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
+ my $dv_cal_auto=PGDvCalPatchRange::resolve("auto",$dv_cal_info,
+  PGDvCalPatchRange::measured_lookup(PGDvCalPatchRange::load_measured_store(),$dv_cal_info));
  my $software_version=$client->{"software_version"}||"";
  my $transport=$client->{"transport"}||"";
  my $last_error=$client->{"last_error"}||$clients->{"last_error"}||"";
@@ -1976,6 +1979,7 @@ sub lg_status_data (@) {
     model_name => $model_name,
     model_year => $dv_cal_auto->{"model_year"}+0,
     dv_cal_patch_range_auto => $dv_cal_auto->{"range"},
+    dv_cal_patch_range_auto_measured => &lg_json_bool($dv_cal_auto->{"measured"} ? 1 : 0),
     software_version => $software_version,
     transport => $transport,
     calibration_mode => &lg_json_bool($calibration_mode),

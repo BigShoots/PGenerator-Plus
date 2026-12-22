@@ -26,6 +26,7 @@ use PGMeterReading qw(reading_xyz);
 use PGAutomation ();
 use PGCalibrationLog ();
 use PGSignalCode qw(signal_code_policy signal_percent_to_code);
+use PGDvCalPatchRange ();
 use PGLGCapabilities qw(lg_recipe lg_setting_values_agree lg_scoped_request_payload lg_setting_write_accepted);
 
 our $PGAC_LOADED = 0;
@@ -5411,6 +5412,134 @@ sub dv_cal_restore_legal_black {
 END {
  local ($?,$@);
  dv_cal_restore_legal_black("exit");
+}
+
+# Measured Auto (issue #87). With the setting on auto, the stage measures the
+# TV once before its first calibration read: code 0, code 256 and legal white
+# in Relative mode, with the run's window size and pattern insertion and a
+# code 0 surround. PGDvCalPatchRange::probe_decide reads the result. A clear
+# answer replaces the start handler's model-based range for this run and is
+# kept for this TV model and firmware, so the DV Config stage of the same run
+# and later manual work resolve to it too. An unclear answer or a failed read
+# keeps the range the run started with. legal and full settings are never
+# probed.
+sub dv_cal_patch_range_probe_wanted {
+ my ($config)=@_;
+ return 0 if(ref($config) ne "HASH" || lc($config->{"signal_mode"}||"") ne "dv");
+ return (lc($config->{"dv_cal_patch_range_setting"}||"") eq "auto") ? 1 : 0;
+}
+
+# The TV identity keyed the same way the Web UI server keys it (the saved LG
+# client store), so both sides find the same measured entry.
+sub dv_cal_patch_range_tv_info {
+ my ($config)=@_;
+ my $info=PGDvCalPatchRange::lg_info_from_clients(lg_clients());
+ if(($info->{"model_name"}||"") eq "" && ref($config) eq "HASH" && ref($config->{"lg_generation"}) eq "HASH") {
+  $info={%{$config->{"lg_generation"}}};
+ }
+ return $info;
+}
+
+# Switch this run to $range: re-encode the 12-bit DV steps (in place, so the
+# stage's step list follows) and drop the start handler's DV insertion codes so
+# _patch_insert_resolve encodes them for the new range. Returns the number of
+# steps changed.
+sub dv_cal_patch_range_switch {
+ my ($config,$range,$reason)=@_;
+ return 0 if(ref($config) ne "HASH" || !defined($range) || $range!~/^(?:legal|full)$/);
+ $config->{"dv_cal_patch_range_reason"}=$reason if(defined($reason) && $reason ne "");
+ my $before=dv_cal_full_range($config) ? "full" : "legal";
+ return 0 if($before eq $range);
+ $config->{"dv_cal_patch_range"}=$range;
+ my $changed=(ref($config->{"steps"}) eq "ARRAY")
+  ? PGDvCalPatchRange::convert_dv_steps($config->{"steps"},$range eq "full" ? 1 : 0,$config->{"dv_interface"}||"standard") : 0;
+ foreach my $kind (qw(patch time)) {
+  next if(int($config->{"patch_insert_".$kind."_input_max"}||0) != 4095);
+  delete $config->{"patch_insert_".$kind."_code"};
+  delete $config->{"patch_insert_".$kind."_input_max"};
+ }
+ log_line("DV calibration patch range: switched from $before to $range for this run ($changed steps re-encoded)");
+ return $changed;
+}
+
+sub dv_cal_patch_range_probe_read {
+ my ($probe_config,$step)=@_;
+ my ($reading,$error);
+ for(my $attempt=1;$attempt<=2;$attempt++) {
+  ($reading,$error)=read_step_once($probe_config,$step,$attempt);
+  last if(!$error || $error eq "cancelled" || !transient_read_error($error));
+  reset_meter_session_after_read_error($error);
+ }
+ return (undef,$error) if($error);
+ return (undef,"no reading") if(ref($reading) ne "HASH");
+ return ({null_read=>1},undef) if(session_flagged_null_reading($reading));
+ my $y=luminance($reading);
+ return (undef,"reading has no luminance") if(!defined($y));
+ return ($y,undef);
+}
+
+# Returns "cancelled" when the stop file appeared, otherwise undef.
+sub dv_cal_patch_range_probe {
+ my ($config,$state)=@_;
+ return undef if(!dv_cal_patch_range_probe_wanted($config));
+ my $info=dv_cal_patch_range_tv_info($config);
+ my $store_path=PGDvCalPatchRange::measured_store_path();
+ my $store=PGDvCalPatchRange::load_measured_store($store_path);
+ my $run_id=defined($config->{"full_autocal_run_id"}) ? "$config->{full_autocal_run_id}" : "";
+ my $entry=PGDvCalPatchRange::measured_lookup($store,$info);
+ if($run_id ne "" && ref($entry) eq "HASH" && ($entry->{"run_id"}||"") eq $run_id) {
+  # One probe per Full Auto Cal run: a repeat greyscale pass reuses it.
+  dv_cal_patch_range_switch($config,$entry->{"range"},"auto, ".($entry->{"reason"}||"measured ".$entry->{"range"}));
+  log_line("DV calibration patch range: reusing this run's measurement (".($entry->{"range"}).")");
+  return undef;
+ }
+ my $probe_config={%{$config},dv_cal_patch_range=>"full"};
+ my %reads;
+ my @errors;
+ foreach my $step (PGDvCalPatchRange::probe_steps()) {
+  return "cancelled" if(cancelled());
+  if(ref($state) eq "HASH") {
+   $state->{"current_name"}=$step->{"name"};
+   $state->{"phase"}="reading";
+   $state->{"message"}="Checking which code range the TV uses for Dolby Vision calibration";
+   write_state($state);
+  }
+  my ($value,$error)=dv_cal_patch_range_probe_read($probe_config,$step);
+  if(defined($error) && $error eq "cancelled") {
+   dv_cal_restore_legal_black("range check cancelled");
+   return "cancelled";
+  }
+  if(defined($error)) {
+   push @errors,$step->{"name"}.": ".$error;
+   log_line("DV calibration patch range: ".$step->{"name"}." read failed: $error");
+   last;
+  }
+  $reads{$step->{"dv_range_probe"}}=$value;
+ }
+ my $decision=PGDvCalPatchRange::probe_decide(\%reads);
+ my $started_range=dv_cal_full_range($config) ? "full" : "legal";
+ if($decision->{"conclusive"}) {
+  my ($model,$firmware,$model_label)=PGDvCalPatchRange::measured_key($info);
+  $store=PGDvCalPatchRange::measured_record($store,$info,$decision,{ source=>"autocal", run_id=>($run_id ne "" ? $run_id : undef) });
+  my $saved=PGDvCalPatchRange::save_measured_store($store_path,$store);
+  log_line("DV calibration patch range: ".$decision->{"reason"}
+   .($model ne "" ? " (LG $model_label".($firmware ne "" ? ", firmware $firmware" : "").")" : " (TV model unknown, result not kept)")
+   .($saved || $model eq "" ? "" : "; could not save the result to $store_path"));
+  dv_cal_patch_range_switch($config,$decision->{"range"},"auto, ".$decision->{"reason"});
+ } else {
+  log_line("DV calibration patch range: ".$decision->{"reason"}."; keeping $started_range (".($config->{"dv_cal_patch_range_reason"}||"start of run").")");
+ }
+ if(ref($state) eq "HASH") {
+  my %summary=(result=>$decision->{"result"},reason=>$decision->{"reason"},range=>(dv_cal_full_range($config) ? "full" : "legal"));
+  foreach my $key (qw(y0 y256 white delta ratio full_threshold legal_threshold)) {
+   $summary{$key}=0+sprintf("%.6f",$decision->{$key}) if(defined($decision->{$key}));
+  }
+  $state->{"dv_cal_patch_range_probe"}=\%summary;
+  write_state($state);
+ }
+ # Put legal black back now unless the stage carries on in full range.
+ dv_cal_restore_legal_black("range check") if(!dv_cal_full_range($config));
+ return undef;
 }
 
 sub _patch_insert_resolve {
@@ -23410,6 +23539,10 @@ eval {
 	 };
 	 sync_state_picture($state,$picture,$picture_mode);
 	 write_state($state);
+		 # DV with the patch range on auto: measure the TV's range now that
+		 # it is in calibration mode, before the first calibration read.
+		 my $dv_range_probe=dv_cal_patch_range_probe($config,$state);
+		 die "cancelled\n" if(defined($dv_range_probe) && $dv_range_probe eq "cancelled");
 		 my @ordered=order_autocal_steps($steps,$config);
 	 die "No adjustable LG greyscale steps were supplied" if(!@ordered);
 			 my @verification=verification_autocal_steps($steps);

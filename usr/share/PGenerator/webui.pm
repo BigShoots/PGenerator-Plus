@@ -2378,6 +2378,11 @@ sub webui_handle_request (@) {
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
+  elsif($path eq "/api/meter/dv-patch-range/detect" && $method eq "POST") {
+   my $result=&webui_dv_cal_patch_range_probe_result($body);
+   my $len=length($result);
+   print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+  }
   elsif($path eq "/api/meter/series/ready" && $method eq "POST") {
    my $result=&webui_meter_series_ready();
    my $len=length($result);
@@ -5336,7 +5341,8 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  my $dv_series=($signal_mode eq "dv") ? 1 : 0;
  # Manual Dolby Vision work uses the same patch range setting as Auto Cal:
  # full 0..4095 only while the generator signals Relative map mode and the
- # setting resolves to full (auto: a 2026 LG). Legal otherwise, as before.
+ # setting resolves to full (auto: a measured full result for this TV, else a
+ # 2026 LG). Legal otherwise, as before.
  my $dv_manual_full=$dv_series ? &webui_dv_cal_patch_range_manual_full($body,$dv_map_mode,"series") : 0;
  my $chroma_signal_code_policy=&webui_signal_code_policy(
   $signal_mode,$chroma_patch_limited,{
@@ -9021,19 +9027,71 @@ sub webui_dv_cal_patch_range_resolve (@) {
  foreach my $key (qw(lg_generation preflight_lg_generation)) {
   if(ref($config->{$key}) eq "HASH" && %{$config->{$key}}) { $info=$config->{$key}; last; }
  }
- if(!$info) {
-  my $clients=eval { &lg_load_clients() } || {};
-  my $client=eval { &lg_primary_client($clients) } || {};
-  $info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
+ # The measured result is keyed by the saved LG client store, the key the
+ # greyscale worker and the Detect control record it under.
+ my $clients=eval { &lg_load_clients() } || {};
+ my $client=eval { &lg_primary_client($clients) } || {};
+ my $store_info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
+ $info=$store_info if(!$info);
+ my $measured=PGDvCalPatchRange::measured_lookup(PGDvCalPatchRange::load_measured_store(),$store_info);
+ return PGDvCalPatchRange::resolve($setting,$info,$measured);
+}
+
+# Manual Detect (Calibration page, DV signal mode, Relative map mode). The
+# browser reads code 0, code 256 and code 3760 through the meter session the
+# way a manual read works, with a code 0 surround, and posts the three
+# readings here. The decision and the stored result are the same ones the
+# greyscale Auto Cal makes (PGDvCalPatchRange::probe_decide).
+sub webui_dv_cal_patch_range_probe_result (@) {
+ my ($body)=@_;
+ my $request=PGAutomation::decode_json($body);
+ return PGAutomation::encode_json({status=>"error",message=>"Invalid request"}) if(ref($request) ne "HASH");
+ &webui_reload_pgenerator_conf();
+ my $signal_mode=&webui_pattern_signal_mode($body);
+ my $map_mode=defined($pgenerator_conf{"dv_map_mode"}) ? "$pgenerator_conf{dv_map_mode}" : "";
+ return PGAutomation::encode_json({status=>"error",message=>"Detect needs Dolby Vision signal mode with the Relative map mode."})
+  if($signal_mode ne "dv" || $map_mode ne "2");
+ my %reads;
+ foreach my $role (qw(black legal_black white mid)) {
+  $reads{$role}=$request->{$role} if(exists($request->{$role}));
  }
- return PGDvCalPatchRange::resolve($setting,$info);
+ my $decision=PGDvCalPatchRange::probe_decide(\%reads);
+ my $clients=eval { &lg_load_clients() } || {};
+ my $client=eval { &lg_primary_client($clients) } || {};
+ my $info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
+ my ($model,$firmware,$model_label)=PGDvCalPatchRange::measured_key($info);
+ my $kept=0;
+ if($decision->{"conclusive"} && $model ne "") {
+  my $store=PGDvCalPatchRange::load_measured_store();
+  $store=PGDvCalPatchRange::measured_record($store,$info,$decision,{source=>"detect"});
+  $kept=PGDvCalPatchRange::save_measured_store(undef,$store);
+ }
+ &log("WebUI: DV calibration patch range Detect: ".$decision->{"reason"}
+  .($model ne "" ? " (LG $model_label".($firmware ne "" ? ", firmware $firmware" : "").")" : " (TV model unknown)")
+  .($decision->{"conclusive"} ? ($kept ? ", kept for Auto" : ", not kept") : ""));
+ my $resolved=&webui_dv_cal_patch_range_resolve({dv_cal_patch_range_setting=>"auto"});
+ my %reply=(
+  status=>"ok",
+  result=>$decision->{"result"},
+  conclusive=>$decision->{"conclusive"} ? JSON::PP::true : JSON::PP::false,
+  kept=>$kept ? JSON::PP::true : JSON::PP::false,
+  reason=>$decision->{"reason"},
+  auto_range=>$resolved->{"range"},
+  auto_measured=>$resolved->{"measured"} ? JSON::PP::true : JSON::PP::false,
+  auto_reason=>$resolved->{"reason"},
+  model_year=>$resolved->{"model_year"}+0,
+ );
+ foreach my $key (qw(y0 y256 white delta ratio full_threshold legal_threshold)) {
+  $reply{$key}=0+sprintf("%.6f",$decision->{$key}) if(defined($decision->{$key}));
+ }
+ return PGAutomation::encode_json(\%reply);
 }
 
 # Manual Dolby Vision work (series started from the Calibration page) uses the
 # same setting. There is no Auto Cal stage, so the DV map mode the generator
 # is signalling decides: full only in Relative (2) with the setting resolved
-# to full. Absolute and Perceptual stay legal, as does everything on auto
-# with a TV that is not a 2026 LG.
+# to full. Absolute and Perceptual stay legal, as does auto when the TV
+# measured legal or, with no measurement, is not a 2026 LG.
 sub webui_dv_cal_patch_range_manual_full (@) {
  my ($body,$map_mode,$what)=@_;
  my %config;

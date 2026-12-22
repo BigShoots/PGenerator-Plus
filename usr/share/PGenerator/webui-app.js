@@ -7749,18 +7749,24 @@ function meterDvCalPatchCodes(){
 // code 0, including the surround around a windowed patch. The server reads
 // dv_black_code per request, so a request without it (any legal pass, and
 // everything after the pass) draws the legal 256 black.
+// The Detect control also shows its three patches on a code 0 surround, so the
+// surround cannot light the meter whatever the current range is.
+let meterDvCalPatchRangeDetecting=false;
 function meterDvCalBlackFields(payload){
- if(payload&&typeof payload==='object'&&meterDvCalPatchFullRangeActive()) payload.dv_black_code=0;
+ if(payload&&typeof payload==='object'&&(meterDvCalPatchFullRangeActive()||meterDvCalPatchRangeDetecting)) payload.dv_black_code=0;
  return payload;
 }
 
 function meterDvCalPatchRangeAutoLabel(){
  const st=(typeof window!=='undefined'&&window.lgStatusState)||{};
+ const measured=!!st.dvCalPatchRangeMeasured;
  if(meterDvCalPatchRangeAutoRange()==='full'){
   // Full applies only in Relative; say so while the map mode is Absolute.
   const relative=(typeof meterDvMapModeValue!=='function')||meterDvMapModeValue()==='2';
-  return relative?'Auto (Full 0-4095, 2026 LG)':'Auto (Full in Relative mode, 2026 LG)';
+  const why=measured?'measured':'2026 LG';
+  return relative?'Auto (Full 0-4095, '+why+')':'Auto (Full in Relative mode, '+why+')';
  }
+ if(measured) return 'Auto (Legal 256-3760, measured)';
  if(Number(st.modelYear)>0) return 'Auto (Legal 256-3760 for this TV)';
  return 'Auto (Legal 256-3760, TV model unknown)';
 }
@@ -7773,6 +7779,118 @@ function meterDvCalPatchRangeRefreshLabels(){
   const opt=sel&&sel.querySelector('option[value="auto"]');
   if(opt) opt.textContent=label;
  });
+ meterDvCalPatchRangeDetectRefresh();
+}
+
+// Detect is offered in DV signal mode with the Relative map mode, the state
+// the range applies to. Absolute mode always uses legal range, so there is
+// nothing to measure there.
+const METER_DV_RANGE_DETECT_TITLE='Measure which code range this TV uses in Dolby Vision Relative mode. Reads code 0, code 256 and legal white with the meter. Auto then uses the result for this TV and firmware.';
+function meterDvCalPatchRangeDetectState(){
+ if(meterDvCalPatchRangeDetecting) return {enabled:false,title:'Measuring the Dolby Vision patch range'};
+ if(typeof meterDvMapModeValue==='function'&&meterDvMapModeValue()!=='2'){
+  return {enabled:false,title:'Detect works in the Relative DV map mode. Absolute mode always uses legal range, so there is nothing to measure. Switch the map mode to Relative to use Detect.'};
+ }
+ if(typeof meterDetected!=='undefined'&&!meterDetected) return {enabled:false,title:'Connect a meter to use Detect.'};
+ const busy=(typeof meterActionPending!=='undefined'&&meterActionPending)
+  ||(typeof meterSeriesRunning!=='undefined'&&meterSeriesRunning)
+  ||(typeof meterContinuousActive!=='undefined'&&meterContinuousActive);
+ if(busy) return {enabled:false,title:'Wait for the current meter run to finish.'};
+ return {enabled:true,title:METER_DV_RANGE_DETECT_TITLE};
+}
+
+function meterDvCalPatchRangeDetectRefresh(){
+ if(typeof document==='undefined') return;
+ const btn=document.getElementById('meterDvCalPatchRangeDetectBtn');
+ if(!btn) return;
+ const state=meterDvCalPatchRangeDetectState();
+ btn.disabled=!state.enabled;
+ btn.title=state.title;
+ btn.textContent=meterDvCalPatchRangeDetecting?'Detecting...':'Detect';
+}
+
+// The three probe patches, in legal terms: code 0 (below black), code 256
+// (legal black) and code 3760 (legal white). Both blacks go out as 0% so the
+// meter session takes an all-zero read of either as true black.
+function meterDvCalPatchRangeProbeSteps(){
+ return [
+  {role:'black',name:'DV range check: code 0',code:0,ire:0},
+  {role:'legal_black',name:'DV range check: code 256',code:256,ire:0},
+  {role:'white',name:'DV range check: code 3760',code:3760,ire:100}
+ ];
+}
+
+function meterDvCalPatchRangeProbeValue(result){
+ if(!result||result.status!=='ok'||!Array.isArray(result.readings)||!result.readings.length){
+  return (result&&result.null_read)?'null':null;
+ }
+ if(result.null_read) return 'null';
+ const rd=result.readings[0]||{};
+ const y=Number(rd.luminance!=null?rd.luminance:rd.Y);
+ return Number.isFinite(y)?y:null;
+}
+
+async function meterDvCalPatchRangeDetect(){
+ const state=meterDvCalPatchRangeDetectState();
+ if(!state.enabled){ toast(state.title,true); return; }
+ if(typeof meterEnsureDetected==='function'&&!(await meterEnsureDetected())){toast('No meter detected',true);return;}
+ if(typeof meterEnsureAppliedGeneratorSettings==='function'&&!meterEnsureAppliedGeneratorSettings()) return;
+ meterDvCalPatchRangeDetecting=true;
+ meterActionPending=true;
+ try{ if(typeof meterUpdateReadButtons==='function') meterUpdateReadButtons(); }catch(e){}
+ meterDvCalPatchRangeDetectRefresh();
+ const reads={};
+ try{
+  const ctx={
+   dtype:getEffectiveDisplayType(),
+   rr:getMeterRefreshRate(),
+   delay:meterDelayMs(),
+   patternSignalRange:meterMeasurementPatchSignalRange(),
+   requireDeviceReady:meterSelectedMeasurementRequiresReady()
+  };
+  for(const probe of meterDvCalPatchRangeProbeSteps()){
+   const payload=meterBuildManualReadPayload(null,ctx);
+   Object.assign(payload,{
+    name:probe.name,ire:probe.ire,stimulus:probe.ire,
+    signal_r_pct:probe.ire,signal_g_pct:probe.ire,signal_b_pct:probe.ire,
+    patch_r:probe.code,patch_g:probe.code,patch_b:probe.code,input_max:4095,
+    patch_size:getMeterPatchSize(),signal_mode:'dv',dv_black_code:0
+   });
+   if(ctx.patternSignalRange!=null) payload.signal_range=ctx.patternSignalRange;
+   const label=document.getElementById('meterProgressLabel');
+   if(label) label.textContent=probe.name+' (reading)';
+   const result=await meterStartSingleRead(payload);
+   reads[probe.role]=meterDvCalPatchRangeProbeValue(result);
+   // A failed read leaves the result unclear; stop and let the server say so.
+   if(reads[probe.role]===null) break;
+  }
+  const reply=await fetchJSON('/api/meter/dv-patch-range/detect',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(Object.assign({signal_mode:'dv'},reads)),_timeoutMs:15000
+  });
+  if(!reply||reply.status!=='ok') throw new Error((reply&&reply.message)||'Detect failed');
+  if(typeof window!=='undefined'){
+   window.lgStatusState=window.lgStatusState||{};
+   window.lgStatusState.dvCalPatchRangeAuto=reply.auto_range==='full'?'full':'legal';
+   window.lgStatusState.dvCalPatchRangeMeasured=!!reply.auto_measured;
+  }
+  if(reply.conclusive){
+   const range=reply.result==='full'?'full range (0-4095)':'legal range (256-3760)';
+   toast('This TV uses '+range+' in Dolby Vision Relative mode.'+(reply.kept?' Auto now uses it.':' The TV model is unknown, so Auto cannot keep it.'));
+  } else {
+   toast('The range check was unclear, so Auto keeps '+(reply.auto_range==='full'?'full':'legal')+' range. '+String(reply.reason||''),true);
+  }
+ }catch(e){
+  toast('Detect error: '+e.message,true);
+ }finally{
+  meterDvCalPatchRangeDetecting=false;
+  meterActionPending=false;
+  // Put back the black that the resolved range uses between reads.
+  try{ if(typeof meterRestoreStabilizationAfterMeasurement==='function') await meterRestoreStabilizationAfterMeasurement(); }catch(e){}
+  try{ if(typeof meterFinishSingleRead==='function') await meterFinishSingleRead(); }catch(e){}
+  meterDvCalPatchRangeRefreshLabels();
+  try{ if(typeof meterUpdateReadButtons==='function') meterUpdateReadButtons(); }catch(e){}
+ }
 }
 
 function meterDvCalPatchRangeChanged(source){

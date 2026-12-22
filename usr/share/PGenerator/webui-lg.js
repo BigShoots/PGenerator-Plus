@@ -1526,6 +1526,7 @@ function renderLgStatus(r){
 		  displayName:lgDisplayNameFromStatus(r),
 		  modelYear:Number(r.model_year)||0,
 		  dvCalPatchRangeAuto:r.dv_cal_patch_range_auto==='full'?'full':'legal',
+		  dvCalPatchRangeMeasured:r.dv_cal_patch_range_auto_measured===true||r.dv_cal_patch_range_auto_measured===1,
 		  tvPower:r.tv_power||'',
 		  currentInputChecked:connected&&!!previousState.currentInputChecked,
 		  currentInputDisplay:connected?(previousState.currentInputDisplay||''):'',
