@@ -753,7 +753,11 @@ sub lut (@) {
  open(LUT,$file);
  while(<LUT>) {
   next if($_=~/^#/);
-  if($_=~/^($r|ALL),($g|ALL),($b|ALL)=(.*)/ || $_=~/.*ALL.*=(.*)/) {
+  # A rule applies when each channel matches the colour or is ALL. A second
+  # test used to accept any line containing ALL: it matched rules meant for
+  # other colours, added nothing (its capture is not $4) and stopped the
+  # search, so the rule that did apply further down was never reached.
+  if($_=~/^($r|ALL),($g|ALL),($b|ALL)=(.*)/) {
    ($r_d,$g_d,$b_d)=split(",",$4);
    $r=$r+$r_d;
    $g=$g+$g_d;
