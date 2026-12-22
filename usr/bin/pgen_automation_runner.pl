@@ -4780,8 +4780,9 @@ sub _preflight_read_mode {
         && $profile->{capability_library_valid} && $profile->{capability_platform_profile_applied}
         && lg_picture_mode_read_forbidden($live);
     die 'Cannot safely probe modes: the current TV mode cannot be read independently. No unverified mode will be used for restoration.'
-        if !$limited && (!_response_ok($live) || $live->{virtual_picture_settings} || lg_picture_mode_read_forbidden($live)
-            || !$mode || !_signal_mode_compatible($signal,$mode));
+        if !$limited && (!_response_ok($live) || $live->{virtual_picture_settings} || lg_picture_mode_read_forbidden($live) || !$mode);
+    die 'Cannot safely probe modes: the TV reports picture mode '.$mode.', which does not belong to the '.uc($signal).' signal. No unverified mode will be used for restoration.'
+        if !$limited && !_signal_mode_compatible($signal,$mode);
     $mode='' if $limited; # Never retain an echoed selector as a restoration target.
     die 'Cannot safely probe modes: TV input or compatibility signature is unavailable'
         if ($live->{current_input}||'') !~ /^hdmi[1-4](?:_pc)?$/ || ($profile->{capability_profile_hash}||'') !~ /^[a-f0-9]{64}$/;
@@ -5081,7 +5082,27 @@ sub _restore_preflight_context {
         die 'Unable to display the idle pattern after preflight restoration' if !_response_ok($pattern);
         my $final_signal=$context->{config}{signal_mode};
         my $live=eval { _preflight_read_mode($final_signal,$context->{mode_readback_unavailable}) };
-        $confirm_identity->($context->{original},$final_signal,undef,$@||"No independent current-mode response\n") if ref($live) ne 'HASH';
+        my $read_error=$@;
+        # Writing the saved output settings can restart HDMI once more, and
+        # until the TV locks on again it still reports the previous signal's
+        # mode (a C6 answered filmMaker for several seconds after the return to
+        # Dolby Vision). Wait for the TV to catch up before calling it a
+        # failure. An unreachable or changed TV is not waited for.
+        my $lock_deadline=time()+35;
+        my $announced=0;
+        while (time()<$lock_deadline && !$context->{mode_readback_unavailable}
+                && (ref($live) eq 'HASH'
+                    ? $live->{tv_input} eq $context->{original}{tv_input}
+                        && $live->{capability_profile}{hash} eq $context->{original}{capability_profile}{hash}
+                        && !_mode_agrees($live->{picture_mode},$context->{original}{picture_mode})
+                    : $read_error=~/does not belong to the/)) {
+            _log_action('Waiting for the TV to return to '.uc($final_signal).' (up to 35 s)') if !$announced++;
+            $confirm_identity->($context->{original},$final_signal);
+            _sleep_controlled(2);
+            $live=eval { _preflight_read_mode($final_signal) };
+            $read_error=$@;
+        }
+        $confirm_identity->($context->{original},$final_signal,undef,$read_error||"No independent current-mode response\n") if ref($live) ne 'HASH';
         if ($live->{tv_input} ne $context->{original}{tv_input}
                 || $live->{capability_profile}{hash} ne $context->{original}{capability_profile}{hash}) {
             $confirm_identity->($context->{original},$final_signal,$live);
