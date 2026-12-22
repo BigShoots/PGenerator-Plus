@@ -18,7 +18,6 @@ our @EXPORT_OK = qw(
  clear_lg_capability_cache
  lg_platform_token
  lg_recipe
- lg_recipe_value_known
  lg_normalize_setting_value
  lg_record_setting_observation
  lg_record_setting_observations
@@ -1380,46 +1379,16 @@ sub lg_setting_values_agree {
  return defined($expected) && defined($observed) && "$expected" eq "$observed" ? 1 : 0;
 }
 
-sub _lg_signal_recipes {
+sub lg_recipe {
  my ($signal,%options)=@_;
  $signal=lc($signal||'');
  $signal='dolby_vision' if($signal eq 'dv' || $signal eq 'dolbyvision');
  $signal='hdr10' if($signal eq 'hdr');
  my $library=load_lg_library($options{'root'});
- return grep { ($_->{'signal'}||'') eq $signal } @{$library->{'recipes'}||[]};
-}
-
-# A signal can have one recipe per range of model years: LG moved the SDR
-# contrast default from 85 to 95 with the 2026 sets. Pass model_year to get the
-# right one; an unknown year takes the first (oldest) recipe.
-sub lg_recipe {
- my ($signal,%options)=@_;
- my @recipes=_lg_signal_recipes($signal,%options);
- return undef if(!@recipes);
- my $year=int($options{'model_year'}||0);
- if($year) {
-  foreach my $recipe (@recipes) {
-   my $applies=$recipe->{'applies_to'}||{};
-   next if(defined($applies->{'model_year_min'}) && $year < int($applies->{'model_year_min'}));
-   next if(defined($applies->{'model_year_max'}) && $year > int($applies->{'model_year_max'}));
-   return _clone($recipe);
-  }
+ foreach my $recipe (@{$library->{'recipes'}||[]}) {
+  return _clone($recipe) if(($recipe->{'signal'}||'') eq $signal);
  }
- return _clone($recipes[0]);
-}
-
-# True when a value is the recipe value for this key on some model year. A job
-# saved for one TV carries that TV's default, which is not a user choice to
-# refuse when the queue later runs on another.
-sub lg_recipe_value_known {
- my ($signal,$key,$value,$contract,%options)=@_;
- foreach my $recipe (_lg_signal_recipes($signal,%options)) {
-  foreach my $setting (@{$recipe->{'settings'}||[]}) {
-   next if(($setting->{'wire_key'}||'') ne $key);
-   return 1 if(lg_setting_values_agree($contract,$setting->{'value'},$value));
-  }
- }
- return 0;
+ return undef;
 }
 
 1;

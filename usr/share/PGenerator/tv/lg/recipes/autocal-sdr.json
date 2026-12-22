@@ -3,7 +3,7 @@
   "recipes": [{
     "recipe_id": "lg/autocal/sdr/reference-v1",
     "signal": "sdr",
-    "applies_to": { "model_year_min": 2020, "model_year_max": 2025 },
+    "applies_to": { "model_year_min": 2020 },
     "settings": [
       { "logical_control": "brightness", "wire_key": "brightness", "value": 50, "essential": true },
       { "logical_control": "contrast", "wire_key": "contrast", "value": 85, "essential": true },
@@ -15,21 +15,6 @@
     "evidence": [
       { "source_id": "calibration-software-lg-2023-guide", "strength": "official", "scope": "2023 reference preparation values; operation support must still be resolved for the connected TV." },
       { "source_id": "calibration-software-lg-2024-guide", "strength": "official", "scope": "2024 reference preparation values; operation support must still be resolved for the connected TV." }
-    ]
-  }, {
-    "recipe_id": "lg/autocal/sdr/reference-2026-v1",
-    "signal": "sdr",
-    "applies_to": { "model_year_min": 2026 },
-    "settings": [
-      { "logical_control": "brightness", "wire_key": "brightness", "value": 50, "essential": true },
-      { "logical_control": "contrast", "wire_key": "contrast", "value": 95, "essential": true },
-      { "logical_control": "energy_saving", "wire_key": "energySaving", "value": "off", "essential": true },
-      { "logical_control": "hdr_dynamic_tone_mapping", "wire_key": "hdrDynamicToneMapping", "value": "off", "essential": false, "when_available": true }
-    ],
-    "panel_light_policy": "calibration_target_dependent",
-    "evidence_limit": "LG moved the SDR contrast default from 85 to 95 with the 2026 sets. The value comes from published 2026 B6, C6, G6 and Gallery settings and owner reports, not from an LG document. HDR10 and Dolby Vision stay at 100.",
-    "evidence": [
-      { "source_id": "rtings-lg-2026-settings", "strength": "secondary_guidance", "scope": "SDR Filmmaker Mode contrast 95 on the 2026 OLED models." }
     ]
   }]
 }

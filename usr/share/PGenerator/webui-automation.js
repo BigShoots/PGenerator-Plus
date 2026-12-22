@@ -180,12 +180,6 @@ const PG_AUTOMATION_REFERENCE_MODES=[
 // Adapt the reference table's P1 (TV) and P6 (PGenerator+) columns, not its G1
 // columns, which describe external calibration software.
 // Build fresh objects for each insertion: editing a queued copy never edits the template.
-// LG moved the SDR contrast default from 85 to 95 with the 2026 sets. Same
-// split as tv/lg/recipes/autocal-sdr.json; an unknown TV gets the older value.
-function pgAutomationSdrContrast(){
- const state=typeof window!=='undefined'&&window.lgStatusState||{};
- return Number(state.modelYear)>=2026?95:85;
-}
 function pgAutomationReferenceItems(ids,context){
  const selected=new Set(ids),meter=context||{};
  const panelKey=['backlight','oledLight','oledPixelBrightness'].includes(meter.panel_key)?meter.panel_key:'backlight';
@@ -193,7 +187,7 @@ function pgAutomationReferenceItems(ids,context){
   const sdr=mode.signal==='sdr',hdr=mode.signal==='hdr10',dv=mode.signal==='dv';
   const gamma=sdr?(mode.id==='sdr-cinema'?'2.2':'bt1886'):'st2084',gamut=sdr?'bt709':'p3d65';
   const brightness=mode.id==='sdr-filmmaker'?95:100,range=dv?'2':'1';
-  const settings={brightness:50,contrast:sdr?pgAutomationSdrContrast():100,blackLevel:'auto',sharpness:0,color:50,tint:0,
+  const settings={brightness:50,contrast:sdr?85:100,blackLevel:'auto',sharpness:0,color:50,tint:0,
    peakBrightness:sdr?'off':'high',dynamicContrast:'off',dynamicColor:'off',superResolution:'off',noiseReduction:'off',
    mpegNoiseReduction:'off',smoothGradation:'off',realCinema:'off',energySaving:'off',
    [panelKey]:brightness};

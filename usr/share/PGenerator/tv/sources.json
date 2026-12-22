@@ -102,13 +102,6 @@
       "license": "project",
       "retrieved_at": "2026-11-29",
       "use": "OLED65C2PUA reporting deviceOSReleaseVersion 11.2.0: registering with the signed com.lge.test test remote manifest (serial 3c6f8f15) is granted CAL_START, setExternalPqData 3D LUT and 1D DPG uploads and calibration picture-key reads, and a full AutoCal completes. The unsigned generic identity did not reach these."
-    },
-    "rtings-lg-2026-settings": {
-      "title": "RTINGS calibration settings for the 2026 LG B6, C6, C6H, G6 and Gallery OLED TVs",
-      "url": "https://www.rtings.com/tv/reviews/lg/c6-oled-2026/settings",
-      "license": "reference only",
-      "retrieved_at": "2026-12-22",
-      "use": "SDR Filmmaker Mode contrast 95 on the 2026 models. The 2025 C5 and G5 pages list 85. HDR contrast stays at 100."
     }
   }
 }

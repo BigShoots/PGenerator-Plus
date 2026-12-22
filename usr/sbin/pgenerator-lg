@@ -2395,7 +2395,7 @@ sub lg_picture_reset_workflow (@) {
  my %reset_allowed=map {$_=>1} @$allowed_reset_keys;
  $keys=[grep {$reset_allowed{$_}} @{&lg_picture_reset_unique_keys(\@candidate_keys)}];
  $panel_light_keys=[grep {$reset_allowed{$_}} @$panel_light_keys];
- my $reset_recipe=lg_recipe($signal_mode||"sdr",model_year=>$generation->{"platform_year"});
+ my $reset_recipe=lg_recipe($signal_mode||"sdr");
  my %reference_levels=map {$_->{wire_key}=>$_->{value}} @{ref($reset_recipe) eq "HASH" ? ($reset_recipe->{settings}||[]) : []};
 	my @reset_attempts=();
 	my @reset_keys_succeeded=();
@@ -5025,9 +5025,6 @@ sub lg_sdr_calman_reset_workflow (@) {
   &websocket_close($session);
   return &json_error($start_message||"LG TV rejected SDR calibration reset start.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, steps => \@steps });
  }
- my $sdr_recipe=lg_recipe("sdr",model_year=>$generation->{"platform_year"});
- my ($sdr_contrast)=map {$_->{"value"}} grep {($_->{"wire_key"}||"") eq "contrast"} @{ref($sdr_recipe) eq "HASH" ? ($sdr_recipe->{"settings"}||[]) : []};
- $sdr_contrast=85 if(!defined($sdr_contrast));
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5035,15 +5032,13 @@ foreach my $item (
     # rejects setSystemSettings(backlight=...) outside CAL mode, so reset
     # the panel light / brightness / contrast / color to defaults via the
     # in-session UI_DATA writes that the reference uses (BRIGHTNESS=50,
-    # CONTRAST=85, BACKLIGHT=80, COLOR=50). 2026 and newer sets default
-    # to CONTRAST=95, so that value comes from the recipe for the model
-    # year. BACKLIGHT=80 is the C2
+    # CONTRAST=85, BACKLIGHT=80, COLOR=50). BACKLIGHT=80 is the C2
     # cinema factory default; the reference writes these values before
     # the calibration dial-in rewrites BACKLIGHT_UI_DATA to the live
     # luminance setpoint. Single-rejection per item; does not abort
     # the rest of the reset.
     ["BRIGHTNESS_UI_DATA",50],
-    ["CONTRAST_UI_DATA",$sdr_contrast],
+    ["CONTRAST_UI_DATA",85],
     ["BACKLIGHT_UI_DATA",80],
     ["COLOR_UI_DATA",50],
    ) {
