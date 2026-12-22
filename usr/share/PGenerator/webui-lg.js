@@ -257,8 +257,10 @@ const LG_DISPLAY_CONTROL_ITEMS=[
  {key:'sharpness',label:'Sharpness',type:'number',min:0,max:50,step:1},
  {key:'hSharpness',label:'H Sharpness',type:'number',min:0,max:50,step:1},
  {key:'vSharpness',label:'V Sharpness',type:'number',min:0,max:50,step:1},
- {key:'gamma',label:'Gamma',type:'select',options:['1.9','2.2','2.4','bt1886','BT.1886']},
- {key:'colorTemperature',label:'Color Temperature',type:'select',options:['cool','medium','warm','warm1','warm2','warm3','expert1','expert2']},
+ // webOS takes the gamma preset names and a numeric colour temperature
+ // (-50 warm to 50 cool). The menu text ("2.4", "Warm 2") is refused.
+ {key:'gamma',label:'Gamma',type:'select',options:['low','medium','high1','high2']},
+ {key:'colorTemperature',label:'Color Temperature',type:'number',min:-50,max:50,step:1},
  {key:'colorGamut',label:'Color Gamut',type:'select',options:['auto','native','extended','wide']},
  {key:'energySaving',label:'Energy Saving',type:'select',options:['off','minimum','medium','maximum','auto','screenOff']},
  {key:'dynamicContrast',label:'Dynamic Contrast',type:'select',options:['off','low','medium','high']},
@@ -1227,6 +1229,8 @@ function lgDisplayControlEffectiveMeta(meta){
  return effective;
 }
 
+// What the TV menu calls each gamma preset.
+const LG_GAMMA_LABELS={low:'1.9',medium:'2.2',high1:'2.4',high2:'BT.1886'};
 function lgDisplayControlOptionHtml(meta,value){
  const raw=String(value==null?'':value);
  const seen={};
@@ -1234,7 +1238,8 @@ function lgDisplayControlOptionHtml(meta,value){
  (meta.options||[]).forEach(opt=>{
   const val=String(opt);
   seen[val]=true;
-  html+='<option value="'+lgEscapeHtml(val)+'"'+(raw===val?' selected':'')+'>'+lgEscapeHtml(lgPictureModeLabel(val))+'</option>';
+  const label=(meta.key==='gamma'&&LG_GAMMA_LABELS[val])||lgPictureModeLabel(val);
+  html+='<option value="'+lgEscapeHtml(val)+'"'+(raw===val?' selected':'')+'>'+lgEscapeHtml(label)+'</option>';
  });
  if(raw!==''&&!seen[raw]){
   html='<option value="'+lgEscapeHtml(raw)+'" selected>'+lgEscapeHtml(raw)+'</option>'+html;
