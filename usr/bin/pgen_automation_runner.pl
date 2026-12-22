@@ -26,6 +26,7 @@ use PGAutomationLaunch ();
 use PGAutomationPlan ();
 use PGMath ();
 use PGSignalCode ();
+use PGDvCalPatchRange ();
 use PGLGCapabilities qw(lg_setting_values_agree lg_scoped_request_payload lg_setting_write_accepted lg_readback_unavailable_reason lg_picture_mode_read_forbidden);
 
 my ($RUN_ID, $TOKEN, $LAUNCH_ATTEMPT) = @ARGV;
@@ -958,8 +959,56 @@ sub _grey_code {
     return int(($ire / 100.0) * $max + 0.5);
 }
 
-sub _grey_steps {
+# Dolby Vision calibration patch range (issue #87). Relative-mode DV
+# calibration (the greyscale AutoCal and the DV config pass) uses the operator
+# setting resolved against the connected TV: auto means full range for a 2026
+# LG model and legal otherwise. The queued item may pin the setting; else the
+# saved Calibration page setting applies. The TV identity comes from the reset
+# helper's lg_generation, falling back to the saved LG client store.
+sub _dv_cal_patch_range_setting {
     my ($item) = @_;
+    my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
+    foreach my $value ($cal->{dv_cal_patch_range}, $item->{dv_cal_patch_range}) {
+        return PGDvCalPatchRange::normalize_setting($value)
+            if defined($value) && !ref($value) && $value =~ /^(?:auto|legal|full)$/i;
+    }
+    foreach my $path ('/var/lib/PGenerator/running/meter_settings.json', '/var/lib/PGenerator/meter_settings.json') {
+        my $settings = PGAutomation::read_json_file($path);
+        next if ref($settings) ne 'HASH';
+        return PGDvCalPatchRange::normalize_setting($settings->{dv_cal_patch_range});
+    }
+    return 'auto';
+}
+
+sub _dv_cal_patch_range {
+    my ($item) = @_;
+    my $info = ref($item->{lg_generation}) eq 'HASH' && %{$item->{lg_generation}} ? $item->{lg_generation} : undef;
+    if (!$info) {
+        my $clients = PGAutomation::read_json_file('/var/lib/PGenerator/lg/clients.json');
+        $info = PGDvCalPatchRange::lg_info_from_clients(ref($clients) eq 'HASH' ? $clients : {});
+    }
+    return PGDvCalPatchRange::resolve(_dv_cal_patch_range_setting($item), $info);
+}
+
+# Log the resolved range once per stage and keep it with the item's
+# calibration artifacts, so the report shows which range the run used.
+sub _dv_cal_patch_range_record {
+    my ($item_number, $item, $stage) = @_;
+    my $resolved = _dv_cal_patch_range($item);
+    _log_action(PGDvCalPatchRange::log_line($resolved));
+    _write_artifact(PGAutomation::item_dir($RUN_ID, $item_number) . "/calibration/dv-patch-range-$stage.json",
+        {%$resolved, stage => $stage, dv_map_mode => '2', recorded_at => time()});
+    return $resolved;
+}
+
+sub _dv_cal_patch_range_payload {
+    my ($dv_range) = @_;
+    return () if ref($dv_range) ne 'HASH';
+    return (dv_cal_patch_range_setting => $dv_range->{setting}, dv_cal_patch_range => $dv_range->{range});
+}
+
+sub _grey_steps {
+    my ($item, $dv_range) = @_;
     my $signal = _signal($item);
     my $range = _default_range($item);
     my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
@@ -988,7 +1037,8 @@ sub _grey_steps {
         color_format=>$item->{color_format} || '0',
         ($signal eq 'sdr' ? (autocal_26_codes=>1)
          : $signal eq 'hdr10' ? (hdr20_codes=>1,hdr20_use_limited=>1,hdr20_full=>($range ne '1' ? 1 : 0))
-         : (dv_series=>1,dv_series_code_bits=>12,dv_series_full_range=>0)),
+         : (dv_series=>1,dv_series_code_bits=>12,
+            dv_series_full_range=>(ref($dv_range) eq 'HASH' && $dv_range->{full} ? 1 : 0))),
     });
     die "Unable to build greyscale signal-code policy\n" if !defined($code_policy);
     my @steps;
@@ -1038,10 +1088,11 @@ sub _grey_steps {
 }
 
 sub _grey_payload {
-    my ($item) = @_;
+    my ($item, $dv_range) = @_;
     my $signal = _signal($item);
     my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
-    my $steps = _grey_steps($item);
+    $dv_range = undef if $signal ne 'dv';
+    my $steps = _grey_steps($item, $dv_range);
     my $target_gamma = $cal->{target_gamma} || $item->{target_gamma} || 'bt1886';
     $target_gamma = '2.2' if $signal eq 'hdr10' || $signal eq 'dv';
     my $body = {
@@ -1058,6 +1109,7 @@ sub _grey_payload {
         pattern_signal_range => _default_range($item),
         transport_signal_range => $item->{transport_signal_range} || _default_range($item),
         ($signal eq 'dv' ? (dv_map_mode => '2') : ()),
+        _dv_cal_patch_range_payload($dv_range),
         target_delta_e => 0 + ($cal->{target_delta_e} || $item->{target_delta_e} || 0.5),
         delta_e_formula => $cal->{delta_e_formula} || $item->{delta_e_formula} || 'deitp',
         target_gamma => $target_gamma,
@@ -1203,7 +1255,7 @@ sub _three_d_payload {
 }
 
 sub _dv_payload {
-    my ($item) = @_;
+    my ($item, $dv_range) = @_;
     my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
     my $range = _default_range($item);
     return {
@@ -1211,6 +1263,7 @@ sub _dv_payload {
         _transport_options($item),
         signal_mode => 'dv',
         dv_map_mode => '2',
+        _dv_cal_patch_range_payload($dv_range),
         input_max => 4095,
         display_type => $item->{display_type} || 'lcd',
         ccss_override => $item->{ccss_override} || '',
@@ -3171,9 +3224,10 @@ sub _update_item_snapshot {
 sub _calibration_greyscale_stage {
     my ($item_number, $item) = @_;
     return 0 if !_set_dv_map($item, '2');
+    my $dv_range = _signal($item) eq 'dv' ? _dv_cal_patch_range_record($item_number, $item, 'greyscale') : undef;
     _log('launching LG greyscale AutoCal worker');
     $ACTIVE_WORKER = 'grey';
-    my $grey_start = _start_worker('/api/meter/lg-autocal', '/api/meter/lg-autocal/status', _grey_payload($item));
+    my $grey_start = _start_worker('/api/meter/lg-autocal', '/api/meter/lg-autocal/status', _grey_payload($item, $dv_range));
     if (!$grey_start || ($grey_start->{status} || '') ne 'started') {
         _clear_active_worker();
         $::LAST_ERROR = $grey_start->{message} || 'Unable to start LG greyscale AutoCal';
@@ -3219,9 +3273,10 @@ sub _calibration_volume_stage {
             return 0;
         }
         return 0 if !_set_dv_map($item, '2');
+        my $dv_range = _dv_cal_patch_range_record($item_number, $item, 'dv-config');
         _log('launching Dolby Vision profile worker');
         $ACTIVE_WORKER = 'dv';
-        my $start = _start_worker('/api/lg/dv-profile/start', '/api/lg/dv-profile/status', _dv_payload($item));
+        my $start = _start_worker('/api/lg/dv-profile/start', '/api/lg/dv-profile/status', _dv_payload($item, $dv_range));
         if (!$start || ($start->{status} || '') ne 'started') {
             _clear_active_worker();
             $::LAST_ERROR = $start->{message} || 'Unable to start Dolby Vision profile measurement';

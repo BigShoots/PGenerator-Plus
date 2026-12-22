@@ -51,7 +51,7 @@ sub write_state {
  $state{target_gamma}="2.2";
  $state{dv_map_mode}="2";
  if(ref($config) eq "HASH") {
-  foreach my $key (qw(full_autocal_run_id color_format max_bpc signal_range pattern_signal_range transport_signal_range)) {
+  foreach my $key (qw(full_autocal_run_id color_format max_bpc signal_range pattern_signal_range transport_signal_range dv_cal_patch_range dv_cal_patch_range_setting dv_cal_patch_range_reason)) {
    $state{$key}=$config->{$key} if(defined($config->{$key}));
   }
  }
@@ -140,14 +140,25 @@ $automation_token=$config->{automation_token}
  if(defined($config->{automation_token})
     && $config->{automation_token}=~/^[A-Za-z0-9_.:-]{8,200}$/);
 
+# Dolby Vision calibration patch range (issue #87). This pass runs in Relative
+# map mode, so it uses the range the start handler resolved (full for a 2026
+# LG on auto, legal otherwise). Absent means legal, as before.
+my $dv_full_range=(lc($config->{"dv_cal_patch_range"}||"legal") eq "full") ? 1 : 0;
+$config->{"dv_cal_patch_range"}=$dv_full_range ? "full" : "legal";
+{
+ my $reason=$config->{"dv_cal_patch_range_reason"};
+ $reason=(defined($reason) && $reason ne "") ? $reason : "not supplied, legal";
+ print STDERR '['.PGCalibrationLog::timestamp()."] DV calibration patch range: ".$config->{"dv_cal_patch_range"}." ($reason)\n";
+}
+
 write_state(status=>"running",message=>"Starting Dolby Vision profile measurement",steps=>[]);
 
-# Standard DV uses legal-range 12-bit source RGB inside the packed RGB
-# 8-bit Full transport. Measure the profile with the same exact source
-# domain as the greyscale and colour-series paths.
+# Standard DV carries 12-bit source RGB inside the packed RGB 8-bit Full
+# transport. Measure the profile in the same source domain as the greyscale
+# AutoCal: legal 256..3760, or full 0..4095 when the range resolved to full.
 my $input_max=4095;
-my $black_code=256;
-my $white_code=3760;
+my $black_code=$dv_full_range ? 0 : 256;
+my $white_code=$dv_full_range ? 4095 : 3760;
 my @patches=(
  { name=>"black", r=>$black_code, g=>$black_code, b=>$black_code, kind=>"black" },
  { name=>"white", r=>$white_code, g=>$white_code, b=>$white_code, kind=>"white" },
@@ -203,7 +214,7 @@ sub patch_insert_resolve {
  }
  my $policy=signal_code_policy({
   signal_mode=>"dv",pattern_range=>"limited",transport_range=>"limited",
-  dv_series=>1,dv_series_code_bits=>12,dv_series_full_range=>0,
+  dv_series=>1,dv_series_code_bits=>12,dv_series_full_range=>$dv_full_range,
   dv_interface=>$config->{"dv_interface"}||"standard",
  });
  die "Unable to resolve Dolby Vision insertion signal-code policy\n"
@@ -263,7 +274,7 @@ sub apply_pattern_insert_before_read {
   my $flash=api_json("POST","/api/pattern",{%{$base},input_max=>$input_max,r=>(0+$code),g=>(0+$code),b=>(0+$code)},10);
   return ($flash->{"message"}||"Unable to display pattern insertion patch") if(($flash->{"status"}||"") eq "error");
   select(undef,undef,undef,$ins->{"duration_ms"}/1000.0);
-  my $black=api_json("POST","/api/pattern",{%{$base},input_max=>4095,r=>256,g=>256,b=>256},10);
+  my $black=api_json("POST","/api/pattern",{%{$base},input_max=>4095,r=>$black_code,g=>$black_code,b=>$black_code},10);
   return ($black->{"message"}||"Unable to display black insertion patch") if(($black->{"status"}||"") eq "error");
   select(undef,undef,undef,0.5);
  }
@@ -332,7 +343,8 @@ sub read_patch_impl {
   name => $patch->{"name"},
   input_max => $input_max,
   # Do not make the WebUI infer this from 12-bit wire codes. In particular,
-  # legal black is code 256 rather than zero in standard Dolby Vision.
+  # legal black is code 256 rather than zero in standard Dolby Vision, and
+  # the range can be legal or full (dv_cal_patch_range).
   ire => (($patch->{"kind"}||"") eq "white" ? 100 : 0),
   stimulus => (($patch->{"kind"}||"") eq "white" ? 100 : 0),
   delay_ms => $read_delay_ms,

@@ -7551,7 +7551,8 @@ async function meterAutoCalMeasureHdrPeakLuminance(pictureMode,signalMode){
   // sets the white reference too low (see webui.pm 18305 comment for the
   // matching per-IRE table).
   if(sigMode==='dv'){
-   step={ire:100,stimulus:100,signal_r_pct:100,signal_g_pct:100,signal_b_pct:100,r:3760,g:3760,b:3760,input_max:4095,name:'100%'};
+   const dvWhite=(typeof meterDvCalPatchCodes==='function')?meterDvCalPatchCodes().max:3760;
+   step={ire:100,stimulus:100,signal_r_pct:100,signal_g_pct:100,signal_b_pct:100,r:dvWhite,g:dvWhite,b:dvWhite,input_max:4095,name:'100%'};
   }else if(sigMode==='hdr10'){
    const hdr100=meterLgHdrHundredPercentCodeForRange();
    step={ire:100,stimulus:100,signal_r_pct:100,signal_g_pct:100,signal_b_pct:100,r:hdr100,g:hdr100,b:hdr100,input_max:1023,name:'100%'};
@@ -8391,7 +8392,7 @@ function meterFullAutoCalResolveConfirm(accepted){
  // a bare `true` then fell through start3d to method=matrix via
  // meterFullAutoCalMethodValue().
  if(accepted){
-  const needObj=!!(opts.showPostCalTouchupChoice||opts.showProfilingChoice||opts.showShadowFixChoice||opts.showDarkDetailChoice||opts.showPictureModeChoice);
+  const needObj=!!(opts.showPostCalTouchupChoice||opts.showProfilingChoice||opts.showShadowFixChoice||opts.showDarkDetailChoice||opts.showDvPatchRangeChoice||opts.showPictureModeChoice);
   if(needObj){
    result={accepted:true};
    if(opts.showPictureModeChoice){
@@ -8403,6 +8404,11 @@ function meterFullAutoCalResolveConfirm(accepted){
    }
    if(opts.showShadowFixChoice) result.shadowFixEnabled=meterFullAutoCalShadowFixChoiceValue();
    if(opts.showDarkDetailChoice) result.darkDetailEnabled=meterFullAutoCalDarkDetailChoiceValue();
+   if(opts.showDvPatchRangeChoice){
+    const dvRangeSel=document.getElementById('meterFullAutoCalDvPatchRange');
+    if(dvRangeSel&&typeof meterDvCalPatchRangeChanged==='function') meterDvCalPatchRangeChanged(dvRangeSel);
+    result.dvCalPatchRange=(typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():'auto';
+   }
    if(opts.showProfilingChoice){
     const choice=meterFullAutoCalCaptureProfilingChoice();
     result.method=choice.method;
@@ -8421,7 +8427,7 @@ function meterFullAutoCalResolveConfirm(accepted){
  const overlay=document.getElementById('meterAutoCalOverlay');
  if(overlay) overlay.setAttribute('aria-hidden','true');
  document.body.classList.remove('meter-autocal-active');
- ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
+ ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalDvPatchRangeRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
   const el=document.getElementById(id);
   if(el) el.style.display='none';
  });
@@ -8533,13 +8539,24 @@ function meterFullAutoCalConfirmDialog(options){
 	  darkDetailRow.style.display=opts.showDarkDetailChoice?'':'none';
 	  if(darkDetailChoice&&opts.showDarkDetailChoice) darkDetailChoice.checked=opts.darkDetailDefault===true;
 	 }
+	 // Dolby Vision calibration patch range (issue #87): mirrors the
+	 // Calibration page setting and shows what Auto resolves to for this TV.
+	 const dvPatchRangeRow=document.getElementById('meterFullAutoCalDvPatchRangeRow');
+	 if(dvPatchRangeRow){
+	  dvPatchRangeRow.style.display=opts.showDvPatchRangeChoice?'':'none';
+	  if(opts.showDvPatchRangeChoice){
+	   const dvRangeSel=document.getElementById('meterFullAutoCalDvPatchRange');
+	   if(dvRangeSel&&typeof meterDvCalPatchRangeSetting==='function') dvRangeSel.value=meterDvCalPatchRangeSetting();
+	   try{ if(typeof meterDvCalPatchRangeRefreshLabels==='function') meterDvCalPatchRangeRefreshLabels(); }catch(e){}
+	  }
+	 }
 	 // Hide the whole Options group when no row is showing, otherwise steps that
 	 // reuse this box (pre-cal capture, reset-failure prompt) render a bare
 	 // "OPTIONS" heading with nothing under it.
 	 {
 	  const optionsBlock=document.getElementById('meterFullAutoCalOptionsBlock');
 	  if(optionsBlock){
-	   const anyOption=[touchupChoiceRow,profilingRow,shadowFixRow,darkDetailRow]
+	   const anyOption=[touchupChoiceRow,profilingRow,shadowFixRow,darkDetailRow,dvPatchRangeRow]
 	    .some(row=>row&&row.style.display!=='none');
 	   optionsBlock.style.display=anyOption?'':'none';
 	  }
@@ -9065,7 +9082,7 @@ async function meterStartFullAutoCal(){
  // Display type / meter profile first: the pre-cal report readings below
  // are taken with it.
  if(!(await meterAutoCalAskDisplayTypeFirst())) return;
-	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
+	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showDvPatchRangeChoice:dvSignal,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
 	 meterAutoCalClearApplyAllStatus();
@@ -9476,7 +9493,8 @@ async function meterDvAutoCalStartProfile(firstStatus){
   // launched OUR worker, but a worker without this run's id must never be
   // adopted -- it belongs to a standalone run or another tab.
   full_autocal_run_id:meterFullAutoCalRunId||undefined,
-  calibration_mode_active:!!(window.lgStatusState&&window.lgStatusState.calibrationMode)
+  calibration_mode_active:!!(window.lgStatusState&&window.lgStatusState.calibrationMode),
+  dv_cal_patch_range_setting:(typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():undefined
  };
  let started=null;
  for(let attempt=0;attempt<6;attempt++){
@@ -9723,6 +9741,8 @@ function meterFullAutoCalTouchupTargetY(){
     // posted to a worker whose ladder lacks them are silently dropped.
     // Omitted when off, so the config stays byte-identical to before.
     dark_detail:meterFullAutoCalDarkDetailEnabled()?1:undefined,
+    // Dolby Vision calibration patch range (issue #87); DV only.
+    dv_cal_patch_range_setting:(String(getVal('signal_mode')||'').toLowerCase()==='dv'&&typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():undefined,
     lg_autocal_26_full_ddc_spine:meterAutoCalUseFullDdcSpine(),
     lg_autocal_26_anchor_predrive:false,
     lg_extended_sdr_16_255:meterLgAutoCalUsesExtendedSdr(),
@@ -9894,6 +9914,8 @@ async function meterFullAutoCalStartTouchup(lutStatus){
     // posted to a worker whose ladder lacks them are silently dropped.
     // Omitted when off, so the config stays byte-identical to before.
     dark_detail:meterFullAutoCalDarkDetailEnabled()?1:undefined,
+    // Dolby Vision calibration patch range (issue #87); DV only.
+    dv_cal_patch_range_setting:(String(getVal('signal_mode')||'').toLowerCase()==='dv'&&typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():undefined,
     lg_autocal_26_full_ddc_spine:meterAutoCalUseFullDdcSpine(),
     lg_autocal_26_anchor_predrive:false,
     lg_extended_sdr_16_255:meterLgAutoCalUsesExtendedSdr(),
@@ -10997,6 +11019,8 @@ async function meterAutoCalConfirmAndStart(){
     // posted to a worker whose ladder lacks them are silently dropped.
     // Omitted when off, so the config stays byte-identical to before.
     dark_detail:meterFullAutoCalDarkDetailEnabled()?1:undefined,
+    // Dolby Vision calibration patch range (issue #87); DV only.
+    dv_cal_patch_range_setting:(String(getVal('signal_mode')||'').toLowerCase()==='dv'&&typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():undefined,
     lg_autocal_26_full_ddc_spine:meterAutoCalUseFullDdcSpine(),
     lg_autocal_26_anchor_predrive:false,
     lg_extended_sdr_16_255:meterLgAutoCalUsesExtendedSdr(),
@@ -23562,7 +23586,9 @@ function saveMeterSettings(){
   // HDR tone-mapping config
   hdr_bt2390:chk('meterHdrApplyBT2390'),
   hdr_diffuse_white:val('meterHdrDiffuseWhite'),
-  hdr_diffuse_white_auto:chk('meterHdrDiffuseWhiteAuto')
+  hdr_diffuse_white_auto:chk('meterHdrDiffuseWhiteAuto'),
+  // Dolby Vision calibration patch range: auto / legal / full (issue #87).
+  dv_cal_patch_range:(typeof meterDvCalPatchRangeSetting==='function')?meterDvCalPatchRangeSetting():'auto'
  };
  const carriedCustomSeries=!!meterCustomSeriesDirty;
  if(carriedCustomSeries) meterCustomSeriesBackupWrite(true);
@@ -23800,6 +23826,8 @@ async function loadMeterSettings(attempt){
  setChk('meterSeparateLumError', (greyMode==='eotf') ? s.sep_lum : false);
  meterUpdateSeparateLumVisibility();
  setChk('meterHdrApplyBT2390', s.hdr_bt2390);
+ setVal('meterDvCalPatchRange',/^(?:auto|legal|full)$/.test(String(s.dv_cal_patch_range||''))?s.dv_cal_patch_range:'auto');
+ try{ if(typeof meterDvCalPatchRangeRefreshLabels==='function') meterDvCalPatchRangeRefreshLabels(); }catch(e){}
  setVal('meterHdrDiffuseWhite',s.hdr_diffuse_white);
  setChk('meterHdrDiffuseWhiteAuto',s.hdr_diffuse_white_auto==null?true:s.hdr_diffuse_white_auto);
  meterSyncHdrDiffuseWhiteControl();

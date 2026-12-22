@@ -23,6 +23,7 @@ use PGIdleCard ();
 use PGFan ();
 use PGLut3d ();
 use PGEdidDolby ();
+use PGDvCalPatchRange ();
 use PGCalibrationMath qw(
  calibration_target_context hlg_display_rgb_relative hlg_inverse_oetf hlg_oetf
  saturation_stimulus_for_gamuts
@@ -7239,6 +7240,10 @@ sub webui_meter_lg_autocal_start (@) {
  my ($scoped_body,$scope_error)=&webui_lg_freeze_calibration_context($body);
  return PGAutomation::encode_json({status=>'error',message=>$scope_error}) if($scope_error);
  $body=$scoped_body;
+ # Dolby Vision AutoCal runs in Relative map mode (enforced above), the state
+ # the DV calibration patch range applies to (issue #87).
+ my $_ac_dv_range;
+ ($body,$_ac_dv_range)=&webui_dv_cal_patch_range_apply($body) if($body=~/"signal_mode"\s*:\s*"dv"/i);
  # Final server-side power gate immediately before any meter/session teardown
  # or worker launch. Block a definite CEC off state, but fail open when CEC is
  # unknown or remains powering-on. Older adapters can keep those advisory
@@ -7347,6 +7352,7 @@ my $_ac_target_gamma="bt1886";
   max_bpc => (defined $pgenerator_conf{"max_bpc"} && $pgenerator_conf{"max_bpc"} ne "") ? $pgenerator_conf{"max_bpc"} : "",
   dv_series => (($_ac_signal_mode eq "dv") ? 1 : 0),
   dv_series_code_bits => (($_ac_signal_mode eq "dv") ? 12 : 8),
+  dv_series_full_range => (($_ac_signal_mode eq "dv" && ref($_ac_dv_range) eq "HASH" && $_ac_dv_range->{"full"}) ? 1 : 0),
  );
  my $_ac_insert_patch_code="";
  my $_ac_insert_patch_input_max=255;
@@ -8869,9 +8875,11 @@ sub webui_meter_settings_save (@) {
   grey_ref_mode gray_world rgb_formula de_form color_de_form target_gamma
   target_white_x target_white_y custom_d65_enabled white_point_mode awp_profile awp_observer awp_reference
   hdr_bt2390 hdr_diffuse_white hdr_diffuse_white_auto incl_lum sep_lum color_incl_lum color_sep_lum simulate_spectro
+  dv_cal_patch_range
  );
  my @parts;
  while($body=~/"(\w+)"\s*:\s*("[^"\\]*(?:\\.[^"\\]*)*"|-?\d+(?:\.\d+)?|true|false|null)/g) {
+  next if($1 eq "dv_cal_patch_range" && $2 !~ /^"(?:auto|legal|full)"$/);
   push @parts, "\"$1\":$2" if($allowed{$1});
  }
  my $safe="{".join(",",@parts)."}";
@@ -8935,6 +8943,77 @@ sub webui_meter_settings_save (@) {
  return '{"status":"ok"}' if(($saved_runtime || $saved_persist) && $custom_series_store_ok);
  &log("WebUI: meter settings save failed (runtime=$_meter_settings_runtime persist=$_meter_settings_persist)");
  return '{"status":"error","message":"Failed to save meter settings"}';
+}
+
+# Dolby Vision calibration patch range (issue #87). The Calibration page
+# setting (auto / legal / full), read the way webui_meter_settings_load picks
+# its source. Absent or unrecognised means auto.
+sub webui_dv_cal_patch_range_saved_setting (@) {
+ foreach my $path ($_meter_settings_runtime,$_meter_settings_persist,$_meter_settings_persist_legacy,$_meter_settings_file) {
+  next unless(-f $path);
+  my $json="";
+  if(open(my $fh,"<",$path)) { local $/; $json=<$fh>; close($fh); }
+  next if(!defined($json) || $json!~/^\s*\{/);
+  return PGDvCalPatchRange::normalize_setting($1) if($json=~/"dv_cal_patch_range"\s*:\s*"(auto|legal|full)"/i);
+  return "auto";
+ }
+ return "auto";
+}
+
+# Resolve the range for a Relative-mode DV calibration worker. A caller may
+# pin the setting in the request (dv_cal_patch_range_setting); otherwise the
+# saved setting applies. The TV identity is the request's LG generation when
+# it carries one, else the saved LG client store. PGDvCalPatchRange owns the
+# decision itself.
+sub webui_dv_cal_patch_range_resolve (@) {
+ my ($config)=@_;
+ $config={} if(ref($config) ne "HASH");
+ my $setting=$config->{"dv_cal_patch_range_setting"};
+ $setting=&webui_dv_cal_patch_range_saved_setting()
+  if(!defined($setting) || ref($setting) || $setting!~/^(?:auto|legal|full)$/i);
+ my $info;
+ foreach my $key (qw(lg_generation preflight_lg_generation)) {
+  if(ref($config->{$key}) eq "HASH" && %{$config->{$key}}) { $info=$config->{$key}; last; }
+ }
+ if(!$info) {
+  my $clients=eval { &lg_load_clients() } || {};
+  my $client=eval { &lg_primary_client($clients) } || {};
+  $info=PGDvCalPatchRange::lg_info_from_clients($clients,$client);
+ }
+ return PGDvCalPatchRange::resolve($setting,$info);
+}
+
+# Apply the resolved range to a Relative-mode DV calibration worker request:
+# stamp the decision for the worker and its report, and bring any 12-bit DV
+# step codes into that range when the caller built them in the other one. A
+# legal run built legal (every non-2026 TV on auto) keeps its body unchanged
+# apart from the appended stamps. Returns ($body,$resolved).
+sub webui_dv_cal_patch_range_apply (@) {
+ my ($body)=@_;
+ my $config=PGAutomation::decode_json($body);
+ return ($body,undef) if(ref($config) ne "HASH");
+ my $resolved=&webui_dv_cal_patch_range_resolve($config);
+ my $interface=$config->{"dv_interface"}||"standard";
+ my $converted=(ref($config->{"steps"}) eq "ARRAY")
+  ? PGDvCalPatchRange::convert_dv_steps($config->{"steps"},$resolved->{"full"},$interface) : 0;
+ my %stamp=(
+  dv_cal_patch_range=>$resolved->{"range"},
+  dv_cal_patch_range_setting=>$resolved->{"setting"},
+  dv_cal_patch_range_reason=>$resolved->{"reason"},
+  dv_cal_patch_range_model_year=>$resolved->{"model_year"}+0,
+ );
+ if($converted) {
+  $config->{$_}=$stamp{$_} foreach(keys %stamp);
+  $body=PGAutomation::encode_json($config);
+  &log("WebUI: DV calibration steps re-encoded to ".$resolved->{"range"}." range ($converted steps)");
+ } else {
+  $body=~s/,?\s*"dv_cal_patch_range(?:_setting|_reason|_model_year)?"\s*:\s*(?:"(?:[^"\\]|\\.)*"|-?\d+)//g;
+  $body=~s/\{\s*,/{/;
+  my $tail=join(",",map { '"'.$_.'":'.($_ eq "dv_cal_patch_range_model_year" ? int($stamp{$_}) : '"'.&_webui_json_escape($stamp{$_}).'"') } sort keys %stamp);
+  $body=~s/\}\s*\z/,$tail}/;
+ }
+ &log("WebUI: ".PGDvCalPatchRange::log_line($resolved));
+ return ($body,$resolved);
 }
 
 # Solved 3D-LUT listing/download for the WebUI (files written by

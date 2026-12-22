@@ -17,6 +17,7 @@ use Socket qw(inet_aton sockaddr_in);
 use threads::shared;
 use PGLGVerification qw(verify_lg_panel_light);
 use PGLGCapabilities qw(lg_record_setting_observation);
+use PGDvCalPatchRange ();
 
 # Serializes synchronous LG helper conversations across the WebUI's worker
 # threads (see lg_helper_run). One TV, one conversation at a time.
@@ -1876,6 +1877,9 @@ sub lg_status_data (@) {
  my $auto_host=$auto->{"host"}||"";
  my $stored_name=$client->{"name"}||$client->{"model_name"}||"";
  my $model_name=$client->{"model_name"}||"";
+ # What Auto resolves to for the Dolby Vision calibration patch range on this
+ # TV (issue #87), so the Calibration page can show it beside the setting.
+ my $dv_cal_auto=PGDvCalPatchRange::resolve("auto",PGDvCalPatchRange::lg_info_from_clients($clients,$client));
  my $software_version=$client->{"software_version"}||"";
  my $transport=$client->{"transport"}||"";
  my $last_error=$client->{"last_error"}||$clients->{"last_error"}||"";
@@ -1970,6 +1974,8 @@ sub lg_status_data (@) {
    auto_host => $auto_host,
   stored_name => $stored_name,
     model_name => $model_name,
+    model_year => $dv_cal_auto->{"model_year"}+0,
+    dv_cal_patch_range_auto => $dv_cal_auto->{"range"},
     software_version => $software_version,
     transport => $transport,
     calibration_mode => &lg_json_bool($calibration_mode),
@@ -3229,6 +3235,10 @@ sub webui_meter_lg_dv_profile_start (@) {
  my ($scoped_body,$scope_error)=&webui_lg_freeze_calibration_context($body);
  return &lg_encode_json({status=>'error',message=>$scope_error}) if($scope_error);
  $body=$scoped_body;
+ # The DV config pass reads its five patches in Relative map mode, so it uses
+ # the Dolby Vision calibration patch range (issue #87).
+ my $_dv_cal_range;
+ ($body,$_dv_cal_range)=&webui_dv_cal_patch_range_apply($body);
  my $_dv_display_model=&webui_lg_display_model_name({});
  if($_dv_display_model ne "" && $body!~/"display_model"\s*:/) {
   $_dv_display_model=~s/\\/\\\\/g; $_dv_display_model=~s/"/\\"/g;
@@ -3251,7 +3261,8 @@ sub webui_meter_lg_dv_profile_start (@) {
  my $_dv_ins_body=&lg_decode_json($body);
  if(ref($_dv_ins_body) eq "HASH" && $_dv_ins_body->{"patch_insert"}) {
   my $_dv_range=$_dv_ins_body->{"pattern_signal_range"}||$_dv_ins_body->{"signal_range"}||"";
-  my %_dv_opts=( dv_series => 1 );
+  my %_dv_opts=( dv_series => 1,
+   dv_series_full_range => ((ref($_dv_cal_range) eq "HASH" && $_dv_cal_range->{"full"}) ? 1 : 0) );
   my ($p_code,$p_im)=("",255);
   my ($t_code,$t_im)=("",255);
   if($_dv_ins_body->{"patch_insert_patch_enabled"}) {

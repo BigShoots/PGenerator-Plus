@@ -817,6 +817,17 @@ __PG_LOGO_DARK__
            3D LUT button's place and the 3D LUT button is hidden. -->
       <button class="btn btn-sm btn-secondary" data-autocal-series="dv-profile" onclick="meterSelectAutoCalDvProfile()" style="display:none">DV Config</button>
       <button class="btn btn-sm btn-secondary" data-autocal-series="tone-map" onclick="meterSelectAutoCalToneMap()">Tone Map</button>
+      <!-- Dolby Vision calibration patch range (issue #87). Shown in DV signal
+           mode only. Applies to the Relative-mode calibration passes
+           (greyscale AutoCal and DV Config); pre-cal and post-cal reports
+           stay legal. -->
+      <label id="meterDvCalPatchRangeWrap" style="display:none;align-items:center;gap:6px;font-size:.72rem;color:var(--text2)" title="Code range for the Dolby Vision calibration patches, used while the TV is in Relative mode for the greyscale AutoCal and DV Config. Pre-cal and post-cal reports always use legal range. Auto picks full range for a 2026 LG TV and legal range for any other TV.">DV patch range
+       <select id="meterDvCalPatchRange" class="inline-select" onchange="meterDvCalPatchRangeChanged(this)">
+        <option value="auto" selected>Auto (Legal 256-3760, TV model unknown)</option>
+        <option value="legal">Legal (256-3760)</option>
+        <option value="full">Full (0-4095)</option>
+       </select>
+      </label>
      </div>
     </div>
     <div id="meterToneMapPanel" style="display:none;margin:0 0 10px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15;max-width:520px">
@@ -2314,6 +2325,17 @@ __PG_AUTOMATION_CARD__
 		     </span>
 		     <span class="fac-option-hint" id="meterFullAutoCalDarkDetailHint">Calibrates additional patches between the standard points, concentrated in the dark end, so those levels are measured instead of interpolated. Adds roughly 20 minutes to the run.</span>
 		    </label>
+		    <div id="meterFullAutoCalDvPatchRangeRow" class="fac-option" style="display:none">
+		     <span class="fac-option-main">DV patch range</span>
+		     <span class="fac-option-controls">
+		      <select id="meterFullAutoCalDvPatchRange">
+		       <option value="auto" selected>Auto (Legal 256-3760, TV model unknown)</option>
+		       <option value="legal">Legal (256-3760)</option>
+		       <option value="full">Full (0-4095)</option>
+		      </select>
+		     </span>
+		     <span class="fac-option-hint">Code range for the greyscale and DV Config patches, read while the TV is in Relative mode. Pre-cal and post-cal reports always use legal range. Auto picks full range for a 2026 LG TV and legal range for any other TV.</span>
+		    </div>
 		    <label id="meterFullAutoCalShadowFixRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">
 		      <input type="checkbox" id="meterFullAutoCalShadowFixEnabled">

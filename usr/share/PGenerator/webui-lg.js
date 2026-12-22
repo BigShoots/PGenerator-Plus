@@ -1524,6 +1524,8 @@ function renderLgStatus(r){
 		  ip:r.manual_ip||r.stored_ip||r.auto_ip||'',
 		  modelName:lgDisplayNameFromStatus(r),
 		  displayName:lgDisplayNameFromStatus(r),
+		  modelYear:Number(r.model_year)||0,
+		  dvCalPatchRangeAuto:r.dv_cal_patch_range_auto==='full'?'full':'legal',
 		  tvPower:r.tv_power||'',
 		  currentInputChecked:connected&&!!previousState.currentInputChecked,
 		  currentInputDisplay:connected?(previousState.currentInputDisplay||''):'',
@@ -1536,6 +1538,7 @@ function renderLgStatus(r){
 		 };
 	 renderLgTopStatus(r);
 	 lgRenderCurrentInput();
+	 try{ if(typeof meterDvCalPatchRangeRefreshLabels==='function') meterDvCalPatchRangeRefreshLabels(); }catch(e){}
 	 if(typeof pgSyncAutomationWorkspaceAvailability==='function') pgSyncAutomationWorkspaceAvailability();
 	 // While a pairing waits for its PIN the badge reopens the PIN entry, so
 	 // closing the LG Connect dialog cannot strand the operator.

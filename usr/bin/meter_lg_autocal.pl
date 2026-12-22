@@ -5373,6 +5373,16 @@ sub sanitize_count {
  return $raw;
 }
 
+# Dolby Vision calibration patch range (issue #87). A DV AutoCal runs in
+# Relative map mode; the start handler resolves the range (full for a 2026 LG
+# on auto, legal otherwise), re-encodes the steps and stamps it here. Absent
+# means legal, as before.
+sub dv_cal_full_range {
+ my ($config)=@_;
+ return 0 if(ref($config) ne "HASH" || lc($config->{"signal_mode"}||"") ne "dv");
+ return (lc($config->{"dv_cal_patch_range"}||"legal") eq "full") ? 1 : 0;
+}
+
 sub _patch_insert_resolve {
  # Returns ($code,$input_max) for a single insertion type. Prefers the
  # webui-precomputed pair (mode-correct, matches the greyscale ladder);
@@ -5397,7 +5407,7 @@ sub _patch_insert_resolve {
   $input{transport_range}="limited";
   $input{dv_series}=1;
   $input{dv_series_code_bits}=12;
-  $input{dv_series_full_range}=0;
+  $input{dv_series_full_range}=dv_cal_full_range($config);
   $input{dv_interface}=$config->{"dv_interface"}||"standard";
  }
  my $policy=signal_code_policy(\%input);
@@ -5469,8 +5479,9 @@ sub apply_pattern_insert_before_read {
   select(undef,undef,undef,$dur_s);
   # Step 2: dead black screen to reset panel ABL / pixel charge between
   # the insertion flash and the measurement patch.
+  my $dv_black=dv_cal_full_range($config) ? 0 : 256;
   my $black_payload=(lc($config->{"signal_mode"}||"sdr") eq "dv")
-   ? {%{$base_payload},input_max=>4095,r=>256,g=>256,b=>256}
+   ? {%{$base_payload},input_max=>4095,r=>$dv_black,g=>$dv_black,b=>$dv_black}
    : {%{$base_payload},input_max=>$input_max,r=>0,g=>0,b=>0};
   my $black_result=api_json("POST","/api/pattern",$black_payload,10);
   return $black_result->{"message"}||"Unable to display black insertion patch" if(($black_result->{"status"}||"") eq "error");
@@ -13030,6 +13041,13 @@ sub write_state {
  $state={} if(ref($state) ne "HASH");
  PGAutomation::stamp_worker_state($state,$LG_AUTOCAL_CONFIG);
  $state->{"autocal"}=JSON::PP::true;
+ # Record which DV calibration patch range the run used (issue #87).
+ if(ref($LG_AUTOCAL_CONFIG) eq "HASH" && lc($LG_AUTOCAL_CONFIG->{"signal_mode"}||"") eq "dv") {
+  $state->{"dv_cal_patch_range"}=dv_cal_full_range($LG_AUTOCAL_CONFIG) ? "full" : "legal";
+  foreach my $key (qw(dv_cal_patch_range_setting dv_cal_patch_range_reason)) {
+   $state->{$key}=$LG_AUTOCAL_CONFIG->{$key} if(defined($LG_AUTOCAL_CONFIG->{$key}));
+  }
+ }
  write_file($state_file,$json->encode($state));
  # Automation polls the status route every two seconds and reads only the
  # keys in PGAutomation::WORKER_STATUS_SUMMARY_KEYS, so a small sidecar beside
@@ -22780,6 +22798,11 @@ if($LG_AUTOCAL_DARK_DETAIL) {
  my @layout_slots=ddc_slots_for_layout($LG_AUTOCAL_DDC_LAYOUT);
  log_line("Dark Detail enabled: layout=$LG_AUTOCAL_DDC_LAYOUT adds ".scalar(@dd)." patches (".join(", ",@dd).") -> "
   .scalar(@layout_slots)." slots total; spline anchors unchanged");
+}
+if($signal_mode eq "dv") {
+ my $reason=$config->{"dv_cal_patch_range_reason"};
+ $reason=(defined($reason) && $reason ne "") ? $reason : "not supplied, legal";
+ log_line("DV calibration patch range: ".(dv_cal_full_range($config) ? "full" : "legal")." ($reason)");
 }
 my $max_iterations=defined($config->{"max_iterations"}) ? int($config->{"max_iterations"}) : 80;
 my $min_iterations=autocal_config_is_touchup($config) ? 4 : 12;
