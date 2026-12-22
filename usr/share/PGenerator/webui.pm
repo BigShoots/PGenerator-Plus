@@ -12387,7 +12387,8 @@ sub webui_info_json (@) {
   next if(!$iface);
   $cached_ip{$iface}=&read_from_file($f);
  }
- my $ip_json=&webui_interfaces_json(`timeout 3 ip -o -4 addr show scope global 2>/dev/null`,\%cached_ip);
+ my $live_ip=`timeout 3 ip -o -4 addr show scope global 2>/dev/null`;
+ my $ip_json=&webui_interfaces_json($live_ip,\%cached_ip);
  my $ethernet="absent";
  if(-d "/sys/class/net/eth0") {
   my $carrier=&read_from_file("/sys/class/net/eth0/carrier");
