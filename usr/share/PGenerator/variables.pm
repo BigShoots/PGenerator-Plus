@@ -144,12 +144,10 @@ sub pg_mode_userdef_twins(@) {
 
 sub pg_dv_transport_max_bpc(@) {
  return "12" if(&pg_dv_transport_mode(@_) eq "lldv");
- foreach my $candidate (@_) {
-  next if(!defined $candidate || $candidate !~ /^\d+$/);
-  return "10" if(int($candidate) == 10);
-  return "8" if(int($candidate) == 8);
- }
- return "10" if(int($pgenerator_conf{"max_bpc"} || 0) == 10);
+ # Standard Dolby Vision is tunnelled in 8-bit RGB by definition, so the link
+ # is always 8 bpc whatever bit depth was requested or saved. A deeper link
+ # adds nothing to the tunnel and 10-bit RGB at 4K60 exceeds the HDMI clock
+ # the Pi can drive.
  return "8";
 }
 

@@ -11739,7 +11739,7 @@ sub webui_config_json (@) {
   $json_conf{"is_std_dovi"}=&pg_dv_transport_std_flag($json_dv_transport);
   $json_conf{"dv_interface"}=&pg_dv_transport_interface($json_dv_transport);
   $json_conf{"color_format"}=&pg_dv_transport_color_format($json_dv_transport);
-  $json_conf{"max_bpc"}=&pg_dv_transport_max_bpc($json_conf{"max_bpc"});
+  $json_conf{"max_bpc"}=&pg_dv_transport_max_bpc($json_dv_transport);
  }
  my $json="{";
  my $first=1;

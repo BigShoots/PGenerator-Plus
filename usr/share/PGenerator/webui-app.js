@@ -1472,6 +1472,9 @@ function updateDropdowns(){
  const fmtSel=document.getElementById('color_format');
  const bpcSel=document.getElementById('max_bpc');
  const modeSel=document.getElementById('mode_idx');
+ // Only Standard Dolby Vision locks the bit depth; every other mode gets the
+ // list back.
+ if(bpcSel){ bpcSel.disabled=false; bpcSel.title=''; }
 	 if(sm==='dv'){
 	  const transportSel=document.getElementById('dv_transport');
 	  // Named dvTransports: a "modes" here shadowed the resolution list the
@@ -1482,7 +1485,12 @@ function updateDropdowns(){
 	  const dvTransport=dvTransportDefaults(getVal('dv_transport'));
 	  setVal('dv_transport',dvTransport.dv_transport);
 	  setVal('dv_interface',dvTransport.dv_interface);
-  const allowedBpc=dvTransport.dv_transport==='lldv'?['12']:['8','10'];
+  const allowedBpc=dvTransport.dv_transport==='lldv'?['12']:['8'];
+  // Standard DV is locked to 8-bit, so the list is shown greyed out.
+  if(dvTransport.dv_transport!=='lldv'){
+   bpcSel.disabled=true;
+   bpcSel.title='Standard Dolby Vision is an 8-bit RGB tunnel, so the bit depth is fixed at 8-bit.';
+  }
   const targetFmt=dvTransport.color_format;
   Array.from(fmtSel.options).forEach(function(o){o.disabled=o.value!==targetFmt;o.style.display=o.value===targetFmt?'':'none';});
   fmtSel.value=targetFmt;
@@ -2744,8 +2752,9 @@ function dvTransportMode(value){
  // Same rule as pg_dv_transport_mode() in variables.pm.
  return String(value||'').toLowerCase()==='lldv' ? 'lldv' : 'standard';
 }
+// Standard Dolby Vision is an 8-bit RGB tunnel, so its link is always 8-bit.
 function dvRgbMaxBpc(value){
- return String(value||'').trim()==='10' ? '10' : '8';
+ return '8';
 }
 function dvTransportDefaults(mode){
  if(dvTransportMode(mode)==='lldv'){
