@@ -2151,8 +2151,9 @@ PY
 }
 
 normalize_oled_zero_black_reading() {
- local reading="$1"
- READING_JSON="$reading" DISPLAY_TYPE_VALUE="$DISPLAY_TYPE" CCSS_FILE_VALUE="${CCSS_FILE:-}" "${PYTHON_BIN:-python}" - <<'PY'
+ local reading="$1" r="${2:-}" g="${3:-}" b="${4:-}" input_max="${5:-}"
+ READING_JSON="$reading" DISPLAY_TYPE_VALUE="$DISPLAY_TYPE" CCSS_FILE_VALUE="${CCSS_FILE:-}" \
+ R_CODE="$r" G_CODE="$g" B_CODE="$b" INPUT_MAX_VALUE="$input_max" "${PYTHON_BIN:-python}" - <<'PY'
 import json, os, sys
 
 def finite(value):
@@ -2177,6 +2178,18 @@ def num(value):
         return n if finite(n) else None
     except Exception:
         return None
+
+# A patch is black only when the codes sent to the display are black. Series
+# that number their patches (the Display Profiler uses the patch index as ire)
+# can carry ire 0 on a full white patch, and that must never be zeroed.
+codes = [num(os.environ.get(key)) for key in ("R_CODE", "G_CODE", "B_CODE")]
+if all(code is not None for code in codes):
+    input_max = num(os.environ.get("INPUT_MAX_VALUE"))
+    if input_max is None or input_max <= 0:
+        input_max = 255.0
+    legal_black = round(16.0 * (input_max + 1.0) / 256.0)
+    if max(codes) > legal_black:
+        sys.exit(1)
 
 name = str(rd.get("name", "")).strip().lower()
 ire_values = [num(rd.get(key)) for key in ("ire", "nominal_ire", "plot_ire", "stimulus")]
@@ -2849,7 +2862,7 @@ EOJSON
   fi
  fi
 
- NORMALIZED_READING=$(normalize_oled_zero_black_reading "$READING" 2>/dev/null || true)
+ NORMALIZED_READING=$(normalize_oled_zero_black_reading "$READING" "$R" "$G" "$B" "$INPUT_MAX" 2>/dev/null || true)
  if [[ -n "$NORMALIZED_READING" ]]; then
   echo "[$(date '+%H:%M:%S.%3N')] oled zero black normalized: step=$STEP_NUM ire=$IRE name=$NAME" >> /tmp/meter_series_debug.log
   READING="$NORMALIZED_READING"
