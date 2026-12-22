@@ -770,31 +770,117 @@ function pgAutomationUpdateReadingsHint(){
  const hint=pgAutomationEl('ReadingsHint');
  if(hint)hint.style.display=pgAutomationChecked('Pre')||pgAutomationChecked('Post')?'none':'';
 }
-// White point presets for an item. The item stores only x and y; the list is
-// a quick way to fill them, and it shows which preset the values match.
+// White point for an item. The item stores x and y, which is what the run
+// uses. target_white_source records how they were chosen (an alternative white
+// with its display, observer and reference, or a measured white) so the editor
+// shows the same choice when the item is opened again.
 const PG_AUTOMATION_WHITE_PRESETS={d65:[.3127,.3290],d93:[.2831,.2971],d60:[.3217,.3377],d50:[.3457,.3585]};
-function pgAutomationWhitePresetSync(){
+let pgAutomationAwpRequest=0;
+function pgAutomationWhiteXy(){
+ const x=parseFloat(pgAutomationEl('WhiteX')?.value||''),y=parseFloat(pgAutomationEl('WhiteY')?.value||'');
+ return (x>0&&y>0&&x+y<1)?{x,y}:null;
+}
+function pgAutomationWhiteInfo(text){
+ const info=pgAutomationEl('WhiteInfo');
+ if(info){info.textContent=text||'';info.style.display=text?'':'none';}
+}
+// Shows the controls that belong to the selected choice.
+function pgAutomationWhiteControls(){
+ const mode=pgAutomationEl('WhitePreset')?.value||'d65';
+ ['AwpProfileField','AwpObserverField','AwpReferenceField'].forEach(id=>{const el=pgAutomationEl(id);if(el)el.hidden=mode!=='awp';});
+ const measure=pgAutomationEl('MeasureWhiteField');
+ if(measure)measure.hidden=mode!=='measured';
+ ['WhiteX','WhiteY'].forEach(id=>{const el=pgAutomationEl(id);if(el)el.readOnly=mode==='awp'||mode==='measured';});
+ if(mode==='measured')pgAutomationWhiteInfo('Measure white shows a white patch and reads it with the meter. The item keeps that x and y.');
+ else if(mode!=='awp')pgAutomationWhiteInfo('');
+}
+// The display, observer and reference lists are the ones on the Calibration
+// page, so a profile added there is available here too.
+function pgAutomationAwpFill(source){
+ [['AwpProfile','meterAwpProfile','profile'],['AwpObserver','meterAwpObserver','observer'],['AwpReference','meterAwpReference','reference']].forEach(([mine,page,key])=>{
+  const el=pgAutomationEl(mine),from=document.getElementById(page);
+  if(!el||!from)return;
+  const keep=(source&&source[key])||el.value||from.value;
+  el.innerHTML=from.innerHTML;
+  el.value=keep;
+  if(el.value!==keep)el.value=from.value;
+ });
+}
+async function pgAutomationAwpCompute(){
+ const value=String(pgAutomationEl('AwpProfile')?.value||''),cut=value.indexOf(':'),request=++pgAutomationAwpRequest;
+ if(cut<1){pgAutomationWhiteInfo('Choose a display.');return false;}
+ pgAutomationWhiteInfo('Calculating...');
+ let r=null;
+ try{
+  r=await fetchJSON('/api/awp/compute',{method:'POST',headers:{'Content-Type':'application/json'},_quiet:true,
+   body:JSON.stringify({source:value.slice(0,cut),ccss:value.slice(cut+1),observer:pgAutomationEl('AwpObserver')?.value||'2015_2',reference:pgAutomationEl('AwpReference')?.value||'d65'})});
+ }catch(e){r=null;}
+ if(request!==pgAutomationAwpRequest||pgAutomationEl('WhitePreset')?.value!=='awp')return false;
+ const x=r?Number(r.x):NaN,y=r?Number(r.y):NaN;
+ if(!(r&&r.status==='ok'&&x>0&&y>0&&x+y<1)){
+  pgAutomationWhiteInfo((r&&r.message)||'Could not calculate a white point for this display.');
+  return false;
+ }
+ pgAutomationEl('WhiteX').value=x.toFixed(4);
+ pgAutomationEl('WhiteY').value=y.toFixed(4);
+ pgAutomationWhiteInfo('Alternative white: x '+x.toFixed(4)+'  y '+y.toFixed(4));
+ return true;
+}
+async function pgAutomationMeasureWhite(){
+ if(typeof meterMeasureWhiteXy!=='function'){pgAutomationWhiteInfo('The meter is not available on this page.');return false;}
+ const xy=await meterMeasureWhiteXy(pgAutomationEl('MeasureWhiteBtn'));
+ if(!xy)return false;
+ pgAutomationEl('WhiteX').value=Number(xy.x).toFixed(4);
+ pgAutomationEl('WhiteY').value=Number(xy.y).toFixed(4);
+ pgAutomationWhiteInfo('Measured white: x '+Number(xy.x).toFixed(4)+'  y '+Number(xy.y).toFixed(4));
+ return true;
+}
+// Sets the list from the x and y in the fields. source is the saved choice of
+// the item being opened; without it the values are matched to a preset.
+function pgAutomationWhitePresetSync(source){
  const sel=pgAutomationEl('WhitePreset');
  if(!sel)return;
- const x=parseFloat(pgAutomationEl('WhiteX')?.value||''),y=parseFloat(pgAutomationEl('WhiteY')?.value||'');
- const match=Object.keys(PG_AUTOMATION_WHITE_PRESETS).find(k=>Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][0]-x)<5e-5&&Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][1]-y)<5e-5);
- sel.value=match||'custom';
+ const xy=pgAutomationWhiteXy();
+ const match=xy&&Object.keys(PG_AUTOMATION_WHITE_PRESETS).find(k=>Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][0]-xy.x)<5e-5&&Math.abs(PG_AUTOMATION_WHITE_PRESETS[k][1]-xy.y)<5e-5);
+ const mode=source&&(source.mode==='awp'||source.mode==='measured')?source.mode:'';
+ sel.value=match||mode||'custom';
+ pgAutomationWhiteControls();
+ if(sel.value==='awp'){
+  pgAutomationAwpFill(source);
+  if(xy)pgAutomationWhiteInfo('Alternative white: x '+xy.x.toFixed(4)+'  y '+xy.y.toFixed(4));
+ }
 }
 function pgAutomationWhitePresetChanged(){
  const sel=pgAutomationEl('WhitePreset');
  if(!sel)return;
  let xy=PG_AUTOMATION_WHITE_PRESETS[sel.value]||null;
  if(sel.value==='page'){
-  // The white point selected on the Calibration page (an alternative,
-  // measured or custom white), copied into this item as x and y.
+  // The white point selected on the Calibration page, copied into this item
+  // together with how it was chosen there.
   const wp=(typeof meterTargetWhitePoint==='function')?meterTargetWhitePoint():null;
   xy=(wp&&wp.x>0&&wp.y>0)?[wp.x,wp.y]:PG_AUTOMATION_WHITE_PRESETS.d65;
+  const pageMode=String(document.getElementById('meterWhitePointMode')?.value||'');
+  const enabled=typeof meterTargetWhitePointEnabled==='function'&&meterTargetWhitePointEnabled();
+  pgAutomationEl('WhiteX').value=Number(xy[0]).toFixed(4);
+  pgAutomationEl('WhiteY').value=Number(xy[1]).toFixed(4);
+  const val=id=>String(document.getElementById(id)?.value||'');
+  pgAutomationWhitePresetSync(enabled&&(pageMode==='awp'||pageMode==='measured')
+   ?{mode:pageMode,profile:val('meterAwpProfile'),observer:val('meterAwpObserver'),reference:val('meterAwpReference')}:null);
+  return;
  }
  if(xy){
   pgAutomationEl('WhiteX').value=Number(xy[0]).toFixed(4);
   pgAutomationEl('WhiteY').value=Number(xy[1]).toFixed(4);
  }
- if(sel.value==='page')pgAutomationWhitePresetSync();
+ pgAutomationWhiteControls();
+ if(sel.value==='awp'){pgAutomationAwpFill(null);pgAutomationAwpCompute();}
+}
+// How the white point was chosen, saved with the item.
+function pgAutomationWhiteSource(){
+ const mode=pgAutomationEl('WhitePreset')?.value||'d65';
+ if(mode==='awp')return {mode,profile:pgAutomationEl('AwpProfile')?.value||'',observer:pgAutomationEl('AwpObserver')?.value||'',reference:pgAutomationEl('AwpReference')?.value||''};
+ if(mode==='measured')return {mode};
+ return null;
 }
 function pgAutomationNumber(id,fallback,min,max){
  const value=Number(pgAutomationValue(id,fallback));
@@ -823,6 +909,7 @@ function pgAutomationRecipeFromForm(){
  PG_AUTOMATION_SERIES.forEach(([suffix,key])=>{const prefix='Quality'+(suffix==='Grey'?'':suffix);limits[key]={avg:pgAutomationNumber(prefix+'Avg',2,0,10000),max:pgAutomationNumber(prefix+'Max',5,0,10000)};});
  const white={x:pgAutomationNumber('WhiteX',.3127,.01,.9),y:pgAutomationNumber('WhiteY',.329,.01,.9)};
  if(white.x+white.y>=1)throw new Error('White point x + y must be below 1.');
+ const whiteSource=pgAutomationWhiteSource();
  Object.assign(recipe,{
   name:pgAutomationValue('RecipeName','Automation item'),signal_format:signal,picture_mode:pgAutomationValue('PictureMode',''),
   settings,stages,pre_series:pre,post_series:post,tv_gamma_follows_target:signal==='sdr'&&pgAutomation.gammaFollowsTarget,
@@ -839,6 +926,7 @@ function pgAutomationRecipeFromForm(){
   transport_signal_range:pgAutomationValue('Range','2'),rgb_quant_range:pgAutomationValue('Range','2'),
   max_bpc:signal==='dv'?8:pgAutomationNumber('BitDepth',10,8,10),display_type:pgAutomationValue('DisplayType','lcd'),ccss_override:pgAutomationValue('Ccss','')
  });
+ if(whiteSource)recipe.target_white_source=whiteSource;else delete recipe.target_white_source;
  if(signal==='dv')recipe.signal_range=recipe.pattern_signal_range=recipe.transport_signal_range=recipe.rgb_quant_range='2';
  if(recipe.quality.policy==='enforce'&&!recipe.quality.enabled)throw new Error('Enforce requires After Readings and Enable Quality Checks.');
  const previous=recipe.reference_manual_checks||[];
@@ -891,7 +979,7 @@ function pgAutomationFillRecipe(recipe){
  set('Gamma',recipe.target_gamma||cal.target_gamma||(recipe.signal_format==='sdr'?'bt1886':recipe.signal_format==='hlg'?'hlg':'st2084'));
  set('Gamut',recipe.target_gamut||cal.target_gamut||(recipe.signal_format==='sdr'?'bt709':'p3d65'));
  set('Delta',cal.target_delta_e??recipe.target_delta_e??.5);set('Formula',cal.delta_e_formula||recipe.delta_e_formula||'deitp');
- set('WhiteX',cal.target_white?.x??recipe.target_white?.x??.3127);set('WhiteY',cal.target_white?.y??recipe.target_white?.y??.329);pgAutomationWhitePresetSync();
+ set('WhiteX',cal.target_white?.x??recipe.target_white?.x??.3127);set('WhiteY',cal.target_white?.y??recipe.target_white?.y??.329);pgAutomationWhitePresetSync(recipe.target_white_source||null);
  const source=cal.profile_source||(cal.method==='hybrid'?'hybrid'+(cal.lattice_size||5):cal.method)||'hybrid3';
  set('Method',recipe.signal_format==='hdr10'?'matrix':source);set('LatticeSize',cal.lattice_size||5);set('CubeSize',cal.solve_cube_size||17);
  check('Residuals',cal.lattice_residuals??true);check('DarkDetail',cal.dark_detail);check('ShadowFix',cal.shadow_fix);

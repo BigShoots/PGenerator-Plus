@@ -312,10 +312,14 @@
    </div>
    <p id="pgAutomationGammaHelp" class="auto-muted"></p>
    <details><summary>Target White Point</summary><div class="auto-fields">
-    <div class="field"><label for="pgAutomationWhitePreset">White point</label><select id="pgAutomationWhitePreset" onchange="pgAutomationWhitePresetChanged()"><option value="d65">D65</option><option value="d93">D93 (9300 K)</option><option value="d60">D60 (ACES)</option><option value="d50">D50</option><option value="page">From the Calibration page</option><option value="custom">Custom x / y</option></select></div>
+    <div class="field"><label for="pgAutomationWhitePreset">White point</label><select id="pgAutomationWhitePreset" onchange="pgAutomationWhitePresetChanged()"><option value="d65">D65</option><option value="d93">D93 (9300 K)</option><option value="d60">D60 (ACES)</option><option value="d50">D50</option><option value="awp">Alternative (AWP)</option><option value="measured">Measured</option><option value="page">From the Calibration page</option><option value="custom">Custom x / y</option></select></div>
     <div class="field"><label for="pgAutomationWhiteX">Target white x</label><input id="pgAutomationWhiteX" type="number" min=".01" max=".9" step=".0001" value=".3127" oninput="pgAutomationWhitePresetSync()"></div>
     <div class="field"><label for="pgAutomationWhiteY">Target white y</label><input id="pgAutomationWhiteY" type="number" min=".01" max=".9" step=".0001" value=".3290" oninput="pgAutomationWhitePresetSync()"></div>
-   </div></details>
+    <div class="field" id="pgAutomationAwpProfileField" hidden><label for="pgAutomationAwpProfile">Display</label><select id="pgAutomationAwpProfile" onchange="pgAutomationAwpCompute()"></select></div>
+    <div class="field" id="pgAutomationAwpObserverField" hidden><label for="pgAutomationAwpObserver">Observer</label><select id="pgAutomationAwpObserver" onchange="pgAutomationAwpCompute()"></select></div>
+    <div class="field" id="pgAutomationAwpReferenceField" hidden><label for="pgAutomationAwpReference">Match to</label><select id="pgAutomationAwpReference" onchange="pgAutomationAwpCompute()"></select></div>
+    <div class="field" id="pgAutomationMeasureWhiteField" hidden><label>&nbsp;</label><button class="btn btn-sm btn-secondary" type="button" id="pgAutomationMeasureWhiteBtn" onclick="pgAutomationMeasureWhite()">Measure white</button></div>
+   </div><p id="pgAutomationWhiteInfo" class="auto-muted"></p></details>
   </div>
   <div class="auto-editor-section auto-step">
    <h3 id="pgAutomationPanelHeading">TV Settings and 100% White Luminance</h3>
