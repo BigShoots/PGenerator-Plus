@@ -90,6 +90,74 @@ CICP_TRANSFER_CHARACTERISTICS = (1, 4, 5, 8, 13, 14, 15, 16, 18)
 CICP_MATRIX_COEFFICIENTS = (0, 1, 5, 6, 9, 10)
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 
+# Calibration target white (CIE 1931 xy): what a neutral, R=G=B signal must
+# measure as. build() sets it once from the optional request fields
+# target_white_x / target_white_y and falls back to D65. The default values are
+# the same literals the stages used before, so every expression built from them
+# evaluates exactly as it did when D65 was written inline.
+#
+# Only the calibration target follows this setting. Conversions that are fixed
+# by a consumer or a standard stay on D65: the Windows wire matrix Windows uses
+# around the MHC2 3x3, the D65 to D50 Bradford adaptation of the D65-encoded
+# source into the ICC PCS, and CICP metadata.
+D65_TARGET_WHITE = (0.3127, 0.3290)
+TARGET_WHITE_X = D65_TARGET_WHITE[0]
+TARGET_WHITE_Y = D65_TARGET_WHITE[1]
+
+
+def parse_target_white(payload):
+    """Return the requested target white xy, or None for the D65 default."""
+    if not isinstance(payload, dict):
+        return None
+    raw_x = payload.get("target_white_x")
+    raw_y = payload.get("target_white_y")
+    if raw_x in (None, "") and raw_y in (None, ""):
+        return None
+    try:
+        x = float(raw_x)
+        y = float(raw_y)
+    except (TypeError, ValueError):
+        fail("Target white point must be a CIE 1931 x/y pair")
+    if (not math.isfinite(x) or not math.isfinite(y)
+            or x <= 0.0 or y <= 0.0 or x + y >= 1.0):
+        fail("Target white point must satisfy 0 < x, 0 < y and x + y < 1")
+    return (x, y)
+
+
+def configure_target_white(payload):
+    """Set the module target white from a request (D65 when absent)."""
+    global TARGET_WHITE_X, TARGET_WHITE_Y
+    requested = parse_target_white(payload)
+    if requested is None or (requested[0] == D65_TARGET_WHITE[0]
+                             and requested[1] == D65_TARGET_WHITE[1]):
+        TARGET_WHITE_X, TARGET_WHITE_Y = D65_TARGET_WHITE
+    else:
+        TARGET_WHITE_X, TARGET_WHITE_Y = requested
+    return (TARGET_WHITE_X, TARGET_WHITE_Y)
+
+
+def target_white_is_d65():
+    return (TARGET_WHITE_X == D65_TARGET_WHITE[0]
+            and TARGET_WHITE_Y == D65_TARGET_WHITE[1])
+
+
+def target_white_xyz():
+    """Unit-luminance XYZ of the calibration target white."""
+    return (TARGET_WHITE_X / TARGET_WHITE_Y, 1.0,
+            (1.0 - TARGET_WHITE_X - TARGET_WHITE_Y) / TARGET_WHITE_Y)
+
+
+def target_white_error(x, y):
+    """xy distance from the calibration target white."""
+    return math.hypot(x - TARGET_WHITE_X, y - TARGET_WHITE_Y)
+
+
+def target_white_report():
+    """Request echo for reports and sidecars, or None for D65."""
+    if target_white_is_d65():
+        return None
+    return {"x": round(TARGET_WHITE_X, 6), "y": round(TARGET_WHITE_Y, 6)}
+
 
 class CompanionBuildTimeout(ValueError):
     pass
@@ -430,9 +498,9 @@ MHC2_CLUT_FEEDBACK_CODES = MHC2_CURVE_FEEDBACK_CODES + (460, 563, 665, 716)
 # MHC2_CURVE_FEEDBACK_CODES so new anchors cannot fail a build closed.
 MHC2_MIDBAND_FEEDBACK_CODES = MHC2_CURVE_FEEDBACK_CODES + (460, 563)
 MHC2_PROFILE_RESPONSE_CONTRACT = "signed-independent-v1"
-# Shadow chroma closer to D65 than this is treated as already neutral. Near
-# black the measured chromaticity carries real meter noise, and solving inside
-# that noise trades an invisible error for a visible tint.
+# Shadow chroma closer to the target white than this is treated as already
+# neutral. Near black the measured chromaticity carries real meter noise, and
+# solving inside that noise trades an invisible error for a visible tint.
 MHC2_SHADOW_CHROMA_DEADBAND = 0.003
 # Minimum measured luminance for a borrowed grey-ladder chroma anchor. The
 # ladder runs down to code 20 at about 0.001 nits, and anchoring there feeds
@@ -1078,10 +1146,39 @@ def windows_hdr_adjustment_luts(rows, black, white, primaries, entries, wire, ad
     return luts
 
 
+MHC2_WIRE_PRIMARIES = {
+    "windows-hdr": ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046)),
+    "windows-sdr": ((0.640, 0.330), (0.300, 0.600), (0.150, 0.060)),
+}
+
+
 def mhc2_wire_matrix(profile_type):
+    """RGB to XYZ matrix Windows itself applies around the MHC2 3x3.
+
+    Windows converts content to XYZ with this standard D65 matrix, applies the
+    MHC2 matrix, and converts back with the same matrix before the curves.
+    It is fixed by Windows and must stay D65 whatever the calibration target.
+    """
     if profile_type == "windows-hdr":
         return xy_matrix(((0.708, 0.292), (0.170, 0.797), (0.131, 0.046)), (0.3127, 0.3290))
     return xy_matrix(((0.640, 0.330), (0.300, 0.600), (0.150, 0.060)), (0.3127, 0.3290))
+
+
+def mhc2_white_adaptation(profile_type):
+    """Map D65 wire colorimetry to the white-adapted target, or None for D65.
+
+    The colour the display is asked to reproduce for source RGB is the
+    white-adapted gamut: the wire primaries with the target white in place of
+    D65. Expressed in the wire XYZ domain that is S = W_target * inverse(wire),
+    which sends wire D65 to the target white and leaves each primary's
+    chromaticity where it was. None keeps the D65 expressions untouched.
+    """
+    if target_white_is_d65():
+        return None
+    primaries = MHC2_WIRE_PRIMARIES[
+        "windows-hdr" if profile_type == "windows-hdr" else "windows-sdr"]
+    target = xy_matrix(primaries, (TARGET_WHITE_X, TARGET_WHITE_Y))
+    return mat_mul(target, mat_inv(mhc2_wire_matrix(profile_type)))
 
 
 def mhc2_hdr_with_neutral_headroom(adjustment, luts, wire,
@@ -1119,6 +1216,14 @@ def mhc2_payload(profile_type, black, white, primaries, rows, target_transfer="s
     wire = mhc2_wire_matrix(profile_type)
     identity = [[1.0 if row == column else 0.0 for column in range(3)] for row in range(3)]
     adjustment = mat_mul(wire, mat_inv(physical)) if apply_calibration else identity
+    white_adaptation = mhc2_white_adaptation(profile_type)
+    if apply_calibration and white_adaptation is not None:
+        # Windows still converts with the D65 wire matrix on both sides, so
+        # the panel receives physical^-1 * (adjustment * wire * rgb). Asking it
+        # for the white-adapted colour W_target * rgb gives
+        # wire * physical^-1 * W_target * wire^-1, so neutral lands on the
+        # target white while the primaries keep their chromaticities.
+        adjustment = mat_mul(adjustment, white_adaptation)
     calibrated_peak = max(white["xyz"][1], black["xyz"][1] + 0.0001)
     rgb_adjustment = mat_mul(mat_inv(wire), mat_mul(adjustment, wire))
     neutral_gains = mat_vec_mul(rgb_adjustment, (1.0, 1.0, 1.0))
@@ -1689,8 +1794,9 @@ def apply_mhc2_modeled_neutral_residual(luts, rows, black, primaries,
     The forward profile fit and the per-channel curves are individually good
     approximations, but a small disagreement between them is magnified at a
     steep OLED knee. Predict their composed neutral output through the
-    measured simultaneous-channel response, solve only its remaining D65
-    error, then invert that same measured response back into MHC2 drive.
+    measured simultaneous-channel response, solve only its remaining
+    target-white error, then invert that same measured response back into
+    MHC2 drive.
 
     Plateau samples describe one physical output state and therefore share a
     robust correction. When no separately measured active Windows path is
@@ -1713,8 +1819,7 @@ def apply_mhc2_modeled_neutral_residual(luts, rows, black, primaries,
         for axis in range(3)
     ]
     inverse_axes = mat_inv(axes)
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
+    neutral_white = target_white_xyz()
 
     positions = sorted(set(
         [index / 100.0 for index in range(101)]
@@ -1741,7 +1846,7 @@ def apply_mhc2_modeled_neutral_residual(luts, rows, black, primaries,
         else:
             target_response = mat_vec_mul(
                 inverse_axes,
-                [xyz[1] * d65[axis] - black_xyz[axis]
+                [xyz[1] * neutral_white[axis] - black_xyz[axis]
                  for axis in range(3)],
             )
             if min(target_response) <= 0.0:
@@ -1870,11 +1975,12 @@ def apply_mhc2_balanced_peak_cap(luts, rows, black, white, primaries,
     same physical peak. Once every MHC2 channel lands on that plateau, its
     matrix correction is no longer observable and white reverts to the native
     peak chromaticity. Use the measured primary ramps to find the brightest
-    D65 response that remains inside every channel's useful range, then bring
-    only the upper neutral shoulder down to that measured triplet.
+    target-white response that remains inside every channel's useful range,
+    then bring only the upper neutral shoulder down to that measured triplet.
 
     The cap is conditional on a material measured peak-white error. A display
-    whose shoulder is already D65 is left byte-for-byte unchanged.
+    whose shoulder is already on the target white is left byte-for-byte
+    unchanged.
     """
     if (len(luts) != 3 or len(set(len(curve) for curve in luts)) != 1
             or len(neutral_gains) != 3 or min(neutral_gains) <= 1e-6):
@@ -1883,7 +1989,7 @@ def apply_mhc2_balanced_peak_cap(luts, rows, black, white, primaries,
     if white_sum <= 1e-9:
         return None
     white_xy = (white["xyz"][0] / white_sum, white["xyz"][1] / white_sum)
-    if math.hypot(white_xy[0] - 0.3127, white_xy[1] - 0.3290) < 0.0015:
+    if target_white_error(white_xy[0], white_xy[1]) < 0.0015:
         return None
 
     neutral = sorted(
@@ -1921,9 +2027,8 @@ def apply_mhc2_balanced_peak_cap(luts, rows, black, white, primaries,
         for axis in range(3)
     ]
     inverse_axes = mat_inv(axes)
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
-    response_per_nit = mat_vec_mul(inverse_axes, d65)
+    neutral_white = target_white_xyz()
+    response_per_nit = mat_vec_mul(inverse_axes, neutral_white)
     black_response = mat_vec_mul(
         inverse_axes, [-black_xyz[axis] for axis in range(3)])
     safe_responses = [sample_channel_response(samples, safe_code)
@@ -1970,11 +2075,11 @@ def apply_mhc2_balanced_peak_cap(luts, rows, black, white, primaries,
                 return float("inf")
             x = row["xyz"][0] / total
             y = row["xyz"][1] / total
-            return math.hypot(x - 0.3127, y - 0.3290)
+            return target_white_error(x, y)
 
         measured_best = min(peak_candidates, key=candidate_error)
-        if candidate_error(measured_best) < math.hypot(
-                white_xy[0] - 0.3127, white_xy[1] - 0.3290):
+        if candidate_error(measured_best) < target_white_error(
+                white_xy[0], white_xy[1]):
             balanced_peak = measured_best["xyz"][1]
             target_codes = list(measured_best["rgb"])
 
@@ -2220,12 +2325,12 @@ def mhc2_shadow_probe_jacobian(probes):
 
 def shadow_chroma_lut_delta(center_xyz, center_code, jacobian, source_code,
                             luts, neutral_gains):
-    """Solve D65 chromaticity at the measured luminance into a LUT delta.
+    """Solve target-white chromaticity at the measured luminance into a delta.
 
     Luminance in this region is already owned by the measured neutral ramp in
     apply_mhc2_active_neutral_luminance. Solving the absolute PQ target here
     as well double-counts the common drive, which is what drove codes 205/307
-    outside their probe hull on the coherent chain. Target D65 chromaticity at
+    outside their probe hull on the coherent chain. Target white chromaticity at
     the luminance the panel actually produced, so this stage contributes a
     pure chroma rotation and the two stages stay separable.
     """
@@ -2235,17 +2340,16 @@ def shadow_chroma_lut_delta(center_xyz, center_code, jacobian, source_code,
     center_total = sum(center_xyz)
     if center_total <= 1e-9:
         return None
-    center_error = math.hypot(center_xyz[0] / center_total - 0.3127,
-                              center_xyz[1] / center_total - 0.3290)
+    center_error = target_white_error(center_xyz[0] / center_total,
+                                      center_xyz[1] / center_total)
     # An already neutral corridor must be left alone.  Near black the
     # measured chroma carries real meter noise, and solving inside that
     # noise injects a visible tint where there was none.
     if center_error <= MHC2_SHADOW_CHROMA_DEADBAND:
         return None
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
+    neutral_white = target_white_xyz()
     delta = mat_vec_mul(mat_inv(jacobian), [
-        center_y * d65[axis] - center_xyz[axis] for axis in range(3)
+        center_y * neutral_white[axis] - center_xyz[axis] for axis in range(3)
     ])
     if not all(math.isfinite(value) for value in delta):
         return None
@@ -2484,11 +2588,10 @@ def apply_mhc2_active_shadow_feedback(luts, rows, neutral_gains,
             continue
         source_code = code / float(probes["R+"]["input_max"])
         target_y = min(pq_to_nits(source_code), calibrated_peak)
-        d65 = (0.3127 / 0.3290, 1.0,
-               (1.0 - 0.3127 - 0.3290) / 0.3290)
+        neutral_white = target_white_xyz()
         measured = feedback[code]["xyz"]
         delta = mat_vec_mul(inverse, [
-            target_y * d65[axis] - measured[axis] for axis in range(3)
+            target_y * neutral_white[axis] - measured[axis] for axis in range(3)
         ])
         # A local linear solve is only a residual correction. Bound it to a
         # small move so noisy near-black measurements cannot reshape a panel
@@ -2564,8 +2667,8 @@ def profile_curve_feedback_anchors(rows, label, calibrated_peak,
         total = sum(xyz)
         if total <= 1e-9 or xyz[1] <= 1e-9 or target_y <= 1e-9:
             return float("inf")
-        chroma = math.hypot(xyz[0] / total - 0.3127,
-                            xyz[1] / total - 0.3290) / 0.0015
+        chroma = target_white_error(xyz[0] / total,
+                                    xyz[1] / total) / 0.0015
         luminance = abs(math.log(xyz[1] / target_y)) / 0.04
         return chroma + luminance
 
@@ -2595,9 +2698,9 @@ def profile_curve_feedback_anchors(rows, label, calibrated_peak,
         base_total = sum(base)
         if base_total <= 1e-9:
             continue
-        chroma_error = math.hypot(
-            base[0] / base_total - 0.3127,
-            base[1] / base_total - 0.3290)
+        chroma_error = target_white_error(
+            base[0] / base_total,
+            base[1] / base_total)
         luminance_error = abs(base[1] / target_y - 1.0)
         if chroma_error < 0.0007 and luminance_error < 0.02:
             diagnostics[code] = {
@@ -2692,9 +2795,9 @@ def profile_curve_feedback_anchors(rows, label, calibrated_peak,
         if best is not None:
             predicted_total = sum(best[3])
             if predicted_total > 1e-9:
-                predicted_chroma_error = math.hypot(
-                    best[3][0] / predicted_total - 0.3127,
-                    best[3][1] / predicted_total - 0.3290)
+                predicted_chroma_error = target_white_error(
+                    best[3][0] / predicted_total,
+                    best[3][1] / predicted_total)
         diagnostics[code] = {
             "needed": True,
             "accepted": accepted,
@@ -2811,8 +2914,8 @@ def apply_mhc2_final_peak_feedback(luts, rows, neutral_gains,
     be on its tone-mapping plateau when a patch channel is perturbed.  The
     profile build therefore installs three temporary profiles whose final
     curve shoulders differ by ``probe_delta`` and measures their actual XYZ.
-    Solve that measured 3x3 response here.  A display which is already D65
-    produces a negligible solve and is left unchanged.
+    Solve that measured 3x3 response here.  A display already on the target
+    white produces a negligible solve and is left unchanged.
     """
     if (len(luts) != 3 or len(set(len(curve) for curve in luts)) != 1
             or len(luts[0]) < 2):
@@ -2840,7 +2943,7 @@ def apply_mhc2_final_peak_feedback(luts, rows, neutral_gains,
     if base_total <= 1e-9:
         return False
     base_xy = (base[0] / base_total, base[1] / base_total)
-    if math.hypot(base_xy[0] - 0.3127, base_xy[1] - 0.3290) < 0.0005:
+    if target_white_error(base_xy[0], base_xy[1]) < 0.0005:
         return False
     for channel in "RGB":
         probe = measured[channel]["xyz"]
@@ -2860,11 +2963,10 @@ def apply_mhc2_final_peak_feedback(luts, rows, neutral_gains,
                 for axis in range(3)] for channel in "RGB"]
     jacobian = [[columns[channel][axis] for channel in range(3)]
                 for axis in range(3)]
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
+    neutral_white = target_white_xyz()
     try:
         delta = mat_vec_mul(mat_inv(jacobian), [
-            base[1] * d65[axis] - base[axis] for axis in range(3)
+            base[1] * neutral_white[axis] - base[axis] for axis in range(3)
         ])
     except ValueError:
         return False
@@ -2900,10 +3002,9 @@ def apply_mhc2_final_peak_feedback(luts, rows, neutral_gains,
         return False
     predicted_xy = (predicted[0] / predicted_total,
                     predicted[1] / predicted_total)
-    current_distance = math.hypot(base_xy[0] - 0.3127,
-                                  base_xy[1] - 0.3290)
-    predicted_distance = math.hypot(predicted_xy[0] - 0.3127,
-                                    predicted_xy[1] - 0.3290)
+    current_distance = target_white_error(base_xy[0], base_xy[1])
+    predicted_distance = target_white_error(predicted_xy[0],
+                                            predicted_xy[1])
     if (predicted_distance >= current_distance * 0.92
             or predicted[1] < base[1] * 0.95
             or predicted[1] > base[1] * 1.05):
@@ -3020,9 +3121,8 @@ def apply_mhc2_profile_exact_white_tail(luts, evaluate, chad, damping=0.5):
         return False
     if raw[1] <= 1e-9:
         return False
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
-    target = mat_vec_mul(chad, [raw[1] * component for component in d65])
+    neutral_white = target_white_xyz()
+    target = mat_vec_mul(chad, [raw[1] * component for component in neutral_white])
     step = 2.0 / 1023.0
     jacobian = [[0.0] * 3 for _axis in range(3)]
     for channel in range(3):
@@ -3304,6 +3404,9 @@ def windows_hdr_b2a_source_evaluator(profile):
     if white_nits <= 0.0:
         fail("Windows HDR cLUT matching requires positive profile luminance")
     evaluate_b2a = mft2_b2a_evaluator(profile, "scalar")
+    # The HDR source is D65-encoded BT.2020; this is the standard adaptation a
+    # colour-managed consumer applies into the D50 PCS. It stays D65 for any
+    # calibration target: the target white lives in the B2A neutral corridor.
     adaptation = bradford_adaptation(D65_WHITE, ICC_D50_WHITE)
     bt2020_xyz = (
         (0.6369580, 0.1446169, 0.1688810),
@@ -3336,7 +3439,7 @@ def windows_hdr_b2a_measured_peak_drive(rows):
         total = sum(xyz)
         if total <= 1e-9:
             continue
-        error = math.hypot(xyz[0] / total - 0.3127, xyz[1] / total - 0.3290)
+        error = target_white_error(xyz[0] / total, xyz[1] / total)
         if best is None or error < best[0]:
             best = (error, [max(0.0, min(1.0, float(v))) for v in rgb])
     return best
@@ -3580,6 +3683,7 @@ def windows_hdr_b2a_with_ladder_trim(profile, rows, source_start=None,
                       struct.unpack_from(">9i", payload, 12)]
             clut = [value / 65535.0 for value in struct.unpack_from(
                 ">{}H".format(clut_values), payload, clut_start)]
+            # Standard D65-encoded source to D50 PCS adaptation, as above.
             adaptation = bradford_adaptation(D65_WHITE, ICC_D50_WHITE)
             bt2020_xyz = (
                 (0.6369580, 0.1446169, 0.1688810),
@@ -3772,8 +3876,7 @@ def apply_mhc2_upper_neutral_jacobians(luts, rows, neutral_gains,
         if match:
             groups.setdefault(int(match.group(1)), {})[
                 match.group(2) + match.group(3)] = row
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
+    neutral_white = target_white_xyz()
     anchors = []
     for code, probes in sorted(groups.items()):
         source_code = code / 1023.0
@@ -3784,7 +3887,7 @@ def apply_mhc2_upper_neutral_jacobians(luts, rows, neutral_gains,
             continue
         target_y = pq_to_nits(source_code)
         delta = mat_vec_mul(mat_inv(built["jacobian"]), [
-            target_y * d65[axis] - built["center_xyz"][axis]
+            target_y * neutral_white[axis] - built["center_xyz"][axis]
             for axis in range(3)
         ])
         target = [max(built["center_code"][channel] - 0.03,
@@ -3839,8 +3942,7 @@ def windows_hdr_b2a_with_peak_drive(profile, rows, plateau_start=0.77):
             probe_groups.setdefault(int(match.group(1)), {})[
                 match.group(2) + match.group(3)] = row
     upper_targets = []
-    d65 = (0.3127 / 0.3290, 1.0,
-           (1.0 - 0.3127 - 0.3290) / 0.3290)
+    neutral_white = target_white_xyz()
     for code, probes in sorted(probe_groups.items()):
         if code / 1023.0 < plateau_start - 0.08:
             continue
@@ -3849,7 +3951,7 @@ def windows_hdr_b2a_with_peak_drive(profile, rows, plateau_start=0.77):
             continue
         target_y = pq_to_nits(code / 1023.0)
         delta = mat_vec_mul(mat_inv(built["jacobian"]), [
-            target_y * d65[axis] - built["center_xyz"][axis]
+            target_y * neutral_white[axis] - built["center_xyz"][axis]
             for axis in range(3)
         ])
         target = [max(built["center_code"][channel] - 0.03,
@@ -3965,7 +4067,7 @@ def windows_hdr_b2a_with_peak_drive(profile, rows, plateau_start=0.77):
                     if source_code < plateau_start:
                         # The measured local RGB-to-XYZ solves at codes 716 and
                         # 767 own the two reachable cells below the plateau.
-                        # They correct luminance and D65 together; assigning the
+                        # They correct luminance and white together; assigning the
                         # peak triplet here caused the measured 70-75% spike.
                         if source_code < plateau_start - 0.08:
                             continue
@@ -4274,7 +4376,7 @@ def hdr_profile_calibration_from_a2b(profile, rows, fallback, entries=4096,
 
     evaluate = mft2_a2b_evaluator(profile, "batch")
     d50 = ICC_D50_WHITE
-    d65 = (0.3127 / 0.329, 1.0, (1.0 - 0.3127 - 0.329) / 0.329)
+    neutral_white = target_white_xyz()
     chad_payload = dict(read_icc_tags(profile)).get(b"chad")
     if not chad_payload or len(chad_payload) < 44 or chad_payload[:4] != b"sf32":
         fail("Measured HDR calibration requires the profile chromatic-adaptation matrix")
@@ -4662,7 +4764,7 @@ def hdr_profile_calibration_from_a2b(profile, rows, fallback, entries=4096,
         for channel in range(3):
             jacobian.append(columns[channel][:, axis])
     measured_xyz = measured_xyz_at_codes(base)
-    target_xyz = target_nits[:, None] * np.asarray(d65, dtype=np.float64)
+    target_xyz = target_nits[:, None] * np.asarray(neutral_white, dtype=np.float64)
     axis_rgb = measured_axis_rgb(target_xyz)
     pcs_residual = np.empty((entries, 3), dtype=np.float64)
     for axis in range(3):
@@ -5577,6 +5679,12 @@ def validate_mhc2_profile(profile, expected_payload, physical, wire, expected_me
         fail("MHC2 correction curve contains an implausible single-step jump")
     if expect_calibration:
         residual = mat_mul(physical, mat_mul(mat_inv(wire), matrix))
+        white_adaptation = mhc2_white_adaptation(profile_type)
+        if white_adaptation is not None:
+            # A non-D65 target deliberately leaves the round trip at the
+            # white-adapted map S. Remove it so the same scalar identity
+            # check verifies the matrix direction.
+            residual = mat_mul(residual, mat_inv(white_adaptation))
         # SDR white-point correction and HDR endpoint protection may use a
         # uniform matrix scale. In either case the valid physical round trip
         # is a positive scalar identity, not identity itself.
@@ -6350,6 +6458,7 @@ def build(payload, output_dir):
     profile_type = str(payload.get("profile_type", ""))
     if profile_type not in PROFILE_TYPES:
         fail("Unsupported ICC profile type")
+    configure_target_white(payload)
     signal_mode = str(payload.get("signal_mode", "")).lower()
     if profile_type in ("sdr", "windows-sdr") and signal_mode != "sdr":
         fail("SDR profiles require SDR output")
@@ -6784,7 +6893,7 @@ def build(payload, output_dir):
                   and experiment.get("calibration_source") == "modeled"):
                 pass  # keep hdr_profile_calibration_from_a2b's curves
             # The measured/modelled curve already contains the dense neutral
-            # inversion and the level-dependent D65 correction. Do not splice
+            # inversion and the level-dependent white correction. Do not splice
             # the older independent-primary curve into its lower 30%. That
             # curve can be far below the measured neutral response on an HDR
             # OLED, and the fixed 30-35% blend then creates a visible and
@@ -6844,7 +6953,7 @@ def build(payload, output_dir):
                     handle.write(virtual_profile)
                 # The forward A2B must describe the same virtual device that
                 # colprof fitted above. Compose its input shapers with the fit
-                # calibration, which deliberately excludes D65 headroom.
+                # calibration, which deliberately excludes white headroom.
                 # Headroom belongs only in the final B2A output shapers below;
                 # putting it into A2B as well moves KWin's derived shadow
                 # colorimetry even when the active B2A table is unchanged.
@@ -6931,6 +7040,11 @@ def build(payload, output_dir):
                     repair_env = dict(os.environ)
                     repair_env["PGEN_BALANCE"] = "1" if experiment.get("balanced_peak") else "0"
                     repair_env["PGEN_CAL_JSON"] = cal_json_path
+                    if target_white_is_d65():
+                        repair_env.pop("PGEN_TARGET_WHITE", None)
+                    else:
+                        repair_env["PGEN_TARGET_WHITE"] = "{!r},{!r}".format(
+                            TARGET_WHITE_X, TARGET_WHITE_Y)
                     completed = subprocess.run(
                         [sys.executable, repair_tool, output_path, repaired_path, raw_ti3_path],
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -7185,6 +7299,9 @@ def build(payload, output_dir):
     # only written for reusable characterizations, so name it here.
     validation["profile_type"] = profile_type
     validation["target_transfer"] = target_transfer
+    if target_white_report() is not None:
+        # Fine-tune reads this back so later passes keep the same white.
+        validation["target_white"] = target_white_report()
     if mhc2_validation:
         validation["mhc2"] = mhc2_validation
         validation["note"] = "ArgyllCMS checks the saved characterization fit. The MHC2 self-check also verifies the correction tag structure, matrix direction, adjustment curves and luminance metadata."
@@ -7255,7 +7372,7 @@ def build(payload, output_dir):
     elif os.path.exists(measurement_path):
         os.unlink(measurement_path)
     size = os.path.getsize(output_path)
-    return {
+    result = {
         "status": "ok",
         "file": filename,
         "size": size,
@@ -7289,6 +7406,9 @@ def build(payload, output_dir):
             if mhc2_feedback_profiles is not None else None),
         "validation": validation,
     }
+    if target_white_report() is not None:
+        result["target_white"] = target_white_report()
+    return result
 
 
 def main():

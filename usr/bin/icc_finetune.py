@@ -15,7 +15,7 @@ supported, selected from the parent's own tags:
 - MHC2 profiles: neutral corrections land in the MHC2 per-channel adjustment
   curves and in the selected secondary representation: cloned vcgt, or B2A
   output shapers for a no-VCGT dual-consumer profile. Reachable colour reads
-  fit a small D65-preserving residual correction into MHC2 and independently
+  fit a small white-preserving residual correction into MHC2 and independently
   correct B2A, so Windows handling and explicit cLUT handling remain complete.
 - SDR cLUT profiles (no PQ cicp): identical corridor treatment with
   targets from the profile white and the transfer the parent was built
@@ -31,7 +31,11 @@ profile, and repeated passes converge the same way AutoCal iterations do.
 Usage: icc_finetune.py input.json output_dir
 input.json: {"parent_path": ..., "readings": [{r_code,g_code,b_code,
              input_max,X,Y,Z,name}...], "name": ..., "damping": 0.5,
-             "target_transfer": optional override}
+             "target_transfer": optional override,
+             "target_white_x"/"target_white_y": optional calibration white}
+
+The calibration white (what a neutral read must measure as) comes from the
+request, then from the parent's build sidecars, and is D65 otherwise.
 """
 import io
 import json
@@ -64,6 +68,14 @@ from pgen_colour_math import (
 
 D65_X = 0.3127
 D65_Y = 0.3290
+
+# Calibration target white. finetune() sets it once per request; the D65
+# default reuses the literals above so D65 results are unchanged bit for bit.
+TARGET_WHITE_X = D65_X
+TARGET_WHITE_Y = D65_Y
+# Wire primaries of the MHC2 pipeline (Windows converts with these and D65).
+BT2020_PRIMARIES = ((0.708, 0.292), (0.170, 0.797), (0.131, 0.046))
+BT709_PRIMARIES = ((0.640, 0.330), (0.300, 0.600), (0.150, 0.060))
 
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 OUTPUT_RE = re.compile(r"^[A-Za-z0-9._()-]{1,80}$")
@@ -223,17 +235,105 @@ def de_itp(xyz_a, xyz_b):
 
 
 REF_NITS = 203.0
-LAB_WHITE = [0.95047 * REF_NITS, 1.0 * REF_NITS, 1.08883 * REF_NITS]
+D65_LAB_WHITE = [0.95047 * REF_NITS, 1.0 * REF_NITS, 1.08883 * REF_NITS]
+LAB_WHITE = D65_LAB_WHITE
 
 
 def finetune_de2000(xyz_a, xyz_b):
     """CIEDE2000 against a 203 cd/m2 diffuse white - the metric colour
-    acceptance is judged in, so convergence is measured the same way."""
+    acceptance is judged in, so convergence is measured the same way.
+    The reference white is the calibration target white."""
     return delta_e_2000_lab(
         xyz_to_lab(xyz_a, LAB_WHITE,
                    ratio_policy="ratio_floor_1e_minus_9"),
         xyz_to_lab(xyz_b, LAB_WHITE,
                    ratio_policy="ratio_floor_1e_minus_9"))
+
+
+def parse_target_white(source):
+    """Return (x, y) from target_white_x/_y or a target_white object."""
+    if not isinstance(source, dict):
+        return None
+    nested = source.get("target_white")
+    if isinstance(nested, dict):
+        raw_x, raw_y = nested.get("x"), nested.get("y")
+    else:
+        raw_x, raw_y = source.get("target_white_x"), source.get("target_white_y")
+    if raw_x in (None, "") and raw_y in (None, ""):
+        return None
+    try:
+        x, y = float(raw_x), float(raw_y)
+    except (TypeError, ValueError):
+        raise ValueError("Target white point must be a CIE 1931 x/y pair")
+    if (not math.isfinite(x) or not math.isfinite(y)
+            or x <= 0.0 or y <= 0.0 or x + y >= 1.0):
+        raise ValueError("Target white point must satisfy 0 < x, 0 < y and x + y < 1")
+    return (x, y)
+
+
+def resolve_target_white(payload, parent_path):
+    """Pick the calibration white: request, parent build sidecars, D65."""
+    requested = parse_target_white(payload)
+    if requested is not None:
+        return requested, "request"
+    for suffix in (".validation.json", ".finetune.json"):
+        path = str(parent_path or "") + suffix
+        if not os.path.isfile(path):
+            continue
+        try:
+            with io.open(path, "r", encoding="utf-8") as handle:
+                stored = parse_target_white(json.load(handle))
+        except (ValueError, OSError, IOError):
+            stored = None
+        if stored is not None:
+            return stored, "profile"
+    return (D65_X, D65_Y), "default"
+
+
+def configure_target_white(white):
+    """Set the module calibration white and its dE2000 reference."""
+    global TARGET_WHITE_X, TARGET_WHITE_Y, LAB_WHITE
+    if white[0] == D65_X and white[1] == D65_Y:
+        TARGET_WHITE_X, TARGET_WHITE_Y = D65_X, D65_Y
+        LAB_WHITE = D65_LAB_WHITE
+    else:
+        TARGET_WHITE_X, TARGET_WHITE_Y = float(white[0]), float(white[1])
+        LAB_WHITE = [REF_NITS * value for value in target_xyz(1.0)]
+
+
+def target_white_is_d65():
+    return TARGET_WHITE_X == D65_X and TARGET_WHITE_Y == D65_Y
+
+
+def report_target_white(result, source):
+    """Name the calibration white in a result unless it is the D65 default."""
+    if target_white_is_d65() and source == "default":
+        return
+    result["target_white"] = {"x": round(TARGET_WHITE_X, 6),
+                              "y": round(TARGET_WHITE_Y, 6),
+                              "source": source}
+
+
+def primaries_matrix(primaries, white):
+    """RGB to XYZ for xy primaries scaled so R=G=B is the given white."""
+    columns = [[x / y, 1.0, (1.0 - x - y) / y] for x, y in primaries]
+    base = [[columns[c][r] for c in range(3)] for r in range(3)]
+    white_xyz = [white[0] / white[1], 1.0, (1.0 - white[0] - white[1]) / white[1]]
+    scales = mat_vec(mat_inv(base), white_xyz)
+    return [[base[r][c] * scales[c] for c in range(3)] for r in range(3)]
+
+
+def wire_white_adaptation(is_hdr):
+    """S = W_target * inverse(W_D65) on the wire primaries, or None for D65.
+
+    It maps D65 wire colorimetry to the white-adapted gamut (same primaries,
+    target white), which is what the profile asks the display to reproduce.
+    """
+    if target_white_is_d65():
+        return None
+    primaries = BT2020_PRIMARIES if is_hdr else BT709_PRIMARIES
+    target = primaries_matrix(primaries, (TARGET_WHITE_X, TARGET_WHITE_Y))
+    return mat_mul(target, mat_inv(primaries_matrix(primaries, (D65_X, D65_Y))))
 
 
 def read_profile(path):
@@ -546,9 +646,9 @@ def mhc2_residual_matrix(samples, damping):
 
     MHC2 has no 3D table, so colour fine-tuning can only remove the global
     linear residual left by its matrix.  Fit chromaticity-normalised samples
-    with a weak identity prior, force D65 to remain invariant, then bound the
-    per-pass move.  Grayscale luminance and balance remain the curve tuner's
-    responsibility.
+    with a weak identity prior, force the target white to remain invariant,
+    then bound the per-pass move.  Grayscale luminance and balance remain the
+    curve tuner's responsibility.
     """
     if len(samples) < 6:
         return None
@@ -572,9 +672,10 @@ def mhc2_residual_matrix(samples, damping):
     if inverse is None:
         return None
     fitted = mat_mul(cross, inverse)
-    white = d65_xyz(1.0)
+    white = target_xyz(1.0)
     white_norm = sum(value * value for value in white)
-    # Project the residual onto the subspace C*D65=D65.  This prevents colour
+    # Project the residual onto the subspace C*W=W for the target white W, in
+    # the measured output domain.  This prevents colour
     # reads from fighting the denser and less noisy neutral ladder.
     fitted_white = mat_vec(fitted, white)
     white_error = [white[row] - fitted_white[row] for row in range(3)]
@@ -583,7 +684,7 @@ def mhc2_residual_matrix(samples, damping):
     delta = [[float(damping) * (fitted[row][column]
               - (1.0 if row == column else 0.0))
               for column in range(3)] for row in range(3)]
-    # Re-project the damped delta so it has exactly zero effect on D65.
+    # Re-project the damped delta so it has exactly zero effect on white.
     drift = mat_vec(delta, white)
     delta = [[delta[row][column] - drift[row] * white[column] / white_norm
               for column in range(3)] for row in range(3)]
@@ -613,7 +714,14 @@ def mhc2_residual_matrix(samples, damping):
 
 
 def d65_xyz(nits):
+    """D65 at a luminance. Only for the D65 wire domain Windows uses."""
     return [nits * D65_X / D65_Y, nits, nits * (1.0 - D65_X - D65_Y) / D65_Y]
+
+
+def target_xyz(nits):
+    """Calibration target white at a luminance (D65 by default)."""
+    return [nits * TARGET_WHITE_X / TARGET_WHITE_Y, nits,
+            nits * (1.0 - TARGET_WHITE_X - TARGET_WHITE_Y) / TARGET_WHITE_Y]
 
 
 def regularize_mhc2_neutral_samples(samples, damping):
@@ -712,6 +820,8 @@ def finetune(payload, output_dir):
     parent_path = payload["parent_path"]
     damping = float(payload.get("damping", 0.5))
     damping = max(0.1, min(1.0, damping))
+    target_white, target_white_source = resolve_target_white(payload, parent_path)
+    configure_target_white(target_white)
     data, tags = read_profile(parent_path)
     measured_profile_data = bytes(data)
     if "targ" not in tags or "lumi" not in tags:
@@ -974,7 +1084,8 @@ def finetune(payload, output_dir):
             "gains": [round(gain, 4) for gain in gains],
         }
         color_levels.append(level)
-        chromatic = abs(tx - D65_X) > 0.002 or abs(ty - D65_Y) > 0.002
+        chromatic = (abs(tx - TARGET_WHITE_X) > 0.002
+                     or abs(ty - TARGET_WHITE_Y) > 0.002)
         if chromatic and target_y >= 0.5:
             color_samples.append({
                 "row": row, "measured": measured, "target": target,
@@ -999,15 +1110,16 @@ def finetune(payload, output_dir):
         in_rolloff = is_hdr and request >= rolloff_start
         if in_rolloff:
             # The panel pins the luminance here; correct only the balance.
-            gains = channel_gains([x, y, z], d65_xyz(y))
+            gains = channel_gains([x, y, z], target_xyz(y))
             top = max(gains)
             gains = [g / top for g in gains]
         else:
-            gains = channel_gains([x, y, z], d65_xyz(target))
+            gains = channel_gains([x, y, z], target_xyz(target))
         # Convergence metric in the acceptance colour difference: against the
-        # absolute target below the rolloff, and against D65 at the achieved
-        # luminance inside it, where only the balance is correctable.
-        reference = d65_xyz(y) if in_rolloff else d65_xyz(target)
+        # absolute target below the rolloff, and against the target white at
+        # the achieved luminance inside it, where only the balance is
+        # correctable.
+        reference = target_xyz(y) if in_rolloff else target_xyz(target)
         level_de = de_itp([x, y, z], reference)
         neutral_samples.append({
             "code": code, "request": request, "target": target,
@@ -1113,7 +1225,7 @@ def finetune(payload, output_dir):
     target_color_de = float(payload.get("target_color_de", 2.0) or 0.0)
     color_converged = not color_de or target_color_de <= 0.0 or color_de["mean"] <= target_color_de
     if target_de > 0.0 and worst_de <= target_de and color_converged:
-        return {
+        converged = {
             "status": "ok",
             "converged": True,
             "file": os.path.basename(parent_path),
@@ -1132,6 +1244,8 @@ def finetune(payload, output_dir):
             "color_levels": color_levels,
             "selfcheck": None,
         }
+        report_target_white(converged, target_white_source)
+        return converged
 
     # A wrong target model describes a display no panel resembles: the bottom
     # of the ladder off by tens of percent, all in one direction, while
@@ -1250,7 +1364,19 @@ def finetune(payload, output_dir):
             # physical * inverse(wire) * matrix.  A fitted correction maps the
             # measured XYZ residual back to target XYZ, so it belongs on the
             # right of the existing matrix.
-            updated_matrix = mat_mul(current_matrix, matrix_correction)
+            input_correction = matrix_correction
+            white_adaptation = wire_white_adaptation(is_hdr)
+            if white_adaptation is not None:
+                # The right of the matrix is the D65 wire domain, where a
+                # neutral source is D65, while the fit lives in the measured
+                # domain, where neutral is the target white. The calibrated
+                # path maps one to the other with S, so carry the correction
+                # across as S^-1 * C * S. It then keeps wire D65 fixed, which
+                # is exactly C keeping the measured target white fixed.
+                input_correction = mat_mul(
+                    mat_inv(white_adaptation),
+                    mat_mul(matrix_correction, white_adaptation))
+            updated_matrix = mat_mul(current_matrix, input_correction)
             if all(math.isfinite(value) and abs(value) < 4.0
                    for row in updated_matrix for value in row):
                 for row in range(3):
@@ -1281,6 +1407,8 @@ def finetune(payload, output_dir):
         # measured residual. Treating the curve index itself as source PQ was
         # shifting shadow corrections and the plateau boundary independently
         # in R, G and B.
+        # A neutral source enters MHC2 as wire D65 whatever the calibration
+        # target, because Windows converts with the D65 wire matrix.
         mhc2_neutral_gains = mat_vec(
             XYZ_TO_RGB2020, mat_vec(current_matrix, d65_xyz(1.0)))
         if min(mhc2_neutral_gains) <= 1e-6:
@@ -1500,7 +1628,13 @@ def finetune(payload, output_dir):
     # residual rather than subtracting a matrix stage absent from that path.
     # Matrix-family MHC2 profiles have no B2A table and stop above.
     if color_samples and "B2A0" in tags:
+        # Locate each patch where a colour-managed consumer sends its source:
+        # the D65-encoded source is adapted D65 to D50 into the PCS. A target
+        # in the white-adapted gamut is first taken back to that source XYZ.
         adapt = bradford_adaptation(D65_WHITE, ICC_D50_WHITE)
+        white_adaptation = wire_white_adaptation(is_hdr)
+        if white_adaptation is not None:
+            adapt = mat_mul(adapt, mat_inv(white_adaptation))
         encode = 32768.0 / 65535.0
 
         def local_slope(wire):
@@ -1683,6 +1817,7 @@ def finetune(payload, output_dir):
             if matrix_correction is not None else None),
         "selfcheck": selfcheck,
     }
+    report_target_white(summary, target_white_source)
     with io.open(out_path + ".finetune.json", "w", encoding="ascii") as handle:
         handle.write(json.dumps(summary))
     return summary

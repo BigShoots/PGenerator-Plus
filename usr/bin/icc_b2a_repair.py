@@ -146,8 +146,9 @@ def refine_balance_with_a2b(d, tags, balanced, plateau_dev, native_white_xy, tar
     if ev is None or not balanced:
         return balanced
     # The A2B output is media-relative PCS: the display's native white maps to
-    # D50. A stimulus that MEASURES absolute D65 therefore maps to D65 pushed
-    # through the profile's native-to-D50 adaptation, not to raw D65.
+    # D50. A stimulus that MEASURES the absolute target white (D65 unless the
+    # builder passed another) therefore maps to that white pushed through the
+    # profile's native-to-D50 adaptation, not to the raw target.
     nx, ny = native_white_xy
     nat = [nx/ny, 1.0, (1-nx-ny)/ny]
     d65 = [target[0]/target[1], 1.0, (1-target[0]-target[1])/target[1]]
@@ -155,7 +156,7 @@ def refine_balance_with_a2b(d, tags, balanced, plateau_dev, native_white_xy, tar
     txyz = mmul_b(AD, d65)
     ts_ = sum(txyz)
     tx, ty = txyz[0]/ts_, txyz[1]/ts_
-    print("PCS target for absolute D65: xy ({:.4f},{:.4f}) [native white {:.4f},{:.4f}]".format(tx, ty, nx, ny))
+    print("PCS target for absolute target white: xy ({:.4f},{:.4f}) [native white {:.4f},{:.4f}]".format(tx, ty, nx, ny))
     lock = balanced.index(max(balanced))
     free = [ch for ch in range(3) if ch != lock]
     codes = list(balanced)
@@ -368,6 +369,25 @@ def repair(d, tags, curve, ymax, plateau_pct, balanced, cal=None, luma_w=None):
                     replaced += 1
         print("{}: corridor nodes replaced={}".format(tag, replaced))
 
+def target_white_from_environment():
+    """Calibration target white for the balanced-peak solve (default D65).
+
+    The profile builder passes a non-D65 target as PGEN_TARGET_WHITE="x,y".
+    It only matters when PGEN_BALANCE=1; the default corridor repair is
+    independent of the white point.
+    """
+    import os
+    raw = os.environ.get('PGEN_TARGET_WHITE', '')
+    if not raw:
+        return (0.3127, 0.3290)
+    try:
+        x, y = (float(v) for v in raw.split(','))
+    except ValueError:
+        raise SystemExit("PGEN_TARGET_WHITE must be x,y")
+    if not (x > 0.0 and y > 0.0 and x + y < 1.0):
+        raise SystemExit("PGEN_TARGET_WHITE must satisfy 0 < x, 0 < y and x + y < 1")
+    return (x, y)
+
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     d, tags = read_profile(src)
@@ -377,7 +397,8 @@ def main():
         off, size = tags['targ']
         text = d[off+8:off+size].decode('latin1', 'replace')
     fmt, rows = parse_ti3(text)
-    curve, ymax, plateau_pct, balanced, luma_w = analyse_measurements(fmt, rows)
+    target = target_white_from_environment()
+    curve, ymax, plateau_pct, balanced, luma_w = analyse_measurements(fmt, rows, target)
     print("neutral rows={} plateau={:.2f}%".format(len(curve), plateau_pct))
     ri2, gi2, bi2 = fmt.index('RGB_R'), fmt.index('RGB_G'), fmt.index('RGB_B')
     xi2, yi2, zi2 = fmt.index('XYZ_X'), fmt.index('XYZ_Y'), fmt.index('XYZ_Z')
@@ -390,7 +411,7 @@ def main():
         balanced = [float(v)/100.0 for v in override.split(',')]
         print("balance override: R={:.2f}% G={:.2f}% B={:.2f}%".format(balanced[0]*100, balanced[1]*100, balanced[2]*100))
     elif os.environ.get('PGEN_BALANCE') == '1':
-        balanced = refine_balance_with_a2b(d, tags, balanced, plateau_pct/100.0, (wx/ws, wy/ws))
+        balanced = refine_balance_with_a2b(d, tags, balanced, plateau_pct/100.0, (wx/ws, wy/ws), target)
     else:
         # Default: continue the corridor to the earliest measured plateau with
         # equal channels. Peak white balancing needs knee-band characterization

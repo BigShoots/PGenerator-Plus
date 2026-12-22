@@ -2348,7 +2348,8 @@ async function meterIccStartClosedLoopFineTune(file,button,profile,source){
   raw_profile_readings:readings,
   mhc2_readings:mhc2,
   closed_loop_finetune:true,
-  closed_loop_parent:file
+  closed_loop_parent:file,
+  icc_target_white:meterIccTargetWhiteRequest()
  };
  if(build.avg_deviation) meterIccRunConfig.avg_deviation=build.avg_deviation;
  const status=document.getElementById('meterIccStatus');
@@ -2401,8 +2402,10 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  const MAX_PASSES=4;
  const TARGET_DE=1.0;
  // cLUT profiles use colour reads for local cell edits. MHC2 profiles use
- // them for a bounded, D65-preserving residual matrix correction.
+ // them for a bounded residual matrix correction that keeps the target white.
  const TUNE_COLOR=tuneColor!==false;
+ // One calibration white for the whole session, so passes cannot mix whites.
+ const tuneWhite=meterIccTargetWhiteRequest();
  const outStem=file.replace(/\.icc$/i,'').replace(/-FineTuned(?:-\d+)?$/,'')+'-FineTuned';
  const session=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,14);
  const passes=[];
@@ -2535,7 +2538,7 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
    if(button) button.textContent='Pass '+pass+': tuning...';
    meterIccFineTuneProgressStep('tune','active','Computing corrections and writing '+outStem+'.icc (damping '+passDamping+')');
    const result=await fetchJSON('/api/icc/finetune',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({file:currentFile,readings,color_readings:colorReadings,damping:passDamping,output:outStem,target_de:TARGET_DE,target_color_de:2.0,session,pass}),_timeoutMs:1800000});
+    body:JSON.stringify({file:currentFile,readings,color_readings:colorReadings,damping:passDamping,output:outStem,target_de:TARGET_DE,target_color_de:2.0,session,pass,...tuneWhite}),_timeoutMs:1800000});
    if(!result||result.status!=='ok') throw new Error(result&&result.message||'Fine-tuning failed');
    sessionStarted=true;
    const colourLevels=Array.isArray(result.color_levels)?result.color_levels:[];
@@ -2648,6 +2651,12 @@ function meterIccShowFineTuneReport(parent,result,passes){
  const cellRight='padding:3px 0 3px 10px;text-align:right';
  const heading='font-size:.82rem;font-weight:700;color:var(--text);margin:0 0 6px';
  const note='opacity:.65;font-size:.72rem;margin-top:4px;line-height:1.45';
+ // Fine-tune names the calibration white it graded against when it is not D65.
+ const tunedWhite=result&&result.target_white;
+ const whiteX=Number(tunedWhite&&tunedWhite.x), whiteY=Number(tunedWhite&&tunedWhite.y);
+ const whiteName=(Number.isFinite(whiteX)&&Number.isFinite(whiteY)
+  &&(Math.abs(whiteX-0.3127)>=5e-5||Math.abs(whiteY-0.3290)>=5e-5))
+  ?('the target white (x '+whiteX.toFixed(4)+', y '+whiteY.toFixed(4)+')'):'D65';
  let left='';
  if(Array.isArray(passes)&&passes.length){
   left+='<div style="margin-bottom:14px"><div style="'+heading+'">Session passes</div><table style="'+tableStyle+'">'
@@ -2659,7 +2668,7 @@ function meterIccShowFineTuneReport(parent,result,passes){
     +'<td style="'+cell+'">'+(entry.color_mean==null?'--':fixed(entry.color_mean))+'</td>'
     +'<td style="'+cell+(entry.selected?';color:var(--success);font-weight:700':'')+'">'+(entry.selected?'kept':(entry.converged?'converged':'measured'))+'</td></tr>';
   });
-  left+='</table><div style="'+note+'">Each row is measured through the profile applied at the start of that pass; dE ITP against absolute PQ in range, against D65 balance inside the rolloff.</div></div>';
+  left+='</table><div style="'+note+'">Each row is measured through the profile applied at the start of that pass; dE ITP against absolute PQ in range, against '+whiteName+' balance inside the rolloff.</div></div>';
  }
  if(result&&result.selection){
   left+='<div style="margin-bottom:14px">Kept pass '+Number(result.selection.best_pass||0)+' as the best measured result (score '+fixed(result.selection.best_score)+', worst grey '+fixed(result.selection.best_worst_de)+' dE ITP).</div>';
@@ -3179,6 +3188,26 @@ function meterIccMhc2PeakCandidateSteps(codes,delta){
 // peak stage around the provisional centre.
 const METER_ICC_BASE_PEAK_CENTER=[768,776,816];
 
+// Calibration target white for profile builds and fine-tune: what a neutral
+// signal has to measure as. The Calibration page's White Point setting is
+// used only while it is enabled; otherwise the profiler stays on D65.
+function meterIccTargetWhiteXy(){
+ if(typeof meterTargetWhitePointEnabled==='function'&&meterTargetWhitePointEnabled()
+   &&typeof meterTargetWhitePoint==='function'){
+  const white=meterTargetWhitePoint()||{};
+  const x=Number(white.x), y=Number(white.y);
+  if(Number.isFinite(x)&&Number.isFinite(y)&&x>0&&y>0&&x+y<1) return {x,y,custom:true};
+ }
+ return {x:0.3127,y:0.3290,custom:false};
+}
+
+// Request fields for the Python builder and fine-tune. Empty when the White
+// Point setting is off, so those requests stay exactly as they were.
+function meterIccTargetWhiteRequest(){
+ const white=meterIccTargetWhiteXy();
+ return white.custom?{target_white_x:white.x,target_white_y:white.y}:{};
+}
+
 function meterIccBasePeakCandidateSteps(){
  const r=METER_ICC_BASE_PEAK_CENTER[0];
  const g=METER_ICC_BASE_PEAK_CENTER[1];
@@ -3208,13 +3237,14 @@ function meterIccMhc2PeakRefineSteps(readings){
  });
  if(!center||pairs.some(pair=>!pair)) throw new Error('The MHC2 peak candidate measurements are incomplete');
  const origin=['X','Y','Z'].map(axis=>Number(center[axis]));
+ const white=meterIccTargetWhiteXy();
  let best={error:Infinity,delta:[0,0,0]};
  for(let dr=-16;dr<=16;dr++) for(let dg=-16;dg<=16;dg++) for(let db=-16;db<=16;db++){
   const delta=[dr,dg,db];
   const xyz=origin.map((value,axis)=>value+pairs[0][axis]*dr+pairs[1][axis]*dg+pairs[2][axis]*db);
   const sum=xyz[0]+xyz[1]+xyz[2];
   if(!(sum>0)||xyz[1]<origin[1]*0.80) continue;
-  const dx=xyz[0]/sum-0.3127,dy=xyz[1]/sum-0.3290;
+  const dx=xyz[0]/sum-white.x,dy=xyz[1]/sum-white.y;
   const error=Math.hypot(dx,dy)+1e-8*(Math.abs(dr)+Math.abs(dg)+Math.abs(db));
   if(error<best.error) best={error:error,delta:delta};
  }
@@ -3444,7 +3474,8 @@ async function meterIccRetryBuild(){
    patch_settings:(saved&&saved.patch_settings)||null,
    target_transfer:(type==='windows-sdr'||type==='sdr')?String((saved&&saved.target_transfer)||meterIccTargetTransferValue()):undefined,
    code_min:0,code_max:info.mode==='sdr'?255:1023,
-   meter_name:meterSelectedMeasurementLabel(null)
+   meter_name:meterSelectedMeasurementLabel(null),
+   icc_target_white:meterIccTargetWhiteRequest()
   };
   const avgDeviation=meterIccAvgDeviationValue();
   if(avgDeviation) meterIccRunConfig.avg_deviation=avgDeviation;
@@ -3619,7 +3650,8 @@ async function meterIccStart(){
    patch_settings:patchSettings,start_token:startToken,reuse_signature:reuseSignature,
    target_transfer:(type==='windows-sdr'||type==='sdr')?meterIccTargetTransferValue():undefined,
    code_min:0,code_max:mode==='sdr'?255:1023,
-   meter_name:meterSelectedMeasurementLabel(null)
+   meter_name:meterSelectedMeasurementLabel(null),
+   icc_target_white:meterIccTargetWhiteRequest()
   };
   const avgDeviation=meterIccAvgDeviationValue();
   if(avgDeviation) baseRunConfig.avg_deviation=avgDeviation;
@@ -4071,6 +4103,14 @@ async function meterIccBuild(readings){
   delete payload.mhc2_feedback_profiles;
   delete payload.closed_loop_finetune;
   delete payload.closed_loop_parent;
+  // Every stage of one run builds against the White Point setting captured
+  // when the run started, so a change mid-run cannot mix two whites in one
+  // profile. Drop any white a remembered or reused run config still carries.
+  const runWhite=meterIccRunConfig&&meterIccRunConfig.icc_target_white;
+  delete payload.icc_target_white;
+  delete payload.target_white_x;
+  delete payload.target_white_y;
+  Object.assign(payload,runWhite&&typeof runWhite==='object'?runWhite:meterIccTargetWhiteRequest());
   // Stay beyond the server's four-hour runaway guard. Ultra cLUT fitting on
   // the Pi can legitimately exceed two hours when desktop offload is absent.
   const response=await fetchJSON('/api/icc/build',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),_timeoutMs:15010000});
