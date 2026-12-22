@@ -12341,10 +12341,10 @@ sub webui_hdmi_port_board (@) {
  return "other";
 }
 
-# {"eth0":"192.168.1.5","wlan0":"..."} from `ip -o -4 addr` output. Every address
-# of an interface is listed. An address that ap0 also holds is dropped elsewhere:
-# the hotspot can leave its own address behind on wlan0.
-sub webui_interfaces_json (@) {
+# ([eth0,"192.168.1.5"],[wlan0,...]) from `ip -o -4 addr` output, wired first.
+# Every address of an interface is listed. An address that ap0 also holds is
+# dropped elsewhere: the hotspot can leave its own address behind on wlan0.
+sub webui_interface_addresses (@) {
  my ($live,$cached)=@_;
  my (%addrs,%seen);
  foreach my $line (split(/\n/,$live//"")) {
@@ -12365,7 +12365,16 @@ sub webui_interfaces_json (@) {
  my @out;
  foreach my $iface (sort { ($order{$a}//9) <=> ($order{$b}//9) || $a cmp $b } keys %addrs) {
   my @list=$iface eq "ap0" ? @{$addrs{$iface}} : grep { !$hotspot{$_} } @{$addrs{$iface}};
-  next if(!@list);
+  push @out,[$iface,@list] if(@list);
+ }
+ return @out;
+}
+
+# {"eth0":"192.168.1.5","wlan0":"..."} for Device Info.
+sub webui_interfaces_json (@) {
+ my @out;
+ foreach my $entry (&webui_interface_addresses(@_)) {
+  my ($iface,@list)=@$entry;
   push @out,'"'.&_webui_json_escape($iface).'":"'.join(", ",@list).'"';
  }
  return "{".join(",",@out)."}";
@@ -14589,19 +14598,13 @@ sub webui_idle_card_kit (@) {
  # likely to use. Then Wi-Fi, the Pi's own access point and Bluetooth PAN, so
  # the TV shows each way to reach the WebUI.
  my %kit;
- my %by_iface;
- foreach my $line (split(/\n/,`ip -o -4 addr show scope global 2>/dev/null`)) {
-  next if($line!~/^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)\//);
-  my ($iface,$addr)=($1,$2);
-  $iface=~s/\@.*$//;
-  push @{$by_iface{$iface}},$addr;
- }
+ my $live_ip=`timeout 3 ip -o -4 addr show scope global 2>/dev/null`;
  my %label=(eth0=>"Wired",wlan0=>"Wi-Fi",ap0=>"Wi-Fi AP",pan0=>"Bluetooth",usb0=>"USB");
- my %order=(eth0=>0,wlan0=>1,ap0=>2,pan0=>3,usb0=>4);
  my @network;
- foreach my $iface (sort { ($order{$a}//9) <=> ($order{$b}//9) || $a cmp $b } keys %by_iface) {
+ foreach my $entry (&webui_interface_addresses($live_ip)) {
+  my ($iface,@addrs)=@$entry;
   my $name=$label{$iface} || ($iface=~/^eth/ ? "Wired" : $iface=~/^wlan/ ? "Wi-Fi" : $iface);
-  push @network,[$name,join(", ",@{$by_iface{$iface}})];
+  push @network,[$name,join(", ",@addrs)];
  }
  # The Pi 4 AP runs on wlan0 itself when no ap0 exists: label it by address.
  foreach my $net (@network) {

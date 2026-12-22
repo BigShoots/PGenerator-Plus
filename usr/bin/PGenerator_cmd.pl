@@ -684,6 +684,25 @@ sub wifi_ap_ensure_gateway(@) {
  return &wifi_ap_gateway_ready($interface,$ap_net);
 }
 
+# The interface the hotspot really runs on. hostapd.conf can name wlan0 while
+# the hotspot runs on ap0, for example after an update replaced the file.
+sub wifi_ap_live_interface(@) {
+ my $configured=shift || "wlan0";
+ return $configured if($configured eq "ap0" || !defined $iw || !&pgen_cmd_exists($iw));
+ return $configured if(&pgen_capture($iw,"dev",$configured,"info")=~/\btype\s+AP\b/);
+ return "ap0" if(&pgen_capture($iw,"dev","ap0","info")=~/\btype\s+AP\b/);
+ return $configured;
+}
+
+# The hotspot address must not stay on the Wi-Fi client interface while ap0
+# runs the hotspot: two interfaces would share one subnet.
+sub wifi_ap_drop_stray_gateway(@) {
+ my ($ap_interface,$base_interface,$ap_net)=@_;
+ return if($ap_interface eq $base_interface || !defined $ip || !&pgen_cmd_exists($ip));
+ return if(!&wifi_ap_gateway_ready($base_interface,$ap_net));
+ &pgen_system_quiet($ip,"addr","del","$ap_net.1/24","dev",$base_interface);
+}
+
 sub wifi_ap_prepare_interface(@) {
  my $base_interface=shift || "wlan0";
  my $ap_interface="ap0";
@@ -706,11 +725,7 @@ sub wifi_ap_prepare_interface(@) {
  }
  $ap_interface=$base_interface if($ap_interface eq "");
  # The hotspot may have run on the Wi-Fi client interface before ap0 existed.
- # Its address must not stay there: two interfaces would share one subnet.
- if($ap_interface ne $base_interface && defined $ip && &pgen_cmd_exists($ip)
-    && &pgen_capture($iw||"iw","dev",$ap_interface,"info") ne "" && &wifi_ap_gateway_ready($base_interface,$ap_net)) {
-  &pgen_system_quiet($ip,"addr","del","$ap_net.1/24","dev",$base_interface);
- }
+ &wifi_ap_drop_stray_gateway($ap_interface,$base_interface,$ap_net) if(&pgen_capture($iw||"iw","dev",$ap_interface,"info") ne "");
  &pgen_system_quiet($ip,"link","set",$ap_interface,"up") if(defined $ip && &pgen_cmd_exists($ip));
  if(defined $ip && &pgen_cmd_exists($ip)) {
   &pgen_system_quiet($ip,"addr","flush","dev",$ap_interface);
@@ -744,7 +759,7 @@ sub wifi_ap_apply_conf (@) {
 }
 
 sub wifi_ap_status (@) {
- my $interface=&hostapd_conf_value("interface","wlan0");
+ my $interface=&wifi_ap_live_interface(&hostapd_conf_value("interface","wlan0"));
  my $ap_net=&pgen_ap_net();
  my $hostapd_available=(&pgen_cmd_exists($hostapd_bin) || -x $hostapd_init || &pgen_cmd_exists($systemctl) || &pgen_cmd_exists($service_cmd)) ? 1 : 0;
  my $dnsmasq_available=&pgen_cmd_exists($dnsmasq_bin) ? 1 : 0;
@@ -752,6 +767,7 @@ sub wifi_ap_status (@) {
  my $dnsmasq_active=&pgen_service_active("dnsmasq","dnsmasq");
  my $gateway_ready=0;
  if($active) {
+  &wifi_ap_drop_stray_gateway($interface,"wlan0",$ap_net) if($interface eq "ap0");
   $gateway_ready=&wifi_ap_ensure_gateway($interface,$ap_net);
   &configure_dnsmasq_ap($interface,$ap_net) if($gateway_ready && !$dnsmasq_active);
   $dnsmasq_active=&pgen_service_active("dnsmasq","dnsmasq");
