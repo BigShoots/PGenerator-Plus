@@ -2938,7 +2938,7 @@ foreach my $attempt (@panel_payloads) {
 #       Picture-write Diagnostic Logging      #
 ###############################################
 $DIAG_LOG_PATH="/var/lib/PGenerator/lg/last-write.log";
-$DIAG_LOG_MAX_BYTES=131072;
+$DIAG_LOG_MAX_BYTES=1048576;
 # dolby_hdr_[a-z_]+ is a general catch-all so any Dolby Vision preset name
 # lg_picture_mode_for_calibration derives (including ones not spelled out
 # below, e.g. dolby_hdr_cinema_dark, which was missing here entirely until
@@ -3861,6 +3861,92 @@ sub lg_decode_3d_lut_payload (@) {
  return $info->{"lut"};
 }
 
+# Short description of a 1D or 3D LUT for the diagnostic log: whether it is
+# flat, how far its greys move, and a checksum so two reads can be compared
+# without storing the whole table.
+sub lg_lut_log_summary (@) {
+ my ($lut)=@_;
+ return { readable => &json_false() } if(ref($lut) ne "ARRAY" || !@{$lut});
+ my %out=(
+  readable => &json_true(),
+  values => scalar(@{$lut}),
+  sha1 => substr(sha1_base64(pack("v*",map { int($_||0) & 0xffff } @{$lut})),0,12),
+ );
+ if(@{$lut} == 3072) {
+  my $unity=&lg_unity_1d_lut();
+  my $max_delta=0;
+  for(my $i=0;$i<3072;$i++) {
+   my $delta=abs(($lut->[$i]||0)-$unity->[$i]);
+   $max_delta=$delta if($delta > $max_delta);
+  }
+  $out{"kind"}="1d";
+  $out{"flat"}=&json_bool($max_delta <= 64);
+  $out{"max_delta_from_flat"}=$max_delta;
+  # Index: R/G/B at about 5, 10, 25, 50, 75, 100 and 109 percent.
+  $out{"samples"}=join(" ",map { my $i=$_; "$i:".join("/",map { int($lut->[$_*1024+$i]||0) } (0..2)) } (47,93,234,467,701,940,1023));
+  return \%out;
+ }
+ my $size=&lg_3d_lut_size_from_count(scalar(@{$lut}));
+ return \%out if(!$size);
+ my $unity=&lg_unity_3d_lut($size);
+ my ($max_delta,$grey_delta,@grey)=(0,0);
+ for(my $i=0;$i<@{$unity};$i++) {
+  my $delta=abs(($lut->[$i]||0)-$unity->[$i]);
+  $max_delta=$delta if($delta > $max_delta);
+ }
+ for(my $n=0;$n<$size;$n++) {
+  my $at=3*$n*($size*$size+$size+1);
+  for my $ch (0..2) {
+   my $delta=abs(($lut->[$at+$ch]||0)-$unity->[$at+$ch]);
+   $grey_delta=$delta if($delta > $grey_delta);
+  }
+  push(@grey,"$n:".join("/",map { int($lut->[$at+$_]||0) } (0..2))) if($n % int(($size-1)/8) == 0);
+ }
+ $out{"kind"}="3d";
+ $out{"size"}=$size;
+ $out{"flat"}=&json_bool($max_delta <= 1);
+ $out{"max_delta_from_flat"}=$max_delta;
+ $out{"max_grey_delta_from_flat"}=$grey_delta;
+ $out{"greys"}=join(" ",@grey);
+ return \%out;
+}
+
+# Read back the LUTs the TV holds and log them. Diagnostic only: it uses a
+# plain request so a refusal is not taken for a calibration permission
+# problem, keeps the wait short, and never changes the result of the caller.
+sub lg_log_stored_luts (@) {
+ my ($session,$label,$when,$cal_mode)=@_;
+ return if(ref($session) ne "HASH");
+ local ($@,$!);
+ my %found;
+ eval {
+  foreach my $item (["1d","GET_1D_DPG_DATA"],["3d","GET_3D_LUT_DATA"]) {
+   my ($kind,$command)=@{$item};
+   my $response=&lg_request($session,"${label}_${when}_${kind}","externalpq/getExternalPqData",{ command => $command },6);
+   my ($failed,$message)=&response_is_app_failure($response);
+   if($failed || ref($response) ne "HASH") {
+    $found{$kind}={ readable => &json_false(), message => $message||"no answer from the TV" };
+    last if(ref($response) ne "HASH" || ($response->{"type"}||"") eq "close");
+    next;
+   }
+   my $payload=(ref($response->{"payload"}) eq "HASH") ? $response->{"payload"} : {};
+   my $info=($kind eq "3d") ? &lg_decode_3d_lut_payload_info($payload) : undef;
+   my $lut=($kind eq "3d") ? (ref($info) eq "HASH" ? $info->{"lut"} : undef) : &lg_decode_1d_lut_payload($payload);
+   $found{$kind}=&lg_lut_log_summary($lut);
+  }
+  1;
+ } or $found{"error"}=substr("$@",0,200);
+ eval {
+  &diag_log_append("$label:stored-$when",{ picture_mode => $cal_mode||"", %found });
+  if($PGAC_LOADED) {
+   my $rid=PGAutoCalRun::current();
+   PGAutoCalRun::run_stage($rid,"tv_luts_$when",{ picture_mode => $cal_mode||"", %found }) if(defined($rid) && $rid ne "");
+  }
+  1;
+ };
+ return;
+}
+
 sub lg_read_3d_lut_file (@) {
  my $path=shift;
  return undef if(!-f $path);
@@ -4221,11 +4307,13 @@ sub lg_3d_lut_upload_workflow_inner (@) {
   my $read_ok=0;
   my $read_message="";
   my $readback_unavailable_reason="";
+  my $read_summary=undef;
   if($put_ok) {
    select(undef,undef,undef,0.35);
    my ($candidate_read_ok,$read_lut,$candidate_read_message,$read_response)=&lg_3d_lut_get($session,"3d_lut_upload_verify_${idx}",$candidate,$connect_timeout + 8);
    $read_ok=$candidate_read_ok ? 1 : 0;
    $read_message=$candidate_read_message||"";
+   $read_summary=&lg_lut_log_summary($read_lut) if($candidate_read_ok);
    $attempt{"read_response"}=$read_response;
    if($read_ok && &lg_3d_lut_matches($read_lut,$lut)) {
     $attempt{"status"}="ok";
@@ -4275,6 +4363,8 @@ sub lg_3d_lut_upload_workflow_inner (@) {
    readback_unavailable => &json_bool($attempt{"readback_unavailable"}),
    readback_unavailable_reason => $readback_unavailable_reason||$attempt{"readback_unavailable_reason"}||"",
    message => $attempt{"message"}||"",
+   sent => &lg_lut_log_summary($lut),
+   (defined($read_summary) ? (read_back => $read_summary) : ()),
   });
   push(@attempts,\%attempt);
   if(($attempt{"status"}||"") eq "ok") {
@@ -4704,6 +4794,7 @@ sub lg_hdr_calman_reset_workflow (@) {
  # 0.45 gamma workspace (disabled) and the UI controls to their
  # calibration defaults before the unity LUT resets below. A single
  # rejection is recorded in @steps but does not abort the workflow.
+ &lg_log_stored_luts($session,"hdr_reset","before",$cal_mode);
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -4747,6 +4838,7 @@ sub lg_hdr_calman_reset_workflow (@) {
  my ($lut1d_failed,$lut1d_message)=&response_is_app_failure_or_missing($lut1d_response);
  push(@steps,{ command => "1D_DPG_DATA", response => $lut1d_response, failed => &json_bool($lut1d_failed), message => $lut1d_message||"" });
 
+ &lg_log_stored_luts($session,"hdr_reset","after",$cal_mode);
  my $end=&lg_calibration_request($session,"hdr_calman_reset_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
  my ($end_failed,$end_message)=&response_is_app_failure_or_unacknowledged($end);
  push(@steps,{ command => "CAL_END", response => $end, failed => &json_bool($end_failed), message => $end_message||"" });
@@ -5025,6 +5117,7 @@ sub lg_sdr_calman_reset_workflow (@) {
   &websocket_close($session);
   return &json_error($start_message||"LG TV rejected SDR calibration reset start.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, steps => \@steps });
  }
+ &lg_log_stored_luts($session,"sdr_reset","before",$cal_mode);
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5071,6 +5164,7 @@ foreach my $item (
  my ($matrix_failed,$matrix_message)=&response_is_app_failure_or_missing($matrix_response);
  push(@steps,{ command => "BT709_3BY3_GAMUT_DATA", response => $matrix_response, failed => &json_bool($matrix_failed), message => $matrix_message||"" });
 
+ &lg_log_stored_luts($session,"sdr_reset","after",$cal_mode);
  &websocket_close($session);
 
  my @failed=grep { $_->{"failed"} } @steps;
@@ -5472,6 +5566,7 @@ sub lg_1d_dpg_upload_workflow_inner (@) {
  }
  my $upload=&lg_calibration_request($session,"1d_dpg_upload","1D_DPG_DATA",&lg_force_pic_mode_payload(&lg_typed_uint16_payload(\@clamped)),1,$cal_mode,$connect_timeout + 12);
  my ($upload_failed,$upload_message)=&response_is_app_failure($upload);
+ &diag_log_append("1d_dpg_upload",{ picture_mode => $cal_mode, signal_mode => $effective_signal, accepted => &json_bool(!$upload_failed), message => $upload_message||"", sent => &lg_lut_log_summary(\@clamped) });
  my $end=$keep_calibration_mode
   ? { type => "skipped", payload => { returnValue => &json_true() }, keep_calibration_mode => &json_true() }
   : (($calibration_mode_active && ($upload_failed || ref($upload) ne "HASH"))

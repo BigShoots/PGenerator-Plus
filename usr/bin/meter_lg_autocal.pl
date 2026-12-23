@@ -18598,6 +18598,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
    my ($bok,$bmsg)=$upload_dpg->($current_dpg);
    return "SDR26 1D DPG identity baseline upload failed: ".$bmsg if(!$bok);
   }
+  log_flat_response_check($config,$state,\@ordered) if(!cancelled());
 
   # Headroom pre-curve is YCbCr-Limited-only. It seeds idx 940 (legal 100%)
   # and idx 1023 (109% peak) for the legal-expanded super-white model.
@@ -22476,6 +22477,80 @@ sub read_initial_picture_settings {
  return { status=>"error", message=>$last_message };
 }
 
+# Diagnostic only: write the TV picture settings to the log so a report shows
+# what the TV was set to when the greyscale stage started.
+sub log_tv_picture_state {
+ my ($config,$picture_mode,$when)=@_;
+ local $@;
+ eval {
+  my @groups=(
+   [qw(pictureMode contrast brightness backlight oledPixelBrightness peakBrightness color tint colorDepth sharpness gamma colorGamut blackLevel)],
+   [qw(energySaving dynamicContrast dynamicColor localDimming smoothGradation superResolution noiseReduction mpegNoiseReduction realCinema eyeComfortMode)],
+   [qw(whiteBalanceMethod whiteBalancePoint whiteBalanceRedGain whiteBalanceGreenGain whiteBalanceBlueGain whiteBalanceRedOffset whiteBalanceGreenOffset whiteBalanceBlueOffset adjustingLuminance)],
+  );
+  foreach my $keys (@groups) {
+   last if(cancelled());
+   my $response=api_json("POST","/api/lg/picture-settings",{
+    lg_helper_setting_context($config),
+    keys=>$keys,picture_mode=>$picture_mode,helper_timeout=>25,
+   },30);
+   my $settings=(ref($response) eq "HASH" && ref($response->{"picture_settings"}) eq "HASH") ? $response->{"picture_settings"} : undef;
+   if(!$settings) {
+    log_line("TV settings $when: not readable: ".((ref($response) eq "HASH" && $response->{"message"}) || "no answer"));
+    last;
+   }
+   log_line("TV settings $when: ".join(" ",map {
+    my $value=$settings->{$_};
+    "$_=".(!defined($value) ? "not reported" : ref($value) ? JSON::PP->new->canonical(1)->allow_nonref(1)->encode($value) : $value)
+   } @$keys));
+  }
+  1;
+ } or log_line("TV settings $when: ".substr("$@",0,200));
+ return;
+}
+
+# Diagnostic only: read a few greys with the flat 1D curve loaded, before any
+# correction. It shows whether the TV changes the signal by itself. Nothing in
+# the calibration uses these readings.
+sub log_flat_response_check {
+ my ($config,$state,$steps)=@_;
+ local $@;
+ eval {
+  my @wanted=(109,100,99,75,50,25,10);
+  my (@picked,%seen);
+  foreach my $want (@wanted) {
+   my ($best)=sort { abs(($a->{"ire"}+0)-$want) <=> abs(($b->{"ire"}+0)-$want) }
+    grep { ref($_) eq "HASH" && defined($_->{"ire"}) } @$steps;
+   next if(!$best || abs(($best->{"ire"}+0)-$want) > 0.6 || $seen{$best->{"ire"}+0}++);
+   push @picked,{%$best};
+  }
+  my ($top_y,$top_s);
+  foreach my $step (@picked) {
+   last if(cancelled());
+   $state->{"current_name"}=sprintf("TV response check %g%%",$step->{"ire"}+0);
+   $state->{"phase"}="reading";
+   $state->{"message"}="Reading the TV without corrections for the diagnostic log";
+   set_state_active_step($state,$step,ddc_target_for_step($step));
+   clear_state_step_measurements($state);
+   write_state($state);
+   my ($reading,$error)=read_step({%$config,read_attempts=>1},$step,$state);
+   if($error || ref($reading) ne "HASH") {
+    log_line(sprintf("Flat response check: %g%% code %s: no reading: %s",$step->{"ire"}+0,$step->{"r"}//"?",$error||"unknown"));
+    next;
+   }
+   my $y=luminance($reading);
+   my $stimulus=defined($step->{"target_stimulus"}) ? $step->{"target_stimulus"}+0 : $step->{"ire"}+0;
+   ($top_y,$top_s)=($y+0,$stimulus) if(!defined($top_y) && defined($y) && $y > 0);
+   my $gamma=(defined($top_y) && defined($y) && $y > 0 && $stimulus > 0 && $stimulus < $top_s-0.01)
+    ? sprintf("%.3f",log($y/$top_y)/log($stimulus/$top_s)) : "n/a";
+   log_line(sprintf("Flat response check: %g%% code %s | Y %.4f cd/m2 | x=%.4f y=%.4f | %.2f%% of top patch | gamma from top patch %s",
+    $step->{"ire"}+0,$step->{"r"}//"?",$y//0,$reading->{"x"}//0,$reading->{"y"}//0,$top_y ? 100*($y//0)/$top_y : 0,$gamma));
+  }
+  1;
+ } or log_line("Flat response check stopped: ".substr("$@",0,200));
+ return;
+}
+
 sub restore_factory_levels_for_autocal {
  my ($config,$state)=@_;
  return undef if(ref($config) ne "HASH" || exists($config->{"restore_factory_levels"}) && !$config->{"restore_factory_levels"});
@@ -24166,6 +24241,9 @@ eval {
 				  $state->{"phase"}="adjusting";
 				  $state->{"message"}="Running SDR26 1D DPG-driven greyscale calibration (26 anchors, gamma 2.2)";
 				  write_state($state);
+				  log_line(sprintf("Signal for this run: %s",join(" ",map { "$_=".(defined($config->{$_}) && !ref($config->{$_}) ? $config->{$_} : "unset") }
+				   qw(signal_mode pattern_signal_range transport_signal_range color_format max_bpc colorimetry target_gamma target_gamut patch_size delay_ms))));
+				  log_tv_picture_state($config,$picture_mode,"before greyscale");
 				  my $sdr26_dpg_error=lg_autocal_26_run_sdr_1d_dpg_greyscale($config,$state,$white_y,$target_x,$target_y,$picture_mode);
 				  if($sdr26_dpg_error) {
 				   log_line("autocal routing: SDR26 1D DPG greyscale returned error: ".$sdr26_dpg_error);

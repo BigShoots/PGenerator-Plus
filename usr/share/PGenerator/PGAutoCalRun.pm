@@ -199,11 +199,40 @@ sub run_merge_manifest {
  return;
 }
 
+# The workers save their own state and log when they finish. A stopped worker is
+# killed before it gets there, so a cancelled or failed run kept no readings.
+# Copy whatever is missing, but only files written during this run. The copies
+# have their own names because Calibration History reads the normal ones and
+# must not offer a half finished calibration.
+our @WORKER_FILES = (
+ [ 'grey-state.json', 'stopped-grey-state.json', '/tmp/meter_lg_autocal.json' ],
+ [ 'grey-log.txt',    'stopped-grey-log.txt',    '/tmp/meter_lg_autocal.log' ],
+ [ '3d-state.json',   'stopped-3d-state.json',   '/tmp/meter_lg_3d_autocal.json' ],
+ [ '3d-log.txt',      'stopped-3d-log.txt',      '/tmp/meter_lg_3d_autocal.log' ],
+);
+
+sub _keep_worker_files {
+ my ($run_id, $dir) = @_;
+ eval {
+  my $started = (_read_json("$dir/manifest.json")->{'started_at'} || 0) / 1000;
+  return if($started <= 0);
+  for my $pair (@WORKER_FILES) {
+   my ($normal, $label, $src) = @$pair;
+   next if(-e "$dir/$normal" || !-f $src || -l $src);
+   next if(((stat($src))[9] || 0) < int($started));
+   run_snapshot($run_id, $label, $src, 0);
+  }
+  1;
+ };
+ return;
+}
+
 sub run_end {
  my ($run_id, $summary) = @_;
  eval {
   my $dir = run_dir($run_id);
   return if($dir eq "" || !-d $dir);
+  _keep_worker_files($run_id, $dir);
   open(my $lock_fh, '>>', "$dir/.summary.lock") or return;
   flock($lock_fh, LOCK_EX) or return;
   $summary = {} if(ref($summary) ne 'HASH');
