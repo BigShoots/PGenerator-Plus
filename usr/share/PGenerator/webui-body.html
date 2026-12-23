@@ -576,14 +576,14 @@ __PG_LOGO_DARK__
 	      </div>
 	     </div>
         <div class="meter-xyz-toggle-row" id="meterStabilizationToggleWrap">
-         <label class="meter-toggle meter-field-label" title="Keep a neutral patch on the selected patch generator while calibration is idle">
+         <label class="meter-toggle meter-field-label" title="For LCD displays. Keeps a grey patch on the screen between readings so the backlight stays warm and steady. Leave it off on OLED.">
           <input type="checkbox" id="meterStabilizationEnabled" disabled> Stabilization Pattern
          </label>
          <span class="meter-pattern-insert-wrap is-hidden">
           <button type="button" id="meterStabilizationGear" class="meter-pattern-insert-gear" aria-label="Stabilization pattern options" aria-expanded="false" title="Stabilization pattern options">&#9881;</button>
           <div class="meter-pattern-insert-popover" id="meterStabilizationPopover" role="dialog" aria-label="Stabilization pattern options">
            <div class="meter-pattern-insert-grid meter-stabilization-grid">
-            <div class="meter-stabilization-note">Uses a 100% full-field pattern by default at the selected stimulus whenever no measurement patch is displayed.</div>
+            <div class="meter-stabilization-note">For LCD displays. Leave it off on OLED. Uses a 100% full-field pattern by default at the selected stimulus whenever no measurement patch is displayed.</div>
             <label>Stimulus <input id="meterStabilizationStimulus" type="number" min="0" max="100" step="1" value="25"><span>%</span></label>
             <label>Patch Size
              <select id="meterStabilizationSize">
