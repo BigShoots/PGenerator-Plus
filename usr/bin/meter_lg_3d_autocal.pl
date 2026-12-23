@@ -3314,6 +3314,7 @@ sub export_lut {
  my $gamma=sanitize_target_gamma($model->{"signal_gamma"}||$config->{"target_gamma"},$signal_mode);
  my $base="$dir/${stamp}_".($display_model ne "" ? "${display_model}_" : "").sanitize_name($signal_mode)."_${method}_${picture}_".sanitize_name($gamut)."_".sanitize_name($gamma);
  my $solve_only=!!(ref($config) eq "HASH" && $config->{"solve_only"});
+ my $imported_lut=($method eq "imported") ? 1 : 0;
  # Offline export is display-agnostic host-app LUT; AutoCal upload keeps the LG title.
  my $title=$solve_only
   ? ("PGenerator ".signal_mode_label($signal_mode)." $method ".target_gamut_label($gamut)." ".target_gamma_label($gamma))
@@ -3346,6 +3347,8 @@ sub export_lut {
   payload_axis_order => ($have_payload ? "R fastest, G middle, B slowest" : undef),
   payload_channel_order => ($have_payload ? "RGB values per node" : undef),
   cube_axis_order => "R fastest, G middle, B slowest (standard .cube)",
+  # The white the colours were aimed at, for a later fine tune.
+  target_white => ($imported_lut ? undef : [ map { sprintf("%.4f",$_)+0 } autocal3d_target_white_xy() ]),
   neutral_axis_source => $model->{"neutral_axis_source"},
   neutral_axis_protection => $model->{"neutral_neighborhood_identity_enabled"}
    ? "exact diagonal and adjacent neutral-neighborhood identity"
@@ -4148,6 +4151,23 @@ sub fine_tune_signal_for_linear {
  return ($lo+$hi)/2;
 }
 
+# Set the white this LUT was made for. LUTs saved since the white is recorded
+# say so. For older ones the calibrated greys show it: they sit on either D65
+# or the white selected on the page. Returns true when the white changed.
+sub fine_tune_choose_white {
+ my ($config,$x,$y)=@_;
+ my @now=autocal3d_target_white_xy();
+ my $saved=$config->{"fine_tune_white"};
+ my @choices=(ref($saved) eq "ARRAY" && @{$saved} == 2) ? ([ map { $_+0 } @{$saved} ]) : ([@now],[0.3127,0.3290]);
+ my ($best)=sort { ($a->[0]-$x)**2+($a->[1]-$y)**2 <=> ($b->[0]-$x)**2+($b->[1]-$y)**2 } @choices;
+ return 0 if(abs($best->[0]-$now[0]) < 0.00005 && abs($best->[1]-$now[1]) < 0.00005);
+ my $d65=(abs($best->[0]-0.3127) < 0.00005 && abs($best->[1]-0.3290) < 0.00005) ? 1 : 0;
+ $config->{"custom_d65_enabled"}=json_bool(!$d65);
+ ($config->{"target_white_x"},$config->{"target_white_y"})=map { sprintf("%.4f",$_) } @{$best};
+ autocal3d_set_target_white($config);
+ return 1;
+}
+
 # Measure the set through the LUT now on the TV and score it.
 sub fine_tune_measure {
  my ($config,$state,$round,$label)=@_;
@@ -4187,9 +4207,22 @@ sub fine_tune_measure {
    $grey_y=$xyz->[1] if($step->{"kind"} eq "grey");
    # Colour errors are judged against the target white. When the greys are
    # nowhere near it, the TV is not in the calibrated state this LUT needs.
-   die sprintf("%s measures x %.4f, y %.4f but the target white is x %.4f, y %.4f. Restore the greyscale (1D LUT) calibration and choose its target white, then fine tune again.\n",
-    $step->{"name"},$x,$y,$wx,$wy)
-    if(($hdr ? $step->{"kind"} eq "grey" : 1) && (abs($x-$wx) > 0.015 || abs($y-$wy) > 0.015));
+   if($hdr ? $step->{"kind"} eq "grey" : 1) {
+    # The colours have to be aimed at the white this LUT was made for, which
+    # may not be the one selected on the page now. White and grey patches do
+    # not depend on it, so the colour patches can still be rebuilt here.
+    if(!$round && fine_tune_choose_white($config,$x,$y)) {
+     ($wx,$wy)=autocal3d_target_white_xy();
+     $unit=autocal_xy_to_xyz_unit($wx,$wy);
+     $m=rgb_to_xyz_matrix_for_gamut($hdr ? "bt2020" : $config->{"target_gamut"});
+     @steps=fine_tune_steps($config);
+    }
+    $ft->{"white"}={ target_x=>$wx+0, target_y=>$wy+0, measured_x=>$x+0, measured_y=>$y+0 };
+    log_line(sprintf("fine tune white: target x %.4f y %.4f, measured x %.4f y %.4f",$wx,$wy,$x,$y));
+    die sprintf("%s measures x %.4f, y %.4f but the target white of this LUT is x %.4f, y %.4f. Restore the greyscale (1D LUT) calibration it was made with, then fine tune again.\n",
+     $step->{"name"},$x,$y,$wx,$wy)
+     if(abs($x-$wx) > 0.010 || abs($y-$wy) > 0.010);
+   }
    next;
   }
   # Targets follow the brightness the greys really have, so a tone curve that
