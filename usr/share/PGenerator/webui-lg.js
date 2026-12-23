@@ -2577,7 +2577,7 @@ async function lgCalHistoryFineTune(id){
  if(typeof meterBlockAutoCalForSimulation==='function'&&meterBlockAutoCalForSimulation()) return;
  const signal=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
  if(signal!==String(item.signal_mode||'').toLowerCase()){
-  toast('This LUT is for '+(item.signal_mode==='hdr10'?'HDR10':'SDR')+'. Switch the generator to that signal first.','err');
+  toast('This LUT is for SDR. Switch the generator to SDR first.','err');
   return;
  }
  const canonical=v=>String((typeof lgPictureModeCanonicalValue==='function'&&lgPictureModeCanonicalValue(v))||v||'').toLowerCase();
@@ -2591,7 +2591,7 @@ async function lgCalHistoryFineTune(id){
  }
  const modeCheck=live?'':'This TV does not report its picture mode. Check that it is in '+modeLabel+' before you continue.\n\n';
  const greys='The greyscale is not changed. It has to be the one this LUT was made with, so restore the matching 1D LUT first if you have calibrated this mode again since.';
- if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+modeCheck+greys+'\n\nIt usually takes 5 to 15 minutes. Put the meter on the screen first.')) return;
+ if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures 18 colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+modeCheck+greys+'\n\nIt usually takes 5 to 15 minutes. Put the meter on the screen first.')) return;
  lgCalHistoryBusy=true;
  lgLutFineTuneItem=item;
  lgLutFineTuneHidden=false;

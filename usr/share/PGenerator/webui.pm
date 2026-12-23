@@ -7964,9 +7964,9 @@ sub webui_meter_lg_fine_tune_request (@) {
  return $fail->("fine-tune-files-missing","The files of this 3D LUT are no longer on the generator")
   if(ref($meta) ne "HASH" || !-f "$stem.cube" || !$size || ($size != 33**3*6 && $size != 17**3*6));
  my $signal=lc($meta->{"signal_mode"}||"");
- return $fail->("fine-tune-signal-unsupported","Only SDR and HDR10 3D LUTs can be fine tuned") if($signal !~ /\A(?:sdr|hdr10)\z/);
+ return $fail->("fine-tune-signal-unsupported","Only SDR 3D LUTs can be fine tuned") if($signal ne "sdr");
  my $live=lc($request->{"signal_mode"}||$request->{"requested_signal_mode"}||"");
- return $fail->("fine-tune-signal-mismatch","This LUT is for ".($signal eq "hdr10" ? "HDR10" : "SDR").". Switch the generator to that signal first.")
+ return $fail->("fine-tune-signal-mismatch","This LUT is for SDR. Switch the generator to SDR first.")
   if($live ne $signal);
  my $mode=$meta->{"picture_mode"}||"";
  return $fail->("fine-tune-picture-mode-mismatch","This LUT was made for picture mode $mode. Select that picture mode on the TV first.")
