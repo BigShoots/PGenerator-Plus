@@ -184,8 +184,26 @@
  #pgAutomationHistoryReport .report-chart-title,#pgAutomationHistoryReport .report-table-title{margin:14px 0 8px;font-weight:600}
  #pgAutomationHistoryReport .report-table-wrap{overflow-x:auto}
  #pgAutomationHistoryReport img{max-width:100%}
+ body.pg-automation-strip-render.pg-automation-report-render #meterCard :is(#chartRGB,#chartDeltaE,#chartColorDE){height:240px!important}
  #automationCard .auto-actions-start{justify-content:flex-start;margin-top:10px}
  #automationCard .auto-run-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+ #automationCard .auto-live-charts{border:1px solid var(--border);border-radius:8px;padding:10px 14px;margin:12px 0}
+ #automationCard .auto-live-charts>summary{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;list-style:none;cursor:pointer}
+ #automationCard .auto-live-charts>summary::-webkit-details-marker{display:none}
+ #automationCard .auto-live-charts>summary::before{content:"";flex:none;width:6px;height:6px;margin-right:2px;border-right:1.5px solid var(--text2);border-bottom:1.5px solid var(--text2);transform:rotate(-45deg)}
+ #automationCard .auto-live-charts[open]>summary::before{transform:rotate(45deg)}
+ #automationCard .auto-live-charts>summary strong{font-weight:600}
+ #automationCard .auto-live-charts-dot{display:none;width:7px;height:7px;border-radius:50%;background:var(--green)}
+ #automationCard .auto-live-charts-on .auto-live-charts-dot{display:block}
+ #automationCard #pgAutomationLiveChartsFigure{margin-left:auto;font-variant-numeric:tabular-nums}
+ #automationCard #pgAutomationLiveChartsNote:empty{display:none}
+ #automationCard #pgAutomationLiveChartsNote{margin:8px 0 0}
+ #automationCard #pgAutomationLiveChartsBody{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:10px}
+ #automationCard #pgAutomationLiveChartsBody[data-columns="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #automationCard #pgAutomationLiveChartsBody p{margin:0}
+ #automationCard .auto-live-charts figure{margin:0;min-width:0}
+ #automationCard .auto-live-charts figcaption{display:flex;justify-content:space-between;gap:10px;font-size:.78rem;margin-bottom:6px}
+ #automationCard .auto-live-charts img{display:block;width:100%;height:auto;border-radius:6px}
  #automationCard .auto-history-open{border-left:3px solid var(--accent);padding-left:10px;background:var(--surface-inset)}
  #automationCard #pgAutomationHistoryDetail h3:focus{outline:none}
  @media(max-width:600px){#automationCard .auto-item{grid-template-columns:28px 1fr}#automationCard .auto-actions{grid-column:2;justify-content:flex-start}#automationCard .auto-tabs{flex-wrap:wrap}}
@@ -195,6 +213,11 @@
  <div id="pgAutomationNotice" role="status" style="display:none;padding:10px;border:1px solid var(--border);border-radius:6px;white-space:pre-wrap"></div>
  <div id="pgAutomationProgress" class="auto-progress" role="status" aria-live="polite" style="display:none"></div>
  <div id="pgAutomationRunActions" class="auto-run-controls" role="group" aria-label="Batch controls" style="display:none"><button class="btn btn-sm btn-secondary" id="pgAutomationPauseButton" type="button" onclick="pgAutomationControl('pause')">Pause After Stage</button><button class="btn btn-sm btn-primary" id="pgAutomationResumeButton" type="button" onclick="pgAutomationControl('resume')">Resume</button><button class="btn btn-sm btn-danger" id="pgAutomationStopButton" type="button" onclick="pgAutomationControl('stop')">Stop</button><button class="btn btn-sm btn-secondary" id="pgAutomationEditPendingButton" type="button" onclick="pgAutomationLoadActiveQueue()">Edit pending jobs</button></div>
+ <details id="pgAutomationLiveCharts" class="auto-live-charts" open style="display:none">
+  <summary><span class="auto-live-charts-dot" aria-hidden="true"></span><strong id="pgAutomationLiveChartsTitle">Live charts</strong><span id="pgAutomationLiveChartsFigure" class="auto-muted"></span></summary>
+  <p id="pgAutomationLiveChartsNote" class="auto-muted"></p>
+  <div id="pgAutomationLiveChartsBody"></div>
+ </details>
  <details id="pgAutomationActivity" ontoggle="if(this.open&&pgAutomation.logFollow)pgAutomationLogLatest()">
   <summary>Activity log <span id="pgAutomationLogCount" class="auto-muted"></span></summary>
   <div class="auto-toolbar"><span id="pgAutomationLogContext" class="auto-muted">Startup checks and batch output</span><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationLogLatest()">Jump to latest</button><span id="pgAutomationLogFollowing" class="auto-muted">Following latest</span></div>
