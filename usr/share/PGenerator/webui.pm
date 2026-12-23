@@ -12694,6 +12694,19 @@ sub webui_create_logs_bundle (@) {
   $wire_report.="$line\n" if($wire_current ne "");
  }
  push @out, ($wire_report ne "" ? $wire_report : "(no DOVI/HDR blob properties on this kernel)");
+ # The output properties and the infoframes really being sent: range, colour
+ # format, bit depth and colorimetry as the TV sees them.
+ my $wire_name="";
+ my @wire_values;
+ foreach my $line (split(/\n/,$wire_props)) {
+  if($line=~/^[ \t]*[0-9]+[ \t]+([^:]+):/) { $wire_name=$1; next; }
+  push(@wire_values,"$wire_name=$1") if($wire_name=~/^(?:Broadcast RGB|rgb quant range|Colorspace|Colorimetry|output format|max bpc|link-status)$/ && $line=~/^\s*value:\s*(\S+)/);
+ }
+ push @out, "Output properties: ".(@wire_values ? join(", ",@wire_values) : "(not readable)");
+ foreach my $frame (glob("/sys/kernel/debug/dri/[0-9]*/HDMI-A-*/infoframes/*")) {
+  my $hex=`timeout 2 od -An -tx1 -v '$frame' 2>/dev/null`; $hex=~s/\s+/ /g;
+  push @out, "Infoframe $frame:$hex" if($hex=~/\S/ && $frame!~/spd/i);
+ }
  my $ram_packet=`grep RAM_PACKET_CONFIG /sys/kernel/debug/dri/*/hdmi*_regs 2>/dev/null`;
  chomp($ram_packet);
  push @out, "RAM_PACKET_CONFIG (bit1=vendor/DV VSIF, bit2=AVI, bit7=DRM/HDR):", ($ram_packet ne "" ? $ram_packet : "(debugfs unavailable)");
@@ -12703,6 +12716,9 @@ sub webui_create_logs_bundle (@) {
 	 push @out, `cat /var/lib/PGenerator/operations.txt 2>/dev/null`; chomp($out[$#out]);
 
 	 # LG display endpoint capabilities
+	 # Read the TV write log first: collecting the settings below adds to it and
+	 # can rotate the calibration entries out of the current file.
+	 my $lg_write_log=`cat /var/lib/PGenerator/lg/last-write.log.1 /var/lib/PGenerator/lg/last-write.log 2>/dev/null`; chomp($lg_write_log);
 	 push @out, "", "--- LG Display Status API ---";
 	 my $lg_status="";
 	 $lg_status=&webui_lg_status_json("Diagnostic snapshot") if(defined(&webui_lg_status_json));
@@ -12718,7 +12734,6 @@ sub webui_create_logs_bundle (@) {
 	 chomp($lg_caps);
 	 push @out, ($lg_caps ne "") ? $lg_caps : "(LG TV not connected or picture capabilities unavailable)";
 	 push @out, "", "--- LG Last Write / Capability Log ---";
-	 my $lg_write_log=`tail -n 500 /var/lib/PGenerator/lg/last-write.log 2>/dev/null`; chomp($lg_write_log);
 	 push @out, ($lg_write_log ne "") ? $lg_write_log : "(none found)";
 
 	 # Pattern generator state
@@ -12783,14 +12798,14 @@ sub webui_create_logs_bundle (@) {
  push @out, "", "--- LG Greyscale AutoCal State (/tmp/meter_lg_autocal.json) ---";
  my $ac1_state=`cat /tmp/meter_lg_autocal.json 2>/dev/null`; chomp($ac1_state);
  push @out, ($ac1_state ne "") ? $ac1_state : "(none found)";
- push @out, "", "--- LG Greyscale AutoCal Log (/tmp/meter_lg_autocal.log, last 2000 lines) ---";
- my $ac1_log=`tail -n 2000 /tmp/meter_lg_autocal.log 2>/dev/null`; chomp($ac1_log);
+ push @out, "", "--- LG Greyscale AutoCal Log (/tmp/meter_lg_autocal.log, last 8000 lines) ---";
+ my $ac1_log=`tail -n 8000 /tmp/meter_lg_autocal.log 2>/dev/null`; chomp($ac1_log);
  push @out, ($ac1_log ne "") ? $ac1_log : "(none found)";
  push @out, "", "--- LG 3D LUT AutoCal State (/tmp/meter_lg_3d_autocal.json) ---";
  my $ac3_state=`cat /tmp/meter_lg_3d_autocal.json 2>/dev/null`; chomp($ac3_state);
  push @out, ($ac3_state ne "") ? $ac3_state : "(none found)";
- push @out, "", "--- LG 3D LUT AutoCal Log (/tmp/meter_lg_3d_autocal.log, last 1000 lines) ---";
- my $ac3_log=`tail -n 1000 /tmp/meter_lg_3d_autocal.log 2>/dev/null`; chomp($ac3_log);
+ push @out, "", "--- LG 3D LUT AutoCal Log (/tmp/meter_lg_3d_autocal.log, last 4000 lines) ---";
+ my $ac3_log=`tail -n 4000 /tmp/meter_lg_3d_autocal.log 2>/dev/null`; chomp($ac3_log);
  push @out, ($ac3_log ne "") ? $ac3_log : "(none found)";
  push @out, "", "--- Standalone 3D LUT Solve State (/tmp/lut_solve_state.json) ---";
  my $lut_solve_state=`cat /tmp/lut_solve_state.json 2>/dev/null`; chomp($lut_solve_state);
@@ -12801,6 +12816,17 @@ sub webui_create_logs_bundle (@) {
  push @out, "", "--- Recent Solved 3D LUT Files ---";
  my $lut_solve_files=`ls -lt /var/lib/PGenerator/lg/luts/*.cube /var/lib/PGenerator/lg/luts/*.3dl /var/lib/PGenerator/lg/luts/*.json 2>/dev/null | head -n 30`; chomp($lut_solve_files);
  push @out, ($lut_solve_files ne "") ? $lut_solve_files : "(none found)";
+ # The settings and solver summary of the newest solved LUTs (small files; the
+ # cubes themselves are left out).
+ my @lut_notes=sort { ((stat($b))[9]||0) <=> ((stat($a))[9]||0) } glob("/var/lib/PGenerator/lg/luts/*.json");
+ splice(@lut_notes,6) if(@lut_notes > 6);
+ foreach my $lut_note (@lut_notes) {
+  next if(-l $lut_note || (-s $lut_note||0) > 65536);
+  my $note="";
+  if(open(my $fh,"<",$lut_note)) { local $/; $note=<$fh>; close($fh); }
+  chomp($note);
+  push @out, "", "[$lut_note]", $note if($note ne "");
+ }
  # Inline every retained AutoCal run (newest first), each with its full per-
  # session grey/3D logs. PGAutoCalRun retains ten runs; using the same limit
  # here prevents a later SDR attempt from pushing the HDR10 and DV evidence
@@ -12815,7 +12841,7 @@ sub webui_create_logs_bundle (@) {
    last if($shown >= $_RUN_RECORD_KEEP);
    $shown++;
    push @out, "", "=== run dir: $rundir ===";
-   for my $f (qw(manifest.json summary.json stages.ndjson grey-state.json 3d-state.json dv-profile-measurements.json colour-series.json grey-log.txt 3d-log.txt)) {
+   for my $f (qw(manifest.json summary.json stages.ndjson grey-state.json 3d-state.json dv-profile-measurements.json colour-series.json grey-log.txt 3d-log.txt stopped-grey-state.json stopped-grey-log.txt stopped-3d-state.json stopped-3d-log.txt)) {
     my $path = "$rundir/$f";
     next if(!-f $path);
     my $content = `cat '$path' 2>/dev/null`;
