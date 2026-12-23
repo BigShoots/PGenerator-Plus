@@ -3722,7 +3722,8 @@ sub _lg_cal_hist_fingerprint {
  my $md5=Digest::MD5->new;
  # 2: 1D archive items carry source_run (24 Sep 2026).
  # 3: 3D items say whether they can be fine tuned, and what that gained.
- $md5->add("calibration-history-list:3\n");
+ # 4: only SDR 3D LUTs can be fine tuned.
+ $md5->add("calibration-history-list:4\n");
  my $add=sub {
   my ($path)=@_;
   my @st=eval { Time::HiRes::stat($path) };
@@ -3934,7 +3935,7 @@ sub _lg_cal_hist_list_uncached (@) {
     display_model => $display_model,
     mtime => $mtime+0,
     has_cube => (-f "$_lg_cal_hist_luts/$base.cube") ? 1 : 0,
-    fine_tunable => (-f "$_lg_cal_hist_luts/$base.cube" && $pm ne "" && $sm =~ /^(?:sdr|hdr10)$/) ? 1 : 0,
+    fine_tunable => (-f "$_lg_cal_hist_luts/$base.cube" && $pm ne "" && $sm eq "sdr") ? 1 : 0,
     fine_tuned_from => $meta->{"fine_tuned_from"} || "",
     fine_tune_before => $meta->{"fine_tune_before"},
     fine_tune_after => $meta->{"fine_tune_after"},
