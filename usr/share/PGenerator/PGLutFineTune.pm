@@ -11,7 +11,8 @@ package PGLutFineTune;
 # HDR10: the colours are measured at several brightness levels, because a
 #      panel with a white subpixel loses more colour light the brighter it
 #      gets. The change is interpolated along hue, saturation and level, which
-#      keeps every ramp of the LUT smooth.
+#      keeps every ramp of the LUT smooth. The hues halfway between the six
+#      main ones are measured too, because skin, sky and foliage lie there.
 #
 # A row with a weight below 1 is corrected by that much less (0 leaves the
 # colour as it is).
@@ -251,20 +252,41 @@ sub _curve_slopes {
  return \@m;
 }
 
+# How much of the change a colour gets for its error. A small error is mostly
+# reading noise, and correcting it would only move a colour that is right.
+sub _hdr_error_weight {
+ my ($row,$white)=@_;
+ return 1 if(!$white);
+ my $de=delta_e_2000_xyz($row->{measured},$row->{target},$white);
+ return 1 if(!defined($de));
+ return $de <= 0.5 ? 0 : 1-(0.5/$de)**2;
+}
+
+# Number of the in-between hue for a primary and its neighbouring secondary:
+# 0 is between red and yellow, 5 between magenta and red.
+sub _between_hue { my ($primary,$secondary)=@_; return (($secondary-$primary) % 6 == 1) ? $primary : $secondary; }
+
 # rows: {level=>0.., peak=>brightest container channel in cd/m2, light=>[3],
 #        drive=>[linear], measured=>XYZ, target=>XYZ}
+# The main hues are measured at every level. An in-between hue is measured at
+# one level; how far it is from the average of its two neighbours there is
+# used at every level.
 sub hdr_correction {
  my ($rows,$to_target,$gain,$white)=@_;
  my $p=fit_drive_matrix($rows) or return undef;
  my $inv=matrix3_inverse($p) or return undef;
- my @levels;
+ my (@levels,@between);
  foreach my $row (@{$rows}) {
   my $y=$row->{target}[1];
   next if(!$y || $y <= 0);
   my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
   my $need=_needed_change($p,$inv,$row,$white);
   my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
-  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[_hdr_saturation_scale($sat),map { $gain*($row->{weight}//1)*$_/$y } @{$need}];
+  my $weight=$gain*($row->{weight}//1)*_hdr_error_weight($row,$white);
+  my $point=[_hdr_saturation_scale($sat),map { $weight*$_/$y } @{$need}];
+  my $signal=$between > 0 ? $between**(1/2.2) : 0;
+  if($signal > 0.25 && $signal < 0.75) { $between[_between_hue($primary,$secondary)]={level=>$level,point=>$point}; next; }
+  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},$point;
  }
  @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
  return undef if(!@levels);
@@ -279,7 +301,14 @@ sub hdr_correction {
    $hue={x=>\@x,curves=>\@curves};
   }
  }
- return {levels=>\@levels,to_target=>$to_target};
+ foreach my $h (0..5) {
+  my $b=$between[$h] or next;
+  my ($sat,@change)=@{$b->{point}};
+  my @a=_hue_change($b->{level}{hues}[$h],$sat);
+  my @c=_hue_change($b->{level}{hues}[($h+1) % 6],$sat);
+  $between[$h]={sat=>$sat,change=>[ map { $change[$_]-($a[$_]+$c[$_])/2 } (0..2) ]};
+ }
+ return {levels=>\@levels,to_target=>$to_target,between=>\@between};
 }
 
 sub _hue_change {
@@ -317,6 +346,7 @@ sub apply_hdr_correction {
   $sat=_hdr_saturation_scale($sat);
   # Even steps between hues are even steps in signal, not in light.
   $between=$between**(1/$gexp);
+  my $own=$corr->{between} ? $corr->{between}[_between_hue($primary,$secondary)] : undef;
   my $log=log($light[$hi]);
   my $i=0; $i++ while($i < $#{$levels} && $log > $levels->[$i+1]{log});
   my $next=$i < $#{$levels} ? $i+1 : $i;
@@ -328,6 +358,11 @@ sub apply_hdr_correction {
    my @p=_hue_change($hues->[$primary],$sat);
    my @s=_hue_change($hues->[$secondary],$sat);
    $change[$_]+=$part->[1]*((1-$between)*$p[$_]+$between*$s[$_]) for(0..2);
+  }
+  if($own) {
+   # Full effect at the in-between hue, none at the main hues beside it.
+   my $w=($between < 0.5 ? 2*$between : 2*(1-$between))*($sat < $own->{sat} ? $sat/$own->{sat} : 1);
+   $change[$_]+=$w*$own->{change}[$_] for(0..2);
   }
   my $y=$y_row->[0]*$l[0]+$y_row->[1]*$l[1]+$y_row->[2]*$l[2];
   my @lin=map { ($u16->[$at+$_]/4095)**$gexp } (0..2);
