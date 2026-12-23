@@ -1391,7 +1391,12 @@ __PG_LOGO_DARK__
       <select id="ccssPreviewSelect" style="width:100%;font-size:.78rem;padding:6px 8px;background:#12121e;border:1px solid #444;border-radius:4px;color:var(--text)">
        <option value="">Choose installed meter profile...</option>
       </select>
+        <div id="ccssCompareRow" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+         <label for="ccssCompareSelect" style="font-size:.72rem;color:var(--text2);white-space:nowrap">Compare with</label>
+         <select id="ccssCompareSelect" style="flex:1 1 220px;min-width:0;font-size:.78rem;padding:6px 8px;background:#12121e;border:1px solid #444;border-radius:4px;color:var(--text)" onchange="ccssCompareLoadByValue(this.value)"></select>
+        </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px">
+         <button id="ccssCompareBtn" type="button" class="btn btn-sm btn-secondary" style="white-space:nowrap" aria-expanded="false" aria-controls="ccssCompareRow" onclick="ccssCompareToggle()" disabled>Compare</button>
          <label style="font-size:.72rem;color:var(--text2);display:inline-flex;align-items:center;gap:5px;white-space:nowrap" title="Keep every CCSS preview on the same 380 to 780 nm wavelength scale">
           <input type="checkbox" id="ccssPreviewLockXAxis" checked onchange="if(ccssPreviewLastPayload) ccssPreviewRender(ccssPreviewLastPayload)"> Lock X axis (380-780 nm)
          </label>
