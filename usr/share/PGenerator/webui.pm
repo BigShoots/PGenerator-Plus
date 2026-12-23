@@ -12777,7 +12777,16 @@ sub webui_create_logs_bundle (@) {
  push @out, "", "--- Meter Session PID ---";
  my $meter_pid=`cat /tmp/meter_session.pid 2>/dev/null`; chomp($meter_pid);
  push @out, ($meter_pid ne "") ? $meter_pid : "(none found)";
- foreach my $f (qw(/tmp/meter_read.json /tmp/meter_read_steps.json /tmp/meter_series.json /tmp/meter_series_steps.json /tmp/meter_settings.json)) {
+ # The saved meter settings: patch insertion, stabilization pattern, delays.
+ my ($meter_settings_path)=grep { -f $_ } ($_meter_settings_runtime,$_meter_settings_persist,$_meter_settings_persist_legacy,$_meter_settings_file);
+ push @out, "", "--- Meter Settings (".($meter_settings_path||"no file").") ---";
+ my $meter_settings_text="";
+ if(defined($meter_settings_path)) {
+  if((-s $meter_settings_path||0) > 262144) { $meter_settings_text="(left out: ".(-s $meter_settings_path)." bytes)"; }
+  elsif(open(my $fh,"<",$meter_settings_path)) { local $/; $meter_settings_text=<$fh>; close($fh); chomp($meter_settings_text); }
+ }
+ push @out, ($meter_settings_text ne "") ? $meter_settings_text : "(none found)";
+ foreach my $f (qw(/tmp/meter_read.json /tmp/meter_read_steps.json /tmp/meter_series.json /tmp/meter_series_steps.json)) {
   push @out, "", "--- $f ---";
   my $content=`cat $f 2>/dev/null`; chomp($content);
   push @out, ($content ne "") ? $content : "(none found)";
