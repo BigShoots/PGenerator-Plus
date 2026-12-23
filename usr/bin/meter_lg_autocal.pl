@@ -22509,6 +22509,23 @@ sub log_tv_picture_state {
  return;
 }
 
+# Diagnostic only: what can be on the screen besides the measured patch.
+sub log_patch_screen_settings {
+ my ($config)=@_;
+ local $@;
+ eval {
+  my $saved=api_json("GET","/api/meter/settings?custom_series=0",undef,8);
+  $saved=$saved->{"settings"} if(ref($saved) eq "HASH" && ref($saved->{"settings"}) eq "HASH");
+  $saved={} if(ref($saved) ne "HASH");
+  my $show=sub { my ($from,$key)=@_; my $v=$from->{$key}; return "$key=".(!defined($v) ? "unset" : ref($v) eq "JSON::PP::Boolean" ? ($v ? "on" : "off") : ref($v) ? "..." : $v); };
+  log_line("Screen between readings: ".join(" ",
+   (map { $show->($saved,$_) } qw(stabilization_pattern_enabled stabilization_pattern_stimulus stabilization_pattern_size stabilization_pattern_measurement_only)),
+   (map { $show->($config,$_) } qw(patch_insert patch_insert_time_enabled patch_insert_time_frequency_ms patch_insert_time_duration_ms patch_insert_time_level patch_insert_patch_enabled patch_insert_patch_every patch_insert_patch_level))));
+  1;
+ } or log_line("Screen between readings: ".substr("$@",0,200));
+ return;
+}
+
 # Diagnostic only: read a few greys with the flat 1D curve loaded, before any
 # correction. It shows whether the TV changes the signal by itself. Nothing in
 # the calibration uses these readings.
@@ -24243,6 +24260,7 @@ eval {
 				  write_state($state);
 				  log_line(sprintf("Signal for this run: %s",join(" ",map { "$_=".(defined($config->{$_}) && !ref($config->{$_}) ? $config->{$_} : "unset") }
 				   qw(signal_mode pattern_signal_range transport_signal_range color_format max_bpc colorimetry target_gamma target_gamut patch_size delay_ms))));
+				  log_patch_screen_settings($config);
 				  log_tv_picture_state($config,$picture_mode,"before greyscale");
 				  my $sdr26_dpg_error=lg_autocal_26_run_sdr_1d_dpg_greyscale($config,$state,$white_y,$target_x,$target_y,$picture_mode);
 				  if($sdr26_dpg_error) {
