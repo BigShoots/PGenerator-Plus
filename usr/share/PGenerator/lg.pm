@@ -4194,10 +4194,16 @@ sub webui_lg_calibration_history_reupload (@) {
   my $meta=_lg_cal_hist_read_json_file("$_lg_cal_hist_luts/$base.json") || {};
   $picture_mode ||= $meta->{"picture_mode"} || "";
   $signal_mode ||= $meta->{"signal_mode"} || "";
+  # HDR10 and HLG use the TV's BT.2020 LUT. Without the command the helper
+  # tries the BT.709 one first: the TV accepts that write, but an HDR picture
+  # mode does not use it, so the LUT from before would stay in effect.
+  my %command=(lc($signal_mode) =~ /^(?:hdr10|hlg)$/)
+   ? (upload_command => "BT2020_3D_LUT_DATA", get_command => "GET_3D_LUT_DATA") : ();
   my $up_body=&lg_encode_json({
    payload_path => $bin,
    picture_mode => $picture_mode,
    signal_mode => $signal_mode,
+   %command,
    keep_calibration_mode => 1,
    helper_timeout => 120,
   });
