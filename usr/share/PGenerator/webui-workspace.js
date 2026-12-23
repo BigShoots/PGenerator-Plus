@@ -11714,7 +11714,7 @@ function meterLg3dProfilingExplain(source){
  // [0,5,10,20,30,40,50,60,70,80,90,100] and default lattice params
  // (size N, no grey ramp, no threshold). Hybrid = skeleton∪volume by name.
  const map={
-  finetune:'Matrix + Fine tune (recommended)\n\nBuilds the matrix LUT from white, red, green, blue and black, then measures 18 colours and white through it on the TV: six hues at 50, 75 and 100% saturation. It corrects what is still off, up to twice, and measures again.\n\nA correction is kept only if the average error goes down and the highest does not go up. Greys are not changed, so the greyscale calibration stays in charge.',
+  finetune:'Matrix + Fine tune (recommended)\n\nBuilds the matrix LUT from white, red, green, blue and black, then measures 36 colours and white through it on the TV: six hues from 25 to 100% saturation, the pale hues between them, and a darker set. It corrects what is still off, up to twice, and measures again.\n\nA correction is kept only if the average error goes down and the highest does not go up. Greys are not changed, so the greyscale calibration stays in charge.',
   matrix:'Matrix only — exactly 5 profile patches\n\nMeasures white, red, green, blue, and black at 100%/0% only. Solves a white-preserving 3×3 gamut matrix, then synthesises the full '+lgTvLutUploadNodesLabel()+' upload LUT.\n\nFastest. Good quick primary/gamut correction after greyscale. Does not measure mid-level primaries or interior mixes. Greyscale diagonal in the LUT is forced to identity so 1D greyscale stays in charge.',
   skeleton:'Skeleton (multi-level WRGB) — exactly 45 profile patches\n\nBlack once, then white/red/green/blue at each of 11 levels (5,10,20,30,40,50,60,70,80,90,100%): 1 + 11×4 = 45. No full cube interiors.\n\nBuilds a full '+up+' upload LUT. Residual corrections use the multi-level edge samples. Tracks how primaries change with level without a dense cube. Does not measure mid-saturation interiors (e.g. 50/50/0 yellow mixes) unless they fall on a pure axis. Greyscale diagonal remains identity.',
   hybrid3:'Hybrid 3³ — exactly 63 profile patches\n\nSkeleton WRGB (45) plus a 3×3×3 volume cube (27 nodes on axes 0/50/100%). Nine nodes appear in both sets and are measured once, so 45 + 27 − 9 = 63.\n\nEdges give multi-level primaries; the volume adds real interior mixes for residual corrections. Full '+up+' upload still. Greyscale diagonal remains identity. More interior samples than the matrix, for a longer run.',
@@ -11755,11 +11755,11 @@ function meterLg3dModalProfileSourceChanged(){
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 50 through the matrix LUT, repeated after each correction':sdrFineTune?', then 19 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 50 through the matrix LUT, repeated after each correction':sdrFineTune?', then 37 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;
-    countEl.textContent='Profile measurements: '+n+' patches (exact expand)'+(sdrFineTune?', then 19 through the new LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload after solve.';
+    countEl.textContent='Profile measurements: '+n+' patches (exact expand)'+(sdrFineTune?', then 37 through the new LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload after solve.';
    } else countEl.textContent='';
   }catch(e){ countEl.textContent=''; }
  }

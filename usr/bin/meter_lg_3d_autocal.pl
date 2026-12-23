@@ -4107,7 +4107,8 @@ sub fine_tune_steps {
  my $middle=pq_decode_normalized(0.5)*10000;
  my @levels=$hdr ? ({ nits=>pq_decode_normalized(0.38)*10000, name=>" low", sat=>[50,100] },
   { nits=>$middle, name=>"", sat=>[50,75,100] })
-  : ({ nits=>target_gamma_linear(0.75,$gamma,$context), name=>"", sat=>[50,75,100] });
+  : ({ nits=>target_gamma_linear(0.75,$gamma,$context), name=>"", sat=>[25,50,75,100] },
+   { nits=>target_gamma_linear(0.40,$gamma,$context), name=>" low", sat=>[100] });
  push @levels,{ nits=>0.56*$white_y, name=>" bright", sat=>[50,100] } if($hdr && 0.56*$white_y > 1.5*$middle);
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
@@ -4142,20 +4143,22 @@ sub fine_tune_steps {
    push @steps,$code_step->("$name $sat%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
    $steps[-1]{"level_index"}=$l;
    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
-   $steps[-1]{"pale"}=1 if($sat <= 50 && $l < 2);
+   $steps[-1]{"pale"}=1 if($sat <= 50 && ($hdr ? $l < 2 : $l == 0));
   }}
  }
- if($hdr) {
-  # The hues between the main ones, pale and dim like most real pictures.
-  my $half=0.5**2.2;
+ {
+  # The hues between the main ones, pale like most real pictures. Which
+  # saturation and level help most was measured for each signal.
+  my $half=0.5**($hdr ? 2.2 : 2.4);
+  my $sat=$hdr ? 50 : 25;
   foreach my $c (["Orange",1,$half,0],["Yellow green",$half,1,0],["Blue green",0,1,$half],["Azure",0,$half,1],["Violet",$half,0,1],["Rose",1,0,$half]) {
    my ($name,@on)=@{$c};
    my $xyz=matrix3_vector_multiply($primaries,\@on);
    my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-   my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)/2,$wy+($xyz->[1]/$sum-$wy)/2);
+   my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*$sat/100,$wy+($xyz->[1]/$sum-$wy)*$sat/100);
    my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
    my ($top)=sort { $b <=> $a } @{$linear};
-   push @steps,$code_step->("$name 50% low","colour",[ map { my $v=$_/$top*$levels[0]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
+   push @steps,$code_step->("$name $sat%".$levels[0]{"name"},"colour",[ map { my $v=$_/$top*$levels[0]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
    $steps[-1]{"level_index"}=0;
    $steps[-1]{"level_nits"}=$levels[0]{"nits"};
    $steps[-1]{"pale"}=1;
@@ -4263,7 +4266,8 @@ sub fine_tune_measure {
    # after the TV's tone curve, on a 2.2 power curve that ends at its white.
    signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
     : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
-   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"},pale=>$step->{"pale"}?1:0) : ()),
+   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"}) : ()),
+   pale=>$step->{"pale"} ? 1 : 0,
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];
