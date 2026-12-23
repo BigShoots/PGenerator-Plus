@@ -131,8 +131,10 @@ sub describe_and_exit {
   payload_channel_order => "RGB values per node",
   cube_axis_order => "R fastest, G middle, B slowest (standard .cube)",
   signal_modes => ["sdr","hdr10"],
-  # Calman HDR only supports matrix 3D LUT; imported is upload-only.
+  # HDR10 profiles with the five matrix readings; hdr_lut_builder decides
+  # what is made from them. Imported is upload-only.
   hdr10_methods => ["matrix","imported"],
+  hdr10_lut_builders => ["matrix","hybrid"],
   target_gamuts => ["bt709","p3d65","p3dci","bt2020"],
   target_gammas => ["bt1886","2.2","2.4","srgb","st2084"],
   ramp_levels => [ramp_levels()],
@@ -4100,7 +4102,14 @@ sub fine_tune_steps {
  my ($wx,$wy)=autocal3d_target_white_xy();
  my $gamma=$config->{"target_gamma"}||"bt1886";
  my $context=$hdr ? undef : autocal3d_target_context_for($gamma,"sdr");
- my $level=$hdr ? pq_decode_normalized(0.5)*10000 : target_gamma_linear(0.75,$gamma,$context);
+ # HDR10 levels in cd/m2: 38% and 50% PQ, and a bright one a little above
+ # half of the white this TV reaches (known once white has been read).
+ my $white_y=$config->{"fine_tune_white_y"}||690;
+ my $middle=pq_decode_normalized(0.5)*10000;
+ my @levels=$hdr ? ({ nits=>pq_decode_normalized(0.38)*10000, name=>" low", sat=>[50,100] },
+  { nits=>$middle, name=>"", sat=>[50,75,100] })
+  : ({ nits=>target_gamma_linear(0.75,$gamma,$context), name=>"", sat=>[50,75,100] });
+ push @levels,{ nits=>0.56*$white_y, name=>" bright", sat=>[50,100] } if($hdr && 0.56*$white_y > 1.5*$middle);
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
   my @pct=map {
@@ -4117,7 +4126,7 @@ sub fine_tune_steps {
  my @steps;
  if($hdr) {
   push @steps,$code_step->("Peak white","white",[10000,10000,10000]);
-  push @steps,$code_step->("Grey","grey",[$level,$level,$level]);
+  push @steps,$code_step->("Grey","grey",[$middle,$middle,$middle]);
  } else {
   push @steps,$code_step->("White","white",[1,1,1]);
  }
@@ -4126,13 +4135,15 @@ sub fine_tune_steps {
   my ($name,@on)=@{$c};
   my $xyz=matrix3_vector_multiply($primaries,\@on);
   my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-  foreach my $sat ($hdr ? (40,80) : (50,75,100)) {
+  for my $l (0..$#levels) { foreach my $sat (@{$levels[$l]{"sat"}}) {
    my $x=$wx+($xyz->[0]/$sum-$wx)*$sat/100;
    my $y=$wy+($xyz->[1]/$sum-$wy)*$sat/100;
    my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
    my ($top)=sort { $b <=> $a } @{$linear};
-   push @steps,$code_step->("$name $sat%","colour",[ map { my $v=$_/$top*$level; $v < 0 ? 0 : $v } @{$linear} ]);
-  }
+   push @steps,$code_step->("$name $sat%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
+   $steps[-1]{"level_index"}=$l;
+   $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
+  }}
  }
  return @steps;
 }
@@ -4203,6 +4214,9 @@ sub fine_tune_measure {
    if($step->{"kind"} eq "white") {
     $white_y=$xyz->[1];
     $config->{"low_light_expected_white_y"}=$white_y+0;
+    # The bright level depends on the white this TV reaches. White is always
+    # the first patch, so the colour patches can still be rebuilt.
+    if($hdr && !$round) { $config->{"fine_tune_white_y"}=$white_y+0; @steps=fine_tune_steps($config); }
    }
    $grey_y=$xyz->[1] if($step->{"kind"} eq "grey");
    # Colour errors are judged against the target white. When the greys are
@@ -4229,7 +4243,11 @@ sub fine_tune_measure {
   # sits slightly high or low is not mistaken for a colour error.
   my $scale=$hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : $white_y;
   push @rows,{ name=>$step->{"name"}, measured=>[@{$xyz}],
-   signal=>[ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ],
+   # What reaches the LUT: the signal itself in SDR, and in HDR10 the light
+   # after the TV's tone curve, on a 2.2 power curve that ends at its white.
+   signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
+    : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
+   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"}) : ()),
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];
@@ -4239,7 +4257,7 @@ sub fine_tune_measure {
   $label,$score->{"mean"},$score->{"max"},$white_y,$grey_y));
  log_line("fine tune read ".join(" ",$_->{"name"},"measured",map({sprintf("%.4f",$_)} @{$_->{"measured"}}),
   "target",map({sprintf("%.4f",$_)} @{$_->{"target"}}),sprintf("dE2000 %.3f",$_->{"delta_e_2000"}))) foreach(@rows);
- return { rows=>\@rows, score=>$score, white=>$white, white_y=>$white_y };
+ return { rows=>\@rows, score=>$score, white=>$white, white_y=>$white_y, scale=>($hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : 1) };
 }
 
 # Next LUT from the readings taken through $lut. Returns a new
@@ -4248,16 +4266,19 @@ sub fine_tune_correct {
  my ($config,$lut,$measured,$gain)=@_;
  my $n=$lut->{"payload_size"};
  my $span=$lut->{"neutral_span"};
- if($lut->{"matrix"}) {
-  my $next=PGLutFineTune::hdr_matrix_update($lut->{"matrix"},rgb_to_xyz_matrix_for_gamut("bt2020"),
-   $measured->{"rows"},$measured->{"white"},$gain) or return undef;
-  return { %{$lut}, matrix=>$next,
-   payload=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$n,"r_fastest",$lut->{"payload"},$span),
-   cube=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$lut->{"cube_size"},"r_slowest",$lut->{"cube"},$span) };
- }
  my $gexp=$lut->{"gexp"};
  foreach my $row (@{$measured->{"rows"}}) {
   $row->{"drive"}=[ map { $_**$gexp } @{PGLutFineTune::sample_lut($lut->{"payload"},$n,$row->{"signal"})} ];
+ }
+ if($lut->{"hdr"}) {
+  my $container=rgb_to_xyz_matrix_for_gamut("bt2020");
+  my $p3=matrix3_inverse(rgb_to_xyz_matrix_for_gamut("p3d65")) or return undef;
+  my $corr=PGLutFineTune::hdr_correction($measured->{"rows"},matrix3_multiply($p3,$container),$gain) or return undef;
+  my @y=map { $_*$measured->{"scale"} } @{$container->[1]};
+  my @fixed=($corr,$gexp,$config->{"fine_tune_white_y"},\@y,$span);
+  return { %{$lut},
+   payload=>PGLutFineTune::apply_hdr_correction($lut->{"payload"},$n,"r_fastest",@fixed),
+   cube=>PGLutFineTune::apply_hdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",@fixed) };
  }
  my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain) or return undef;
  my $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
@@ -4308,22 +4329,16 @@ sub run_fine_tune {
  my $max_rounds=2;
  my $good_enough=0.5;
  my $standalone=$config->{"fine_tune_only"} ? 1 : 0;
- my $original=$standalone ? "original LUT" : "first LUT";
+ my $original=$standalone ? "original LUT" : "matrix LUT";
  my $ft=$state->{"fine_tune"}={ standalone=>json_bool($standalone), stage=>"measure", round=>0, max_rounds=>$max_rounds,
   source=>$config->{"fine_tune_source"}||"", scores=>[] };
  my $gamma=lc($config->{"target_gamma"}||"");
  my $lut={ payload=>$payload_u16, payload_size=>$payload_size, cube=>$cube_u16, cube_size=>$cube_size,
   neutral_span=>($config->{"fine_tune_neutral_guard"} ? 1 : 0),
   gexp=>(($gamma eq "2.2" || $gamma eq "srgb") ? 2.2 : 2.4) };
- if($hdr) {
-  my $fit=PGLutFineTune::fit_gamut_matrix($payload_u16,$payload_size);
-  die "This HDR10 LUT is not a matrix LUT, so it cannot be fine tuned. Run a 3D LUT Auto Cal instead.\n" if(!$fit);
-  $lut->{"matrix"}=$fit->{"matrix"};
-  $lut->{"gexp"}=$fit->{"gexp"};
-  log_line(sprintf("fine tune: matrix read back from the saved LUT, gamma %s, fit error %.2f codes",$fit->{"gexp"},$fit->{"rms_codes"}));
- }
+ if($hdr) { $lut->{"hdr"}=1; $lut->{"gexp"}=2.2; }
  my $best={ lut=>$lut, export=>$export, round=>0 };
- $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the new LUT");
+ $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the matrix LUT");
  my $first=$best->{"measured"}{"score"};
  $ft->{"before"}=$first;
  push @{$ft->{"scores"}},{ round=>0, mean=>$first->{"mean"}, max=>$first->{"max"}, kept=>json_true() };
@@ -4411,37 +4426,27 @@ sub run_fine_tune {
  write_state($state);
 }
 
-# Tandem OLEDs (LG's four-layer panels) wash out partly saturated HDR colours
-# in a way five profile readings do not show. LG uses them in the 55 to 83
-# inch G5, G6, M5, M6 and W6 and in the 77 and 83 inch C6. The 48 and 97 inch
-# models and the smaller C6 have other panels.
-sub lg_tandem_oled {
- my ($model)=@_;
- return 0 if(uc($model||"") !~ /\AOLED(\d\d)([A-Z])(\d)/);
- my ($size,$series,$generation)=($1,$2,$3);
- return ($size == 77 || $size == 83) ? 1 : 0 if("$series$generation" eq "C6");
- return 0 if($size !~ /\A(?:55|65|77|83)\z/);
- return "$series$generation" =~ /\A(?:[GM][56]|W6)\z/ ? 1 : 0;
+# HDR10 3D LUT builders. "matrix" is the LUT worked out from five readings.
+# "hybrid" starts from it, measures colours through it on the TV and corrects
+# the LUT freely from those readings.
+sub hdr_lut_builder {
+ my ($config)=@_;
+ return lc($config->{"hdr_lut_builder"}||"") eq "hybrid" ? "hybrid" : "matrix";
 }
 
-# HDR10 3D LUT Auto Cal on a tandem OLED ends with the fine tune, because the
-# matrix can only take that panel's colours into account once they have been
-# measured. hdr_matrix_tune in the request forces it on (1) or off (0).
-sub tandem_tune_wanted {
+sub hdr_hybrid_wanted {
  my ($config,$state)=@_;
  return 0 if(lc($config->{"signal_mode"}||"") ne "hdr10" || $config->{"fixture_mode"} || $config->{"solve_only"});
- return 0 if(!$state->{"upload_verified"} || !$state->{"terminal_commit_verified"});
- my $forced=$config->{"hdr_matrix_tune"};
- return $forced ? 1 : 0 if(defined($forced) && $forced ne "");
- return lg_tandem_oled($config->{"display_model"});
+ return 0 if(lc($config->{"method"}||"") ne "matrix" || hdr_lut_builder($config) ne "hybrid");
+ return ($state->{"upload_verified"} && $state->{"terminal_commit_verified"}) ? 1 : 0;
 }
 
-# The calibration is already finished and on the TV here, so a fine tune that
-# cannot run is reported and leaves it as it is. Only a stop, or a TV left
-# without a known LUT, ends the run.
-sub run_tandem_tune {
+# Second half of the hybrid builder. The matrix calibration is finished and on
+# the TV here, so a problem while measuring is reported and leaves it as it
+# is. Only a stop, or a TV left without a known LUT, ends the run.
+sub run_hdr_hybrid {
  my ($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_size)=@_;
- log_line("HDR10 fine tune for tandem OLED: model ".($config->{"display_model"}||"unknown"));
+ log_line("HDR10 hybrid 3D LUT: correcting the matrix LUT from colours measured through it");
  $config->{"fine_tune_white"}=[autocal3d_target_white_xy()];
  $config->{"fine_tune_neutral_guard"}=$model->{"neutral_neighborhood_identity_enabled"} ? 1 : 0;
  $config->{"fine_tune_source"}=($export->{"payload_path"}||"") =~ m{([^/]+)\.bin$} ? "3d:$1" : "";
@@ -4455,13 +4460,13 @@ sub run_tandem_tune {
  if($error ne "" && ($ft->{"restoring"} || lg_calibration_end_retry_forbidden($state))) {
   $state->{"upload_verified"}=json_false();
   $state->{"terminal_commit_verified"}=json_false();
-  die "The TV did not take the 3D LUT back after the tandem OLED fine tune: $error\n";
+  die "The TV did not take the matrix 3D LUT back after the hybrid step: $error\n";
  }
  die "cancelled\n" if($stopped);
  return if($error eq "");
  $ft->{"stage"}="done";
  $ft->{"changed"}=json_false();
- $ft->{"summary"}="The tandem OLED fine tune did not run: $error";
+ $ft->{"summary"}="The hybrid step did not run, so the matrix LUT is on the TV: $error";
  log_line("fine tune: ".$ft->{"summary"});
  write_state($state);
 }
@@ -6551,13 +6556,15 @@ if(!$config->{"solve_only"}
 }
 my ($signal_mode,$signal_mode_error)=sanitize_signal_mode($config->{"requested_signal_mode"},$config->{"ui_signal_mode"},$config->{"signal_mode"});
 $config->{"signal_mode"}=$signal_mode;
-# HDR10: Calman matrix-only. Demote volume/ramp profiles (imported upload OK).
+# HDR10 always starts from the five matrix readings (imported upload OK). The
+# hybrid builder corrects that LUT afterwards, see hdr_lut_builder.
 # Also demote solve_only hybrid/lattice so standalone HDR solves stay matrix.
 if($signal_mode eq "hdr10" && $method ne "matrix" && $method ne "imported") {
  log_line("HDR10 forces method=matrix (was $method)");
  $method="matrix";
  $config->{"solve_matrix_only"}=1 if($config->{"solve_only"});
 }
+$config->{"hdr_lut_builder"}=hdr_lut_builder($config);
 $config->{"method"}=$method;
 $config->{"target_gamut"}=sanitize_target_gamut($config->{"target_gamut"},$signal_mode);
 $config->{"target_gamma"}=sanitize_target_gamma($config->{"target_gamma"},$signal_mode);
@@ -6634,6 +6641,7 @@ my $state={
  readings => ($retry_upload_only && ref($prior_state->{"readings"}) eq "ARRAY" ? $prior_state->{"readings"} : []),
  steps => ($retry_upload_only && ref($prior_state->{"steps"}) eq "ARRAY" ? $prior_state->{"steps"} : \@steps),
  signal_mode => $config->{"signal_mode"},
+ ($method eq "matrix" && $config->{"signal_mode"} eq "hdr10" ? (hdr_lut_builder => $config->{"hdr_lut_builder"}) : ()),
  target_gamut => $config->{"target_gamut"},
  target_gamma => $config->{"target_gamma"},
  calibration_target_context => {%{$run_target_context}},
@@ -7440,10 +7448,10 @@ eval {
   }
  }
 
- if(!$fine_tune_only && !$shadow_fix_only && !$retry_upload_only && tandem_tune_wanted($config,$state)) {
+ if(!$fine_tune_only && !$shadow_fix_only && !$retry_upload_only && hdr_hybrid_wanted($config,$state)) {
   # Measure with the picture settings the run is meant to end on.
   PGAutomationProcessing::enforce($config,$state,$LG_3D_SETTINGS_EPOCH,\&api_json,\&log_line);
-  run_tandem_tune($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_grid);
+  run_hdr_hybrid($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_grid);
  }
 
  # The final smoothing upload also exits CAL mode. Verify queued processing
@@ -7466,7 +7474,7 @@ eval {
  $state->{"phase"}="complete";
  $state->{"current_name"}="LG 3D LUT Auto Cal complete";
  $state->{"message"}=$state->{"upload_verified"} ? "3D LUT exported, uploaded, and verified" : "3D LUT exported";
- $state->{"message"}.=". Tandem OLED fine tune: ".$state->{"fine_tune"}{"summary"}
+ $state->{"message"}.=". Hybrid 3D LUT: ".$state->{"fine_tune"}{"summary"}
   if(!$fine_tune_only && ref($state->{"fine_tune"}) eq "HASH" && ($state->{"fine_tune"}{"summary"}||"") ne "");
  my $shadow_result=ref($state->{"hdr20_postcal_shadow"}) eq "HASH" ? $state->{"hdr20_postcal_shadow"} : {};
  if(($shadow_result->{"status"}||"") eq "best_effort") {
