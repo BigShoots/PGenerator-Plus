@@ -18,6 +18,18 @@
 #
 
 ###############################################
+#     KMS HDMI Connector (display on or off)  #
+###############################################
+sub kms_hdmi_connector_exists (@) {
+ my $dir=shift;
+ $dir="/sys/class/drm" if(!defined $dir);
+ opendir(my $dh,$dir) or return 0;
+ my $found=grep { /^card\d+-HDMI/ } readdir($dh);
+ closedir($dh);
+ return $found ? 1 : 0;
+}
+
+###############################################
 #           Get Conf Function                 #
 ###############################################
 sub get_conf (@) {
@@ -76,6 +88,11 @@ sub get_conf (@) {
   }
   closedir(DRM_DIR);
  }
+ # A TV that is off or still waking when PGenerator starts reports no connected
+ # output. The driver is KMS all the same: leaving the flag at 0 skipped the
+ # saved display mode, the connector properties and the HDR metadata for the
+ # whole session, and the picture came up in the TV's preferred 4K60.
+ $is_kms=1 if(!$is_kms && $is_rpi_kms_model && &kms_hdmi_connector_exists());
  $device_model.=" (KMS)" if($is_rpi_kms_model && $is_kms);
  # End for Raspberry Pi KMS platforms
  &get_pgenerator_conf();
