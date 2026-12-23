@@ -232,6 +232,11 @@ sub hdr_colour_position {
  return ($hi*2,(3,5,1)[$lo],($range > 0 ? ($mid-$p[$lo])/$range : 0),$range/$p[$hi]);
 }
 
+# The change a colour needs grows slowly while it is pale and quickly near full
+# saturation. On this scale it is close to a straight line, so the pale
+# colours between grey and the palest measured patch are not over-corrected.
+sub _hdr_saturation_scale { my ($sat)=@_; return $sat <= 0 ? 0 : $sat >= 1 ? 1 : $sat**3; }
+
 # Slopes for a curve through the points that never overshoots them.
 sub _curve_slopes {
  my ($x,$y)=@_;
@@ -259,7 +264,7 @@ sub hdr_correction {
   my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
   my $need=_needed_change($p,$inv,$row,$white);
   my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
-  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[$sat,map { $gain*($row->{weight}//1)*$_/$y } @{$need}];
+  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[_hdr_saturation_scale($sat),map { $gain*($row->{weight}//1)*$_/$y } @{$need}];
  }
  @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
  return undef if(!@levels);
@@ -267,7 +272,7 @@ sub hdr_correction {
   foreach my $hue (@{$level->{hues}}) {
    return undef if(!@{$hue});
    my @at=([0,0,0,0],sort { $a->[0] <=> $b->[0] } @{$hue});
-   for my $i (1..$#at) { return undef if($at[$i][0]-$at[$i-1][0] < 0.01); }
+   for my $i (1..$#at) { return undef if($at[$i][0]-$at[$i-1][0] < 0.001); }
    my @x=map { $_->[0] } @at;
    my @curves;
    for my $c (1..3) { my @y=map { $_->[$c] } @at; push @curves,{y=>\@y,m=>_curve_slopes(\@x,\@y)}; }
@@ -309,6 +314,7 @@ sub apply_hdr_correction {
   my @l=($light[$r],$light[$g],$light[$b]);
   my ($primary,$secondary,$between,$sat)=hdr_colour_position(\@l,$corr->{to_target});
   next if($sat <= 0);
+  $sat=_hdr_saturation_scale($sat);
   # Even steps between hues are even steps in signal, not in light.
   $between=$between**(1/$gexp);
   my $log=log($light[$hi]);
