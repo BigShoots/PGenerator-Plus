@@ -1464,6 +1464,12 @@ sub model_from_readings {
   $chromatic_white_y=$add_y;
   $wrgb_white_ratio=$white_y/$add_y;
  }
+ my $volume_method=lc((ref($config) eq "HASH" && $config->{"method"}) ? $config->{"method"} : ($method||""));
+ my $colour_uses_white=sdr_colour_reaches_white($signal_mode,$volume_method,$chromatic_white_y,$white_y);
+ if($colour_uses_white) {
+  $chromatic_white_y=$white_y;
+  $wrgb_comp_source.="_sdr_white";
+ }
  my $neutral_neighborhood_identity=neutral_neighborhood_identity_enabled($config);
  # Export cube with greyscale included: move the neutral axis to the target
  # white. Each grey keeps its luminance step, scaled by the luminance the
@@ -1517,7 +1523,8 @@ sub model_from_readings {
   # ON for hybrid/skeleton; strength 0.55 is conservative (matrix never
   # oversat; full inverse alone did on C2 hybrid5). Use config method (volume
   # paths call model_from_readings with "matrix" for corner contrib only).
-  wrgb_mid_sat_matrix_blend => wrgb_mid_sat_matrix_blend_enabled($config,(ref($config) eq "HASH" ? ($config->{"method"}||$method) : $method)),
+  # Not used when colours keep the measured white (see sdr_colour_reaches_white).
+  wrgb_mid_sat_matrix_blend => wrgb_mid_sat_matrix_blend_enabled($config,(ref($config) eq "HASH" ? ($config->{"method"}||$method) : $method),$colour_uses_white),
   wrgb_mid_sat_matrix_blend_strength => (ref($config) eq "HASH" && defined($config->{"lg_autocal_3dlut_mid_sat_blend_strength"})
    && ($config->{"lg_autocal_3dlut_mid_sat_blend_strength"}+0) > 0)
    ? ($config->{"lg_autocal_3dlut_mid_sat_blend_strength"}+0) : 0.55,
@@ -1791,11 +1798,15 @@ sub build_measured_forward_model {
   my $add=fm_additive($fm,@f);
   my $d=vec_sub($xyz,$add);
   my $mag2=($d->[0]**2+$d->[1]**2+$d->[2]**2);
-  # Skip pure mono (already in ramps) unless residual is material (noise).
+  # Single-primary nodes are already exact in the ramps, so their residual is
+  # ~0. They still have to be samples: without them the correction measured on
+  # colour mixes spread onto the pure primaries, the model promised light the
+  # panel does not make there, and the cube came out too dim (C1 SDR: 100%
+  # blue -20%, red -10%).
+  push @{$fm->{"nonadd_samples"}},{ f=>[$f[0],$f[1],$f[2]], d=>$d };
   my ($hot)=(0);
   for my $ch (0..2) { $hot++ if($f[$ch] > $mono_thr); }
   next if($hot <= 1 && $mag2 < 0.05);
-  push @{$fm->{"nonadd_samples"}},{ f=>[$f[0],$f[1],$f[2]], d=>$d };
   $na_sum+=$mag2; $na_n++;
  }
  $fm->{"nonadd_rms"}=$na_n ? sqrt($na_sum/$na_n) : 0;
@@ -4232,13 +4243,28 @@ sub wrgb_chroma_luma_comp_enabled {
  return 0;
 }
 
+# At SDR light levels a WRGB panel's R+G+B sum is within a few percent of its
+# white, so almost every colour can reach the luminance the white asks for.
+# Lowering the colour targets to R+G+B, plus the mid-saturation dimming meant
+# for HDR peaks where white is far above R+G+B, only made SDR colours too dim.
+# The multi-level profile (hybrid/skeleton) measures the panel's real mixing,
+# so the solve aims at the true target there.
+sub sdr_colour_reaches_white {
+ my ($signal_mode,$method,$cw,$wy)=@_;
+ return 0 if(lc($signal_mode||"") ne "sdr");
+ return 0 if($method ne "hybrid" && $method ne "skeleton");
+ return 0 if(!($wy > 0 && $cw > 0));
+ return ($cw < $wy && $cw >= $wy*0.90) ? 1 : 0;
+}
+
 sub wrgb_mid_sat_matrix_blend_enabled {
- my ($config,$method)=@_;
+ my ($config,$method,$colour_uses_white)=@_;
  $method=lc($method||"");
  return 0 if(!($method eq "hybrid" || $method eq "skeleton"));
  if(ref($config) eq "HASH" && defined($config->{"lg_autocal_3dlut_mid_sat_blend"})) {
   return ($config->{"lg_autocal_3dlut_mid_sat_blend"}+0) ? 1 : 0;
  }
+ return 0 if($colour_uses_white);
  return 1; # default ON for hybrid/skeleton
 }
 
