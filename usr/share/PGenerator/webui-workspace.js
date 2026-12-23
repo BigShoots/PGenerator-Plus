@@ -22218,6 +22218,11 @@ let customCcssFile=null;
 let meterCcssLibrary=[];
 let ccssPreviewActiveValue='';
 let ccssPreviewLastPayload=null;
+// Second profile drawn over the viewer's chart (dashed), or null.
+let ccssCompareOpen=false;
+let ccssCompareValue='';
+let ccssComparePayload=null;
+let ccssCompareRequest=0;
 let meterCcssOptionsPromise=loadMeterCcssOptions();
 function meterDisplayTypeCcssEntry(value){
  const current=String(value||'');
@@ -22856,8 +22861,114 @@ function ccssPreviewIsRgbWithoutWhiteEmitter(payload){
  return isRgbDisplay&&!hasWhiteEmitter;
 }
 
+function ccssCompareAvailable(){
+ return !!(ccssPreviewLastPayload&&Array.isArray(ccssPreviewLastPayload.samples)&&ccssPreviewLastPayload.samples.length
+  &&String(ccssPreviewLastPayload.format||'').toLowerCase()!=='ccmx');
+}
+
+function ccssCompareSync(){
+ const btn=document.getElementById('ccssCompareBtn'),row=document.getElementById('ccssCompareRow');
+ const select=document.getElementById('ccssCompareSelect');
+ if(!btn||!row||!select) return;
+ const available=ccssCompareAvailable(),open=ccssCompareOpen&&available;
+ btn.disabled=!available;
+ btn.textContent=open?'Stop comparing':'Compare';
+ btn.title=available?'Overlay another CCSS profile on this chart':'Select a CCSS profile first. CCMX profiles have no spectrum to compare.';
+ btn.setAttribute('aria-expanded',String(open));
+ row.style.display=open?'flex':'none';
+ if(!open) return;
+ select.innerHTML='<option value="">Choose a CCSS profile...</option>';
+ const groups={custom:'Custom',system:'Installed'};
+ Object.keys(groups).forEach(source=>{
+  const entries=(meterCcssLibrary||[]).filter(entry=>(entry.source==='custom'?'custom':'system')===source
+   &&meterCorrectionProfileFormat(entry)==='ccss'&&ccssPreviewValue(entry)!==ccssPreviewActiveValue);
+  if(!entries.length) return;
+  const group=document.createElement('optgroup');group.label=groups[source];
+  entries.sort((a,b)=>ccssFormatDropdownLabel(a).localeCompare(ccssFormatDropdownLabel(b))).forEach(entry=>{
+   const option=document.createElement('option');
+   option.value=ccssPreviewValue(entry);
+   option.textContent=ccssFormatDropdownLabel(entry)+(entry.source==='custom'?' (custom)':'');
+   group.appendChild(option);
+  });
+  select.appendChild(group);
+ });
+ select.value=ccssCompareValue;
+ if(select.value!==ccssCompareValue){select.value='';ccssCompareValue='';ccssComparePayload=null;}
+}
+
+function ccssCompareToggle(){
+ ccssCompareOpen=!ccssCompareOpen;
+ if(!ccssCompareOpen){ccssCompareValue='';ccssComparePayload=null;ccssCompareRequest++;}
+ if(ccssPreviewLastPayload) ccssPreviewRender(ccssPreviewLastPayload);
+ else ccssCompareSync();
+ if(ccssCompareOpen){const select=document.getElementById('ccssCompareSelect');if(select) select.focus();}
+}
+
+async function ccssCompareLoadByValue(value){
+ const entry=value?ccssPreviewFindEntry(value):null,request=++ccssCompareRequest;
+ ccssCompareValue=entry?ccssPreviewValue(entry):'';
+ ccssComparePayload=null;
+ if(entry){
+  const payload=await fetchJSON('/api/ccss/preview',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({filename:entry.name,source:entry.source}),_timeoutMs:12000});
+  // Another profile was chosen, or comparing stopped, while this one loaded.
+  if(request!==ccssCompareRequest) return;
+  if(payload&&payload.ok!==false&&Array.isArray(payload.samples)&&payload.samples.length) ccssComparePayload=payload;
+  else{ccssCompareValue='';toast((payload&&payload.error)||'Unable to load the profile to compare',true);}
+ }
+ if(ccssPreviewLastPayload) ccssPreviewRender(ccssPreviewLastPayload);
+}
+
+function ccssPreviewPeak(payload){
+ let peak=Number(payload&&payload.max_value)||0;
+ if(!(peak>0)) ((payload&&payload.samples)||[]).forEach(sample=>(sample.values||[]).forEach(value=>{peak=Math.max(peak,Number(value)||0);}));
+ return peak>0?peak:1;
+}
+
+function ccssPreviewDrawCurves(ctx,chart,payload,minNm,maxNm,scale,dash){
+ const wavelengths=payload.wavelengths||[];
+ ctx.save();
+ ctx.setLineDash(dash||[]);
+ (payload.samples||[]).forEach((sample,index)=>{
+  const values=Array.isArray(sample.values)?sample.values:[];
+  const pointCount=Math.min(values.length,wavelengths.length);
+  const points=[];
+  for(let i=0;i<pointCount;i++){
+   const nm=Number(wavelengths[i]);
+   if(!Number.isFinite(nm)||nm<minNm||nm>maxNm) continue;
+   const x=maxNm!==minNm ? ((nm-minNm)/(maxNm-minNm)) : 0;
+   const y=(Number(values[i])||0)/scale;
+   points.push([Math.max(0,Math.min(1,x)),Math.max(0,Math.min(1,y))]);
+  }
+  if(points.length>=2) drawLine(ctx,chart,points,ccssPreviewSampleColor(index),dash?1.7:2);
+ });
+ ctx.restore();
+}
+
+function ccssPreviewLegendHtml(payload,dashed){
+ const rgbWithoutWhiteEmitter=ccssPreviewIsRgbWithoutWhiteEmitter(payload);
+ return (payload.samples||[]).map((sample,index)=>{
+  const color=ccssPreviewSampleColor(index);
+  const isCombinedRgb=rgbWithoutWhiteEmitter&&index===3;
+  const label=ccssPreviewEscapeHtml(isCombinedRgb?'Combined RGB':(sample.label||('Set '+(index+1))));
+  const peakNm=Number(sample.peak_nm)||0;
+  const peakValue=Number(sample.peak_value)||0;
+  // Peak values keep each file's own units, so they are left out of a comparison.
+  const peakText=!isCombinedRgb&&peakNm>0
+   ? ('Peak '+Math.round(peakNm)+' nm'+(peakValue>0&&!ccssComparePayload?' / '+peakValue.toFixed(3):''))
+   : '';
+  return '<div style="display:flex;align-items:center;gap:6px;font-size:.68rem;color:var(--text2);padding:4px 8px;background:var(--surface-inset);border:1px solid var(--border);border-radius:999px">'
+   +(dashed===undefined?'<span style="width:10px;height:10px;border-radius:999px;background:'+color+';display:inline-block"></span>'
+    :'<span style="width:20px;border-top:2px '+(dashed?'dashed ':'solid ')+color+';display:inline-block"></span>')
+   +'<span>'+label+'</span>'
+   +(peakText?'<span style="color:var(--text2)">'+ccssPreviewEscapeHtml(peakText)+'</span>':'')
+   +'</div>';
+ }).join('');
+}
+
 function ccssPreviewClear(message){
  ccssPreviewLastPayload=null;
+ ccssCompareSync();
  const meta=document.getElementById('ccssPreviewMeta');
  const legend=document.getElementById('ccssPreviewLegend');
  const canvas=document.getElementById('ccssPreviewCanvas');
@@ -22945,6 +23056,7 @@ function ccssPreviewRender(payload){
  if(!canvas) return;
  if(String(payload&&payload.format||'').toLowerCase()==='ccmx'){
   ccssPreviewLastPayload=payload;
+  ccssCompareSync();
   const matrix=Array.isArray(payload.matrix)?payload.matrix:[];
   if(meta){
    meta.textContent=(payload.description||payload.name||'CCMX')
@@ -22976,21 +23088,20 @@ function ccssPreviewRender(payload){
   return;
  }
  ccssPreviewLastPayload=payload;
- const profileMinNm=Number(payload.start_nm)||Number(wavelengths[0])||380;
- const profileMaxNm=Number(payload.end_nm)||Number(wavelengths[wavelengths.length-1])||780;
+ ccssCompareSync();
+ const compare=ccssCompareOpen?ccssComparePayload:null;
+ let profileMinNm=Number(payload.start_nm)||Number(wavelengths[0])||380;
+ let profileMaxNm=Number(payload.end_nm)||Number(wavelengths[wavelengths.length-1])||780;
+ if(compare){
+  profileMinNm=Math.min(profileMinNm,Number(compare.start_nm)||profileMinNm);
+  profileMaxNm=Math.max(profileMaxNm,Number(compare.end_nm)||profileMaxNm);
+ }
  const lockXAxis=!!((document.getElementById('ccssPreviewLockXAxis')||{}).checked);
  const minNm=lockXAxis?380:profileMinNm;
  const maxNm=lockXAxis?780:profileMaxNm;
- let maxValue=Number(payload.max_value)||0;
- if(!(maxValue>0)){
-  samples.forEach(sample=>{
-   (sample.values||[]).forEach(value=>{
-    const numeric=Number(value)||0;
-    if(numeric>maxValue) maxValue=numeric;
-   });
-  });
- }
- if(!(maxValue>0)) maxValue=1;
+ // Files store their spectra in different units, so a comparison scales each
+ // profile to its own peak.
+ const maxValue=compare?1:ccssPreviewPeak(payload);
 
  const ctx=setupCanvasHiDPI(canvas);
  if(!ctx) return;
@@ -23035,22 +23146,8 @@ function ccssPreviewRender(payload){
  ctx.lineTo(plotLeft+plotWidth,plotTop+plotHeight);
  ctx.stroke();
 
- samples.forEach((sample,index)=>{
-  const values=Array.isArray(sample.values)?sample.values:[];
-  const pointCount=Math.min(values.length,wavelengths.length);
-  if(pointCount<2) return;
-  const color=ccssPreviewSampleColor(index);
-  const points=[];
-  for(let i=0;i<pointCount;i++){
-   const nm=Number(wavelengths[i]);
-   if(!Number.isFinite(nm)||nm<minNm||nm>maxNm) continue;
-   const value=Number(values[i])||0;
-   const x=maxNm!==minNm ? ((nm-minNm)/(maxNm-minNm)) : 0;
-   const y=maxValue>0 ? (value/maxValue) : 0;
-   points.push([Math.max(0,Math.min(1,x)),Math.max(0,Math.min(1,y))]);
-  }
-  if(points.length>=2) drawLine(ctx,chart,points,color,2);
- });
+ if(compare) ccssPreviewDrawCurves(ctx,chart,compare,minNm,maxNm,ccssPreviewPeak(compare),[6,4]);
+ ccssPreviewDrawCurves(ctx,chart,payload,minNm,maxNm,ccssPreviewPeak(payload));
 
  ctx.fillStyle='#aeb8cd';
  ctx.font='12px sans-serif';
@@ -23059,7 +23156,7 @@ function ccssPreviewRender(payload){
  ctx.save();
  ctx.translate(15,plotTop+(plotHeight/2));
  ctx.rotate(-Math.PI/2);
- ctx.fillText('Relative spectral power',0,0);
+ ctx.fillText(compare?'Relative to each profile\'s peak':'Relative spectral power',0,0);
  ctx.restore();
 
  if(meta){
@@ -23073,22 +23170,10 @@ function ccssPreviewRender(payload){
   meta.innerHTML=parts.join(' &middot; ');
  }
  if(legend){
-  const rgbWithoutWhiteEmitter=ccssPreviewIsRgbWithoutWhiteEmitter(payload);
-  legend.innerHTML=samples.map((sample,index)=>{
-   const color=ccssPreviewSampleColor(index);
-   const isCombinedRgb=rgbWithoutWhiteEmitter&&index===3;
-   const label=ccssPreviewEscapeHtml(isCombinedRgb?'Combined RGB':(sample.label||('Set '+(index+1))));
-   const peakNm=Number(sample.peak_nm)||0;
-   const peakValue=Number(sample.peak_value)||0;
-   const peakText=!isCombinedRgb&&peakNm>0
-    ? ('Peak '+Math.round(peakNm)+' nm'+(peakValue>0?' / '+peakValue.toFixed(3):''))
-    : '';
-   return '<div style="display:flex;align-items:center;gap:6px;font-size:.68rem;color:var(--text2);padding:4px 8px;background:#111723;border:1px solid #2a3140;border-radius:999px">'
-    +'<span style="width:10px;height:10px;border-radius:999px;background:'+color+';display:inline-block"></span>'
-    +'<span>'+label+'</span>'
-    +(peakText?'<span style="color:#8d97ab">'+ccssPreviewEscapeHtml(peakText)+'</span>':'')
-    +'</div>';
-  }).join('');
+  const row=(item,dashed)=>'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex:1 1 100%">'
+   +'<strong style="font-size:.72rem;color:var(--text)">'+ccssPreviewEscapeHtml(item.description||item.display||item.name||'CCSS profile')+(dashed?' (dashed)':' (solid)')+'</strong>'
+   +ccssPreviewLegendHtml(item,dashed)+'</div>';
+  legend.innerHTML=compare?row(payload,false)+row(compare,true):ccssPreviewLegendHtml(payload);
  }
 }
 
