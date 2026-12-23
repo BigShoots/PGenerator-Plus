@@ -2582,12 +2582,16 @@ async function lgCalHistoryFineTune(id){
  }
  const canonical=v=>String((typeof lgPictureModeCanonicalValue==='function'&&lgPictureModeCanonicalValue(v))||v||'').toLowerCase();
  const live=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
- if(canonical(live)!==canonical(item.picture_mode)){
-  toast('This LUT was made for picture mode '+item.picture_mode+'. Select that picture mode on the TV first.','err');
+ const modeLabel=(typeof lgPictureModeLabel==='function'&&lgPictureModeLabel(item.picture_mode))||item.picture_mode;
+ // Some generations never report their picture mode. Unknown is not a mismatch,
+ // so the user is asked to check the TV instead.
+ if(live&&canonical(live)!==canonical(item.picture_mode)){
+  toast('This LUT was made for picture mode '+modeLabel+'. Select that picture mode on the TV first.','err');
   return;
  }
+ const modeCheck=live?'':'This TV does not report its picture mode. Check that it is in '+modeLabel+' before you continue.\n\n';
  const greys='The greyscale is not changed. It has to be the one this LUT was made with, so restore the matching 1D LUT first if you have calibrated this mode again since.';
- if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+greys+'\n\nIt usually takes 10 to 15 minutes. Put the meter on the screen first.')) return;
+ if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+modeCheck+greys+'\n\nIt usually takes 5 to 15 minutes. Put the meter on the screen first.')) return;
  lgCalHistoryBusy=true;
  lgLutFineTuneItem=item;
  lgLutFineTuneHidden=false;
@@ -2662,7 +2666,7 @@ function lgLutFineTuneRender(status){
   }).join('')+'</tbody></table>':'';
  document.getElementById('lgLutFineTuneNote').textContent=running
   ? (lgLutFineTuneStopping?'Stopping. The best LUT measured so far is being put back on the TV.':'Keep the meter on the screen.'+(f.white?' Colours are aimed at the white this LUT was made for (x '+Number(f.white.target_x).toFixed(4)+', y '+Number(f.white.target_y).toFixed(4)+').':''))
-  : (status&&status.status==='complete'?String(f.summary||''):'');
+  : (status&&status.status==='complete'?String(f.summary||'').replace(/\bdE2000\b/g,"\u0394E2000"):'');
  const stop=document.getElementById('lgLutFineTuneStopBtn');
  stop.style.display=running?'':'none';
  stop.disabled=lgLutFineTuneStopping;
