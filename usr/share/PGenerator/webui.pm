@@ -17558,6 +17558,8 @@ sub webui_automation_normalize_item (@) {
  if($source=~/^hybrid([359])$/ && $signal eq "sdr") { $size=$1; $item->{calibration}{method}="hybrid"; }
  $item->{calibration}{lattice_size}=$size;
  $item->{calibration}{profile_source}="matrix" if($signal eq "hdr10");
+ if($signal eq "hdr10") { $item->{calibration}{hdr_lut_builder}=lc($cal->{hdr_lut_builder}||"") eq "hybrid" ? "hybrid" : "matrix"; }
+ else { delete $item->{calibration}{hdr_lut_builder}; }
  $item->{calibration}{shadow_fix}=0 if($signal ne "hdr10");
  @$item{qw(target_gamma target_gamut target_luminance target_delta_e delta_e_formula)}=($gamma,$gamut,$luminance,$delta,$formula);
  $item->{target_white}={x=>$white_x,y=>$white_y};

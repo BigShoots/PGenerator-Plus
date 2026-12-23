@@ -15,7 +15,7 @@ sub profile {
  my %profile=map {$_=>$item->{$_}} @PROFILE_KEYS;
  $profile{device_identity}=$item->{device_identity}||$device;
  my $cal=$item->{calibration}||{};
- $profile{calibration}={map {$_=>$cal->{$_}} qw(target_gamma target_gamut target_white target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size dark_detail shadow_fix lattice_residuals max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)};
+ $profile{calibration}={map {$_=>$cal->{$_}} qw(target_gamma target_gamut target_white target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size dark_detail shadow_fix hdr_lut_builder lattice_residuals max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)};
  return sha256_hex(JSON::PP->new->canonical->encode(\%profile));
 }
 
@@ -156,7 +156,7 @@ sub timing_profile {
  my @keys=$stage eq 'greyscale-done'
   ? qw(target_delta_e delta_e_formula dark_detail max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)
   : $stage eq 'volume-done'
-  ? qw(target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size shadow_fix lattice_residuals)
+  ? qw(target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size shadow_fix hdr_lut_builder lattice_residuals)
   : ();
  # Copy before stringifying: interpolating the manifest's own scalar caches
  # a string form on it, and the appliance's JSON::PP 2.27 then writes the
@@ -176,7 +176,7 @@ sub workload {
  my %p=map {$_=>timing_value($item->{$_})} qw(signal_format display_type);
  $p{stage}=$stage;
  my @keys=$stage eq 'greyscale-done' ? qw(target_delta_e delta_e_formula dark_detail max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)
-  : $stage eq 'volume-done' ? qw(method profile_source lattice_size solve_cube_size shadow_fix lattice_residuals) : ();
+  : $stage eq 'volume-done' ? qw(method profile_source lattice_size solve_cube_size shadow_fix hdr_lut_builder lattice_residuals) : ();
  for my $key (@keys) {
   next if $shape_only && $key eq 'target_delta_e';
   my $v=$cal->{$key};

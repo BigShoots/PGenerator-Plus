@@ -7252,6 +7252,7 @@ function meterFullAutoCalDefaultConfig(){
    method:'matrix',
    profileSource:'matrix',
    latticeSeriesId:null,
+   hdrLutBuilder:meterHdrLutBuilderPref(),
    upload:true,
    targetDelta:null,
    targetY:null,
@@ -8482,6 +8483,7 @@ function meterFullAutoCalResolveConfirm(accepted){
     result.postCommitPolishEnabled=meterFullAutoCalPostCommitPolishChoiceValue();
    }
    if(opts.showShadowFixChoice) result.shadowFixEnabled=meterFullAutoCalShadowFixChoiceValue();
+   if(opts.showHdrBuilderChoice) result.hdrLutBuilder=meterHdrLutBuilderSave((document.getElementById('meterFullAutoCalHdrBuilder')||{}).value);
    if(opts.showDarkDetailChoice) result.darkDetailEnabled=meterFullAutoCalDarkDetailChoiceValue();
    if(opts.showDvPatchRangeChoice){
     const dvRangeSel=document.getElementById('meterFullAutoCalDvPatchRange');
@@ -8506,7 +8508,7 @@ function meterFullAutoCalResolveConfirm(accepted){
  const overlay=document.getElementById('meterAutoCalOverlay');
  if(overlay) overlay.setAttribute('aria-hidden','true');
  document.body.classList.remove('meter-autocal-active');
- ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalDvPatchRangeRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
+ ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalHdrBuilderRow','meterFullAutoCalDvPatchRangeRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
   const el=document.getElementById(id);
   if(el) el.style.display='none';
  });
@@ -8601,6 +8603,10 @@ function meterFullAutoCalConfirmDialog(options){
 	   try{ meterFullAutoCalProfilingMethodChanged(); }catch(e){}
 	  }
 	 }
+	 const hdrBuilderRow=document.getElementById('meterFullAutoCalHdrBuilderRow');
+	 const hdrBuilderSel=document.getElementById('meterFullAutoCalHdrBuilder');
+	 if(hdrBuilderRow) hdrBuilderRow.style.display=opts.showHdrBuilderChoice?'':'none';
+	 if(hdrBuilderSel&&opts.showHdrBuilderChoice) hdrBuilderSel.value=meterHdrLutBuilderPref();
 	 const shadowFixRow=document.getElementById('meterFullAutoCalShadowFixRow');
 	 const shadowFixChoice=document.getElementById('meterFullAutoCalShadowFixEnabled');
 	 if(shadowFixRow){
@@ -9157,12 +9163,13 @@ async function meterStartFullAutoCal(){
  // signal mode directly for the DV-specific phase-machine/map-mode wiring
  // added for DV AutoCal.
  const dvSignal=(String(getVal('signal_mode')||'').toLowerCase()==='dv');
- // HDR: Calman only supports matrix 3D LUT — restore old wizard (no type picker).
+ // HDR10 profiles with the five matrix readings; the wizard offers the 3D LUT
+ // builder (hybrid or matrix) instead of the SDR profiling methods.
  const hdrMatrixOnly=(signalMode==='hdr10');
  // Display type / meter profile first: the pre-cal report readings below
  // are taken with it.
  if(!(await meterAutoCalAskDisplayTypeFirst())) return;
-	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showDvPatchRangeChoice:dvSignal,showProfilingChoice:!hdrMatrixOnly&&!dvSignal});
+	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showDvPatchRangeChoice:dvSignal,showProfilingChoice:!hdrMatrixOnly&&!dvSignal,showHdrBuilderChoice:hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
 	 meterAutoCalClearApplyAllStatus();
@@ -9183,6 +9190,7 @@ async function meterStartFullAutoCal(){
 		 let profilingSource=(accepted&&typeof accepted==='object'&&accepted.profileSource)
 		  ?String(accepted.profileSource)
 		  :((profilingMethod==='matrix')?'matrix':(profilingMethod==='skeleton')?'skeleton':'hybrid3');
+		 const hdrLutBuilder=hdrMatrixOnly?((accepted&&accepted.hdrLutBuilder)==='matrix'?'matrix':'hybrid'):undefined;
 		 if(hdrMatrixOnly){
 		  profilingMethod='matrix';
 		  profilingSource='matrix';
@@ -9250,7 +9258,8 @@ async function meterStartFullAutoCal(){
 		  darkDetailEnabled:darkDetailEnabled,
 		  method:profilingMethod,
 		  profileSource:profilingSource,
-		  latticeSeriesId:profilingLatticeSeriesId
+		  latticeSeriesId:profilingLatticeSeriesId,
+		  hdrLutBuilder:hdrLutBuilder
 		 };
  try{ console.info('Full AutoCal config 3D profiling',{method:profilingMethod,profileSource:profilingSource,latticeSeriesId:profilingLatticeSeriesId}); }catch(e){}
  // Rebuild the greyscale ladder now that meterFullAutoCalConfig exists.
@@ -9343,6 +9352,7 @@ async function meterFullAutoCalStart3d(firstStatus){
  try{ console.info('Full AutoCal starting 3D LUT',{method:startMethod,latticeSeriesId:startSeriesId,profileSource:cfg3d.profileSource}); }catch(e){}
  const start3dOptions={
   fullWorkflow:true,
+  hdrLutBuilder:cfg3d.hdrLutBuilder,
   skipConfirm:true,
   method:startMethod,
   latticeSeriesId:startSeriesId!=null?startSeriesId:undefined,
@@ -11447,7 +11457,7 @@ function meterShadowFixRender(status){
 function meterLg3dAutoCalSummary(status){
  if(!status) return '';
  const bits=[];
- if(status.method) bits.push(String(status.method).toUpperCase());
+ if(status.method) bits.push(status.hdr_lut_builder==='hybrid'?'HYBRID':String(status.method).toUpperCase());
  // After the LUT upload an HDR run can spend many minutes in the Tone Mapping
  // Shadow Fix. With "upload verified" as the last words of the label that
  // read as a stalled upload, so name the stage and show what it is doing.
@@ -11551,6 +11561,17 @@ function meterLg3dHdrMatrixOnly(){
   ).toLowerCase();
   return sm==='hdr10';
  }catch(e){ return false; }
+}
+
+// HDR10 3D LUT builder. Both start from the five matrix readings; "hybrid"
+// then measures colours through that LUT and corrects it.
+function meterHdrLutBuilderPref(){
+ try{ return localStorage.getItem('meterHdrLutBuilder')==='matrix'?'matrix':'hybrid'; }catch(e){ return 'hybrid'; }
+}
+function meterHdrLutBuilderSave(value){
+ const v=value==='matrix'?'matrix':'hybrid';
+ try{ localStorage.setItem('meterHdrLutBuilder',v); }catch(e){}
+ return v;
 }
 
 // Show/hide <option>s when HDR is matrix-only (Calman parity).
@@ -11697,13 +11718,17 @@ function meterLg3dModalProfileSourceChanged(){
   impRow.style.display=(src==='imported')?'block':'none';
   if(src==='imported') meterLg3dPopulateImportedLuts();
  }
+ const hdrBuilderRow=document.getElementById('meterLg3dModalHdrBuilderRow');
+ const hdrBuilder=document.getElementById('meterLg3dModalHdrBuilder');
+ const hdrHybrid=meterLg3dHdrMatrixOnly()&&src==='matrix'&&!!hdrBuilder&&hdrBuilder.value!=='matrix';
+ if(hdrBuilderRow) hdrBuilderRow.style.display=(meterLg3dHdrMatrixOnly()&&src==='matrix')?'':'none';
  const explain=document.getElementById('meterLg3dModalExplain');
  if(explain) explain.textContent=meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrHybrid?', then 44 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;
@@ -11728,6 +11753,8 @@ function meterOpenLg3dAutoCalModal(){
  const srcSel=document.getElementById('meterLg3dModalProfileSource');
  // HDR: Calman parity — matrix only (plus imported upload). No hybrid/lattice picker.
  meterLg3dGateProfilingSelectOptions(srcSel,{allowImported:true});
+ const hdrBuilderSel=document.getElementById('meterLg3dModalHdrBuilder');
+ if(hdrBuilderSel) hdrBuilderSel.value=meterHdrLutBuilderPref();
  if(srcSel){
   if(meterLg3dHdrMatrixOnly()){
    try{ srcSel.value='matrix'; }catch(e){}
@@ -11784,6 +11811,7 @@ async function meterConfirmLg3dAutoCalModal(){
   method:method,
   latticeSeriesId:latticeSeriesId,
   profileSource:src,
+  hdrLutBuilder:(meterLg3dHdrMatrixOnly()&&method==='matrix')?meterHdrLutBuilderSave((document.getElementById('meterLg3dModalHdrBuilder')||{}).value):undefined,
   solveCubeSize:cubeSize
  };
  // Imported path reads meterLg3dModalImportedLut via meterLg3dImportedLutValue().
@@ -12744,6 +12772,8 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // Imported upload: the .cube saved on the generator; the worker resamples
   // it to the 33-point payload and skips profiling entirely.
   imported_cube_path:(method==='imported'&&!savedLutRun)?importedCubePath:undefined,
+  // HDR10 only: how the LUT is made from the matrix readings.
+  hdr_lut_builder:(signalMode==='hdr10'&&method==='matrix'&&!savedLutRun)?((options&&options.hdrLutBuilder)==='hybrid'?'hybrid':'matrix'):undefined,
   shadow_fix_only:shadowFixOnly?true:undefined,
   fine_tune_only:fineTuneId?true:undefined,
   fine_tune_id:fineTuneId||undefined,

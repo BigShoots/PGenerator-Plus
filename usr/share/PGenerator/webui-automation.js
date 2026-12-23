@@ -34,7 +34,7 @@ const PG_AUTOMATION_DRIFT_FIELDS=[
  'calibration.target_gamma','calibration.target_gamut',
  'calibration.target_delta_e','calibration.delta_e_formula','calibration.method',
  'calibration.profile_source','calibration.lattice_size','calibration.solve_cube_size',
- 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix',
+ 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix','calibration.hdr_lut_builder',
  'calibration.target_white.x','calibration.target_white.y',
 ];
 function pgAutomationDriftAt(object,path){
@@ -213,7 +213,7 @@ function pgAutomationReferenceItems(ids,context){
    target_delta_e:.5,delta_e_formula:'deitp',
    panel_light:{policy:'fixed',key:panelKey,fixed_value:brightness,target_luminance:100},
    calibration:{target_gamma:gamma,target_gamut:gamut,target_white:{x:.3127,y:.3290},target_luminance:100,
-    target_delta_e:.5,delta_e_formula:'deitp',method:sdr?'hybrid':'matrix',profile_source:sdr?'hybrid3':'matrix',
+    target_delta_e:.5,delta_e_formula:'deitp',method:sdr?'hybrid':'matrix',profile_source:sdr?'hybrid3':'matrix',...(hdr?{hdr_lut_builder:'hybrid'}:{}),
     lattice_size:3,solve_cube_size:33,lattice_residuals:sdr,dark_detail:true,shadow_fix:hdr},
    // Keep acceptance disabled: the source does not specify HDR/DV maximum-patch limits.
    quality:{enabled:false,dE_formula:'deitp',limits:sdr?{'greyscale-21':{avg:2,max:3},'colors-30':{avg:2,max:3},'saturations-24':{avg:2,max:3}}:{}},
@@ -470,6 +470,7 @@ function pgAutomationSignalDefaults(){
  pgAutomationEl('Gamut').value=signal==='sdr'?'bt709':'p3d65';
  if(signal!=='sdr')pgAutomationEl('PanelPolicy').value='fixed';
  pgAutomationEl('Method').value=signal==='hdr10'?'matrix':'hybrid3';
+ pgAutomationEl('HdrBuilder').value='hybrid';
  if(signal==='dv'){
   pgAutomationEl('UseCase').value='keep';pgAutomationEl('ColorFormat').value='0';pgAutomationEl('Range').value='2';pgAutomationEl('BitDepth').value='8';
  }else{
@@ -785,7 +786,7 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('PanelSlider').value=pgAutomationEl('PanelValue').value;
  show('PanelTargetChoice',sdr&&cal);show('PanelFixedField',!target);show('PanelTargetField',target);
  show('OutputSection',!dv);show('WorkflowOptions',cal&&!hlg);show('OneDSection',cal&&!hlg);
- show('VolumeFields',sdr&&cal);show('ShadowFixField',hdr&&cal);
+ show('VolumeFields',sdr&&cal);show('ShadowFixField',hdr&&cal);show('HdrBuilderField',hdr&&cal);
  show('LatticeSizeField',pgAutomationValue('Method','hybrid3')==='lattice');
  show('CubeSizeField',cal&&!dv&&!hlg);show('ResidualsField',sdr&&cal&&pgAutomationValue('Method','hybrid3')!=='matrix');
  pgAutomationEl('Method').disabled=!cal||hdr||dv||hlg;
@@ -981,6 +982,7 @@ function pgAutomationRecipeFromForm(){
   method,profile_source:source,lattice_size:size,solve_cube_size:Number(pgAutomationValue('CubeSize',17)),
   lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:signal==='hdr10'&&pgAutomationChecked('ShadowFix')
  });
+ if(signal==='hdr10')recipe.calibration.hdr_lut_builder=pgAutomationValue('HdrBuilder','hybrid')==='matrix'?'matrix':'hybrid';else delete recipe.calibration.hdr_lut_builder;
  // A deliberately changed profile must not retain a previous expanded cube.
  const oldSource=oldCal.profile_source||(oldCal.method==='hybrid'?'hybrid'+(oldCal.lattice_size||5):oldCal.method);
  if(oldSource!==source||Number(oldCal.lattice_size||5)!==size)delete recipe.calibration.lattice_patches;
@@ -1022,6 +1024,8 @@ function pgAutomationFillRecipe(recipe){
  const source=cal.profile_source||(cal.method==='hybrid'?'hybrid'+(cal.lattice_size||5):cal.method)||'hybrid3';
  set('Method',recipe.signal_format==='hdr10'?'matrix':source);set('LatticeSize',cal.lattice_size||5);set('CubeSize',cal.solve_cube_size||17);
  check('Residuals',cal.lattice_residuals??true);check('DarkDetail',cal.dark_detail);check('ShadowFix',cal.shadow_fix);
+ // Jobs saved before the builder could be chosen used the matrix.
+ set('HdrBuilder',cal.hdr_lut_builder==='hybrid'||!recipe.calibration?'hybrid':'matrix');
  set('PatchSize',recipe.patch_size??10);set('Delay',recipe.delay_ms??1000);set('Settle',recipe.settle_seconds??8);
  set('UseCase',recipe.display_use_case||'keep');set('ColorFormat',recipe.signal_format==='dv'?'0':recipe.color_format||'0');
  set('Range',recipe.signal_format==='dv'?'2':recipe.signal_range||'2');set('BitDepth',recipe.signal_format==='dv'?8:recipe.max_bpc||10);
@@ -1105,7 +1109,7 @@ function pgAutomationItemSummary(item,part){
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  const pills=[signal==='dv'?'Dolby Vision':signal.toUpperCase(),pgAutomationModeLabel(item.picture_mode,signal)];
  if(enabled('pre_readings'))pills.push('Before: '+(item.pre_series||PG_AUTOMATION_SERIES).length+' sweeps');
- if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?'matrix':cal.profile_source||cal.method||'hybrid')+' 3D LUT');
+ if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?(cal.hdr_lut_builder==='hybrid'?'hybrid':'matrix'):cal.profile_source||cal.method||'hybrid')+' 3D LUT');
  if(enabled('calibration')&&enabled('apply_all'))pills.push('All inputs');
  if(item.panel_protection?.disable===true)pills.push('TPC/GSR off');
  if(enabled('post_readings'))pills.push('After: '+(item.post_series||PG_AUTOMATION_SERIES).length+' sweeps');
@@ -1164,7 +1168,7 @@ function pgAutomationJobSummary(item){
  const signal=item.signal_format||'sdr',cal=item.calibration||{},stages=item.stages||{},steps=[];
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  if(enabled('pre_readings'))steps.push('Before readings');
- if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile':signal==='hdr10'?'1D LUT + Matrix 3D LUT':'1D LUT + '+(cal.profile_source||cal.method||'Hybrid')+' 3D LUT');
+ if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile':signal==='hdr10'?'1D LUT + '+(cal.hdr_lut_builder==='hybrid'?'Hybrid':'Matrix')+' 3D LUT':'1D LUT + '+(cal.profile_source||cal.method||'Hybrid')+' 3D LUT');
  if(enabled('post_readings'))steps.push('After readings');
  return '<div class="auto-job-summary">'+pgAutomationEscape((signal==='dv'?'Dolby Vision':signal.toUpperCase())+' · '+pgAutomationModeLabel(item.picture_mode,signal))+'<br>'+pgAutomationEscape(steps.join(' → ')||'Settings only')+'</div>';
 }

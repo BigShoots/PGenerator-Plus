@@ -5,21 +5,23 @@ package PGLutFineTune;
 # the LUT itself. Nothing from the original profiling run is needed, so any
 # saved LUT can be tuned.
 #
-# SDR: the change is worked out in linear drive light at each measured colour
-#      and spread over the cube by distance.
-# HDR10: LG panels take a plain 3x3 matrix, so the matrix is read back out of
-#      the LUT and corrected as a whole. The result is still a pure matrix.
+# Both signals work out the change in linear drive light at each measured
+# colour and spread it over the cube.
+# SDR: spread by distance from the measured colours.
+# HDR10: the colours are measured at several brightness levels, because a
+#      panel with a white subpixel loses more colour light the brighter it
+#      gets. The change is interpolated along hue, saturation and level, which
+#      keeps every ramp of the LUT smooth.
 #
 # Greys are never changed: they belong to the greyscale calibration.
 
 use strict;
 use warnings;
 use Exporter qw(import);
-use PGMath qw(delta_e_2000_xyz matrix3_inverse matrix3_multiply
- matrix3_vector_multiply xyz_to_lab);
+use PGMath qw(delta_e_2000_xyz matrix3_inverse matrix3_vector_multiply);
 
-our @EXPORT_OK=qw(fit_gamut_matrix fit_drive_matrix sdr_correction
- apply_sdr_correction hdr_matrix_update matrix_lut_values sample_lut
+our @EXPORT_OK=qw(fit_drive_matrix sdr_correction apply_sdr_correction
+ hdr_correction apply_hdr_correction hdr_colour_position sample_lut
  score_readings solve_linear);
 
 sub _clamp { my ($v,$lo,$hi)=@_; return $v < $lo ? $lo : ($v > $hi ? $hi : $v); }
@@ -174,117 +176,128 @@ sub apply_sdr_correction {
  return \@out;
 }
 
-# Read the 3x3 matrix back out of an HDR10 LUT. Returns undef unless the LUT
-# really is one white-preserving matrix in a plain power gamma.
-sub fit_gamut_matrix {
- my ($u16,$n)=@_;
- my $d=$n-1;
- my $best;
- foreach my $gexp (2.2,2.4) {
-  my @m;
-  my $ok=1;
-  for my $k (0..2) {
-   my @ata=map { [0,0,0] } (0..2);
-   my @atb=(0,0,0);
-   for(my $b=0;$b<$n;$b+=2) { for(my $g=0;$g<$n;$g+=2) { for(my $r=0;$r<$n;$r+=2) {
-    my $v=$u16->[_payload_index($n,$r,$g,$b)+$k]/4095;
-    next if($v < 0.05 || $v > 0.995);
-    my @x=map { ($_/$d)**$gexp } ($r,$g,$b);
-    my $y=$v**$gexp;
-    for my $i (0..2) { $ata[$i][$_]+=$x[$i]*$x[$_] for(0..2); $atb[$i]+=$x[$i]*$y; }
-   }}}
-   my $row=solve_linear(\@ata,\@atb);
-   if(!$row) { $ok=0; last; }
-   push @m,$row;
-  }
-  next if(!$ok);
-  my ($sum,$count)=(0,0);
-  my $again=matrix_lut_values(\@m,$gexp,$n,"r_fastest",$u16,0);
-  for(my $i=0;$i<@{$u16};$i+=7) { $sum+=($again->[$i]-$u16->[$i])**2; $count++; }
-  my $rms=sqrt($sum/$count);
-  $best={matrix=>\@m,gexp=>$gexp,rms_codes=>$rms} if(!$best || $rms < $best->{rms_codes});
- }
- return undef if(!$best || $best->{rms_codes} > 6);
- foreach my $row (@{$best->{matrix}}) {
-  my $total=$row->[0]+$row->[1]+$row->[2];
-  return undef if(abs($total-1) > 0.02);
-  $_/=$total foreach(@{$row});
- }
- return $best;
+# Where a colour sits between the measured ones. $light is linear light in the
+# container primaries, $to_target converts it to the target primaries (P3).
+# Hues are numbered red, yellow, green, cyan, blue, magenta. Returns the
+# neighbouring primary and secondary, the position between them (0 to 1) and
+# the saturation (0 for grey, 1 on the edge of the target gamut).
+sub hdr_colour_position {
+ my ($light,$to_target)=@_;
+ my @p=map { $_ > 0 ? $_ : 0 } @{matrix3_vector_multiply($to_target,$light)};
+ my ($hi,$lo)=(0,0);
+ for my $c (1,2) { $hi=$c if($p[$c] > $p[$hi]); $lo=$c if($p[$c] <= $p[$lo]); }
+ return (0,1,0,0) if($p[$hi] <= 0 || $hi == $lo);
+ my $mid=$p[3-$hi-$lo];
+ my $range=$p[$hi]-$p[$lo];
+ return ($hi*2,(3,5,1)[$lo],($range > 0 ? ($mid-$p[$lo])/$range : 0),$range/$p[$hi]);
 }
 
-# A matrix LUT. Greys (and their direct neighbours when the platform guards
-# them) keep the values of the LUT being tuned, or pass through unchanged.
-sub matrix_lut_values {
- my ($m,$gexp,$n,$order,$source,$neutral_span)=@_;
+# Slopes for a curve through the points that never overshoots them.
+sub _curve_slopes {
+ my ($x,$y)=@_;
+ my $n=scalar(@{$x});
+ my (@h,@d,@m);
+ for my $i (0..$n-2) { $h[$i]=$x->[$i+1]-$x->[$i]; $d[$i]=($y->[$i+1]-$y->[$i])/$h[$i]; }
+ $m[0]=$d[0]; $m[$n-1]=$d[$n-2];
+ for my $i (1..$n-2) {
+  my ($a,$b)=(2*$h[$i]+$h[$i-1],$h[$i]+2*$h[$i-1]);
+  $m[$i]=($d[$i-1]*$d[$i] > 0) ? ($a+$b)/($a/$d[$i-1]+$b/$d[$i]) : 0;
+ }
+ return \@m;
+}
+
+# rows: {level=>0.., peak=>brightest container channel in cd/m2, light=>[3],
+#        drive=>[linear], measured=>XYZ, target=>XYZ}
+sub hdr_correction {
+ my ($rows,$to_target,$gain)=@_;
+ my $p=fit_drive_matrix($rows) or return undef;
+ my $inv=matrix3_inverse($p) or return undef;
+ my @levels;
+ foreach my $row (@{$rows}) {
+  my $y=$row->{target}[1];
+  next if(!$y || $y <= 0);
+  my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
+  my $need=matrix3_vector_multiply($inv,[ map { $row->{target}[$_]-$row->{measured}[$_] } (0..2) ]);
+  my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
+  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[$sat,map { $gain*$_/$y } @{$need}];
+ }
+ @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
+ return undef if(!@levels);
+ foreach my $level (@levels) {
+  foreach my $hue (@{$level->{hues}}) {
+   return undef if(!@{$hue});
+   my @at=([0,0,0,0],sort { $a->[0] <=> $b->[0] } @{$hue});
+   for my $i (1..$#at) { return undef if($at[$i][0]-$at[$i-1][0] < 0.01); }
+   my @x=map { $_->[0] } @at;
+   my @curves;
+   for my $c (1..3) { my @y=map { $_->[$c] } @at; push @curves,{y=>\@y,m=>_curve_slopes(\@x,\@y)}; }
+   $hue={x=>\@x,curves=>\@curves};
+  }
+ }
+ return {levels=>\@levels,to_target=>$to_target};
+}
+
+sub _hue_change {
+ my ($hue,$sat)=@_;
+ my $x=$hue->{x};
+ $sat=$x->[-1] if($sat > $x->[-1]);
+ my $i=0; $i++ while($i < $#{$x}-1 && $sat > $x->[$i+1]);
+ my $h=$x->[$i+1]-$x->[$i];
+ my $t=($sat-$x->[$i])/$h;
+ my ($t2,$t3)=($t*$t,$t*$t*$t);
+ my @w=(2*$t3-3*$t2+1,($t3-2*$t2+$t)*$h,3*$t2-2*$t3,($t3-$t2)*$h);
+ return map { $w[0]*$_->{y}[$i]+$w[1]*$_->{m}[$i]+$w[2]*$_->{y}[$i+1]+$w[3]*$_->{m}[$i+1] } @{$hue->{curves}};
+}
+
+# Returns new 12-bit values for a cube of $n points per side. The LUT sits
+# behind the TV's tone curve: its input 1.0 is the white the TV reaches
+# ($white_y) and its values follow a power curve of $gexp.
+# $y_row gives the target luminance of a container light triplet.
+sub apply_hdr_correction {
+ my ($u16,$n,$order,$corr,$gexp,$white_y,$y_row,$neutral_span)=@_;
+ my @out=@{$u16};
  my $d=$n-1;
- my @lin=map { ($_/$d)**$gexp } (0..$d);
- my @out;
+ my @light=map { ($_/$d)**$gexp*$white_y } (0..$d);
+ my $levels=$corr->{levels};
  $neutral_span||=0;
  for my $a (0..$d) { for my $g (0..$d) { for my $c (0..$d) {
   my ($r,$b)=($order eq "r_fastest") ? ($c,$a) : ($a,$c);
   my ($hi,$lo)=($r,$r);
   foreach my $v ($g,$b) { $hi=$v if($v > $hi); $lo=$v if($v < $lo); }
-  if($hi-$lo <= $neutral_span) {
-   if($source) { my $at=3*($c+$n*($g+$n*$a)); push @out,@{$source}[$at..$at+2]; }
-   else { push @out,map { int($_/$d*4095+0.5) } ($r,$g,$b); }
-   next;
+  next if($hi-$lo <= $neutral_span);
+  my $at=3*($c+$n*($g+$n*$a));
+  my @l=($light[$r],$light[$g],$light[$b]);
+  my ($primary,$secondary,$between,$sat)=hdr_colour_position(\@l,$corr->{to_target});
+  next if($sat <= 0);
+  # Even steps between hues are even steps in signal, not in light.
+  $between=$between**(1/$gexp);
+  my $log=log($light[$hi]);
+  my $i=0; $i++ while($i < $#{$levels} && $log > $levels->[$i+1]{log});
+  my $next=$i < $#{$levels} ? $i+1 : $i;
+  my $t=$next > $i ? _clamp(($log-$levels->[$i]{log})/($levels->[$next]{log}-$levels->[$i]{log}),0,1) : 0;
+  my @change=(0,0,0);
+  foreach my $part ([$i,1-$t],[$next,$t]) {
+   next if($part->[1] <= 0);
+   my $hues=$levels->[$part->[0]]{hues};
+   my @p=_hue_change($hues->[$primary],$sat);
+   my @s=_hue_change($hues->[$secondary],$sat);
+   $change[$_]+=$part->[1]*((1-$between)*$p[$_]+$between*$s[$_]) for(0..2);
   }
-  foreach my $row (@{$m}) {
-   my $v=$row->[0]*$lin[$r]+$row->[1]*$lin[$g]+$row->[2]*$lin[$b];
-   push @out,int(_clamp($v,0,1)**(1/$gexp)*4095+0.5);
+  my $y=$y_row->[0]*$l[0]+$y_row->[1]*$l[1]+$y_row->[2]*$l[2];
+  my @lin=map { ($u16->[$at+$_]/4095)**$gexp } (0..2);
+  # A colour the panel cannot reach keeps its hue: all three channels stop
+  # together when the first one is fully on.
+  my $room=1;
+  foreach my $k (0..2) {
+   $change[$k]*=$y;
+   next if($change[$k] <= 1e-9);
+   my $r2=(1-$lin[$k])/$change[$k];
+   $room=$r2 if($r2 < $room);
   }
+  $room=0 if($room < 0);
+  $out[$at+$_]=int(_clamp($lin[$_]+$room*$change[$_],0,1)**(1/$gexp)*4095+0.5) for(0..2);
  }}}
  return \@out;
-}
-
-# One correction of the HDR10 matrix. Every row keeps its sum, so greys do not
-# move. Solved for the smallest colour error the eye would see (Lab, with
-# strong colours counting less), brightness counting for less than hue.
-# rows: {measured=>XYZ, target=>XYZ}; target_matrix is container RGB -> XYZ.
-sub hdr_matrix_update {
- my ($m,$target_matrix,$rows,$white,$gain)=@_;
- my $inv_m=matrix3_inverse($m) or return undef;
- my $inv_t=matrix3_inverse($target_matrix) or return undef;
- my $native=matrix3_multiply($target_matrix,$inv_m);
- my @unknown=([0,1],[0,2],[1,0],[1,2],[2,0],[2,1]);
- my @ata=map { [(0)x6] } (0..5);
- my @atb=(0)x6;
- foreach my $row (@{$rows}) {
-  my $t=$row->{target};
-  my $x=matrix3_vector_multiply($inv_t,$t);
-  my $lab_t=xyz_to_lab($t,$white);
-  my $lab_m=xyz_to_lab($row->{measured},$white);
-  return undef if(!$lab_t || !$lab_m || !$x);
-  my @scale=(0.3,(1/(1+0.045*sqrt($lab_t->[1]**2+$lab_t->[2]**2)))x2);
-  my @jac;
-  for my $c (0..2) {
-   my @near=@{$t};
-   my $step=($t->[$c] > 0 ? $t->[$c] : $t->[1])*0.001;
-   return undef if(!$step);
-   $near[$c]+=$step;
-   my $lab=xyz_to_lab(\@near,$white);
-   $jac[$_][$c]=$scale[$_]*($lab->[$_]-$lab_t->[$_])/$step for(0..2);
-  }
-  my $per_drive=matrix3_multiply(\@jac,$native);
-  for my $k (0..2) {
-   my @a=map { $per_drive->[$k][$_->[0]]*($x->[$_->[1]]-$x->[$_->[0]]) } @unknown;
-   my $e=$scale[$k]*($lab_t->[$k]-$lab_m->[$k]);
-   for my $i (0..5) { $ata[$i][$_]+=$a[$i]*$a[$_] for(0..5); $atb[$i]+=$a[$i]*$e; }
-  }
- }
- my $q=solve_linear(\@ata,\@atb) or return undef;
- my $largest=0;
- foreach my $v (@{$q}) { $largest=abs($v) if(abs($v) > $largest); }
- # A real correction is a few percent. Hold back anything far larger.
- my $scale=$gain*($largest > 0.3 ? 0.3/$largest : 1);
- my @new=map { [ @{$_} ] } @{$m};
- for my $i (0..5) {
-  my ($r,$c)=@{$unknown[$i]};
-  $new[$r][$c]+=$scale*$q->[$i];
-  $new[$r][$r]-=$scale*$q->[$i];
- }
- return \@new;
 }
 
 1;

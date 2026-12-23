@@ -1249,6 +1249,7 @@ sub _three_d_payload {
         preflight_lg_generation => $item->{lg_generation},
         preflight_generation_profile => $item->{generation_profile},
         lg_autocal_hdr20_postcal_shadow_enable => $cal->{shadow_fix} ? 1 : 0,
+        hdr_lut_builder => ($signal eq 'hdr10' ? (($cal->{hdr_lut_builder} || '') eq 'hybrid' ? 'hybrid' : 'matrix') : undef),
         low_light => ref($item->{low_light}) eq 'HASH' ? $item->{low_light} : {},
     };
     # The 3D LUT is built around the same white the greyscale stage aimed at.
