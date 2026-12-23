@@ -31,6 +31,7 @@ use PGAutomation ();
 use PGCalibrationLog ();
 use PGSignalCode qw(signal_code_policy signal_percent_to_code);
 use PGAutomationProcessing ();
+use PGLutFineTune ();
 use PGLGCapabilities qw(resolve_lg_capabilities lg_scoped_request_payload);
 
 our $PGAC_LOADED = 0;
@@ -222,7 +223,11 @@ sub write_state {
  return $written;
 }
 
+# Set while a stop has to wait: a LUT write in progress, and putting the best
+# LUT back after a fine tune was stopped.
+our $LG_3D_HOLD_CANCEL=0;
 sub cancelled {
+ return 0 if($LG_3D_HOLD_CANCEL);
  return 1 if($cancelled);
  return 1 if(-f $stop_file);
  return 0;
@@ -4076,6 +4081,321 @@ sub post_check_steps {
 	 return @steps;
 }
 
+# --- Fine tune of a saved 3D LUT ------------------------------------
+# Colours measured through the LUT that is on the TV, brightest channel at a
+# fixed level so the reads stay clear of the panel's peak and its near-black.
+sub fine_tune_steps {
+ my ($config)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
+ my $range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||"1";
+ my $max_bpc=$config->{"max_bpc"}||"";
+ my $input_max=(!defined($max_bpc) || $max_bpc eq "" || int($max_bpc) >= 10) ? 1023 : 255;
+ my $container=$hdr ? "bt2020" : sanitize_target_gamut($config->{"target_gamut"},"sdr");
+ my $m=rgb_to_xyz_matrix_for_gamut($container);
+ my $inv=matrix3_inverse($m) or die "Unable to resolve the fine tune colour targets\n";
+ my $primaries=rgb_to_xyz_matrix_for_gamut($hdr ? "p3d65" : $container);
+ my ($wx,$wy)=autocal3d_target_white_xy();
+ my $gamma=$config->{"target_gamma"}||"bt1886";
+ my $context=$hdr ? undef : autocal3d_target_context_for($gamma,"sdr");
+ my $level=$hdr ? pq_decode_normalized(0.5)*10000 : target_gamma_linear(0.75,$gamma,$context);
+ my $code_step=sub {
+  my ($name,$kind,$linear)=@_;
+  my @pct=map {
+   my $v=clamp($_,0,$hdr ? 10000 : 1);
+   $hdr ? 100*pq_encode_normalized($v) : 100*fine_tune_signal_for_linear($v,$gamma,$context);
+  } @{$linear};
+  my @code=map { patch_code_for_percent($_,$range,$max_bpc) } @pct;
+  my ($top)=sort { $b <=> $a } @pct;
+  return { kind=>$kind, level=>$top, phase=>"fine_tune", name=>$name, ire=>int($top+0.5), stimulus=>$top,
+   signal_r_pct=>$pct[0], signal_g_pct=>$pct[1], signal_b_pct=>$pct[2],
+   r=>$code[0], g=>$code[1], b=>$code[2], linear=>$linear,
+   input_max=>$input_max, pattern_signal_range=>"$range", signal_range=>"$range" };
+ };
+ my @steps;
+ if($hdr) {
+  push @steps,$code_step->("Peak white","white",[10000,10000,10000]);
+  push @steps,$code_step->("Grey","grey",[$level,$level,$level]);
+ } else {
+  push @steps,$code_step->("White","white",[1,1,1]);
+ }
+ my @colours=(["Red",1,0,0],["Green",0,1,0],["Blue",0,0,1],["Cyan",0,1,1],["Magenta",1,0,1],["Yellow",1,1,0]);
+ foreach my $c (@colours) {
+  my ($name,@on)=@{$c};
+  my $xyz=matrix3_vector_multiply($primaries,\@on);
+  my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
+  foreach my $sat ($hdr ? (40,80) : (50,75,100)) {
+   my $x=$wx+($xyz->[0]/$sum-$wx)*$sat/100;
+   my $y=$wy+($xyz->[1]/$sum-$wy)*$sat/100;
+   my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
+   my ($top)=sort { $b <=> $a } @{$linear};
+   push @steps,$code_step->("$name $sat%","colour",[ map { my $v=$_/$top*$level; $v < 0 ? 0 : $v } @{$linear} ]);
+  }
+ }
+ return @steps;
+}
+
+# Signal (0..1) that produces a linear target, by bisection on the same
+# transfer function the LUT is built with.
+sub fine_tune_signal_for_linear {
+ my ($linear,$gamma,$context)=@_;
+ return 0 if($linear <= 0);
+ return 1 if($linear >= 1);
+ my ($lo,$hi)=(0,1);
+ for(1..40) {
+  my $mid=($lo+$hi)/2;
+  if(target_gamma_linear($mid,$gamma,$context) < $linear) { $lo=$mid; } else { $hi=$mid; }
+ }
+ return ($lo+$hi)/2;
+}
+
+# Measure the set through the LUT now on the TV and score it.
+sub fine_tune_measure {
+ my ($config,$state,$round,$label)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
+ my @steps=fine_tune_steps($config);
+ my $ft=$state->{"fine_tune"};
+ my $m=rgb_to_xyz_matrix_for_gamut($hdr ? "bt2020" : $config->{"target_gamut"});
+ my ($wx,$wy)=autocal3d_target_white_xy();
+ my $unit=autocal_xy_to_xyz_unit($wx,$wy);
+ my ($white_y,$grey_y)=(0,0);
+ my @rows;
+ for(my $i=0;$i<@steps;$i++) {
+  die "cancelled\n" if(cancelled());
+  my $step=$steps[$i];
+  $state->{"phase"}="fine_tune_measure";
+  $state->{"current_step"}=$i+1;
+  $state->{"total_steps"}=scalar(@steps);
+  $state->{"current_name"}="Fine tune: $label";
+  $state->{"message"}="$label ".($i+1)."/".scalar(@steps)." - ".$step->{"name"};
+  $ft->{"stage"}=$round ? "check" : "measure";
+  $ft->{"round"}=$round;
+  $ft->{"current"}=$i+1;
+  $ft->{"total"}=scalar(@steps);
+  $ft->{"patch"}=$step->{"name"};
+  write_state($state);
+  my ($reading,$error)=read_step($config,$step,$state);
+  die "$error\n" if($error);
+  my $xyz=reading_xyz($reading);
+  die "The reading for ".$step->{"name"}." is not usable\n" if(!$xyz || ($xyz->[1]||0) <= 0);
+  if($step->{"kind"} eq "white" || $step->{"kind"} eq "grey") {
+   my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
+   my ($x,$y)=($xyz->[0]/$sum,$xyz->[1]/$sum);
+   if($step->{"kind"} eq "white") {
+    $white_y=$xyz->[1];
+    $config->{"low_light_expected_white_y"}=$white_y+0;
+   }
+   $grey_y=$xyz->[1] if($step->{"kind"} eq "grey");
+   # Colour errors are judged against the target white. When the greys are
+   # nowhere near it, the TV is not in the calibrated state this LUT needs.
+   die sprintf("%s measures x %.4f, y %.4f but the target white is x %.4f, y %.4f. Restore the greyscale (1D LUT) calibration and choose its target white, then fine tune again.\n",
+    $step->{"name"},$x,$y,$wx,$wy)
+    if(($hdr ? $step->{"kind"} eq "grey" : 1) && (abs($x-$wx) > 0.015 || abs($y-$wy) > 0.015));
+   next;
+  }
+  # Targets follow the brightness the greys really have, so a tone curve that
+  # sits slightly high or low is not mistaken for a colour error.
+  my $scale=$hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : $white_y;
+  push @rows,{ name=>$step->{"name"}, measured=>[@{$xyz}],
+   signal=>[ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ],
+   target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
+ }
+ my $white=[ map { $_*$white_y } @{$unit} ];
+ my $score=PGLutFineTune::score_readings(\@rows,$white);
+ die "Unable to score the fine tune readings\n" if(!$score);
+ log_line(sprintf("fine tune %s: average dE2000 %.3f, highest %.3f (white %.2f, grey %.2f)",
+  $label,$score->{"mean"},$score->{"max"},$white_y,$grey_y));
+ log_line("fine tune read ".join(" ",$_->{"name"},"measured",map({sprintf("%.4f",$_)} @{$_->{"measured"}}),
+  "target",map({sprintf("%.4f",$_)} @{$_->{"target"}}),sprintf("dE2000 %.3f",$_->{"delta_e_2000"}))) foreach(@rows);
+ return { rows=>\@rows, score=>$score, white=>$white, white_y=>$white_y };
+}
+
+# Next LUT from the readings taken through $lut. Returns a new
+# {payload,cube,...} or undef when no correction can be worked out.
+sub fine_tune_correct {
+ my ($config,$lut,$measured,$gain)=@_;
+ my $n=$lut->{"payload_size"};
+ my $span=$lut->{"neutral_span"};
+ if($lut->{"matrix"}) {
+  my $next=PGLutFineTune::hdr_matrix_update($lut->{"matrix"},rgb_to_xyz_matrix_for_gamut("bt2020"),
+   $measured->{"rows"},$measured->{"white"},$gain) or return undef;
+  return { %{$lut}, matrix=>$next,
+   payload=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$n,"r_fastest",$lut->{"payload"},$span),
+   cube=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$lut->{"cube_size"},"r_slowest",$lut->{"cube"},$span) };
+ }
+ my $gexp=$lut->{"gexp"};
+ foreach my $row (@{$measured->{"rows"}}) {
+  $row->{"drive"}=[ map { $_**$gexp } @{PGLutFineTune::sample_lut($lut->{"payload"},$n,$row->{"signal"})} ];
+ }
+ my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain) or return undef;
+ my $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
+ my $gamma=$config->{"target_gamma"}||"bt1886";
+ my $context=autocal3d_target_context_for($gamma,"sdr");
+ my %linear;
+ my $target_y=sub {
+  my @l=map { $linear{$_}//=target_gamma_linear($_,$gamma,$context) } @_;
+  return $measured->{"white_y"}*($m->[1][0]*$l[0]+$m->[1][1]*$l[1]+$m->[1][2]*$l[2]);
+ };
+ return { %{$lut},
+  payload=>PGLutFineTune::apply_sdr_correction($lut->{"payload"},$n,"r_fastest",$corr,$gexp,$target_y,$span),
+  cube=>PGLutFineTune::apply_sdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",$corr,$gexp,$target_y,$span) };
+}
+
+# Write one LUT to the TV and require it to be confirmed.
+sub fine_tune_upload {
+ my ($config,$state,$path,$label)=@_;
+ local $LG_3D_HOLD_CANCEL=1;
+ $state->{"phase"}="fine_tune_upload";
+ $state->{"current_name"}="Fine tune: $label";
+ $state->{"message"}=$label;
+ $state->{"fine_tune"}{"stage"}="upload";
+ write_state($state);
+ my $probe=ref($state->{"upload_probe"}) eq "HASH" ? $state->{"upload_probe"} : {};
+ my $r=api_json("POST","/api/lg/3d-lut/upload",{
+  picture_mode => $config->{"picture_mode"}||"",
+  signal_mode => $config->{"signal_mode"}||"",
+  payload_path => $path,
+  upload_command => $probe->{"upload_command"}||"",
+  get_command => $probe->{"get_command"}||"",
+  helper_timeout => 220,
+  api_timeout => 240,
+ },240);
+ preserve_unconfirmed_lg_calibration_session($state,$r,"3D LUT write");
+ my $ok=(ref($r) eq "HASH" && ($r->{"status"}||"") eq "ok" && $r->{"upload_verified"}) ? 1 : 0;
+ log_line("fine tune upload ($label): ".($ok ? "verified" : "failed: ".((ref($r) eq "HASH" ? $r->{"message"} : "")||"no response")));
+ die((((ref($r) eq "HASH") ? $r->{"message"} : "")||"The TV did not confirm the 3D LUT")."\n") if(!$ok);
+}
+
+# Tune the saved LUT that the run has just loaded on the TV. Each round
+# corrects the best LUT so far, loads it and measures it again. A round that
+# does not measure better is thrown away, so the TV always ends on the best
+# LUT that was measured, which may be the original.
+sub run_fine_tune {
+ my ($config,$state,$export,$cube_u16,$payload_u16,$cube_size,$payload_size)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
+ my $max_rounds=2;
+ my $good_enough=0.5;
+ my $ft=$state->{"fine_tune"}={ standalone=>json_true(), stage=>"measure", round=>0, max_rounds=>$max_rounds,
+  source=>$config->{"fine_tune_source"}||"", scores=>[] };
+ my $gamma=lc($config->{"target_gamma"}||"");
+ my $lut={ payload=>$payload_u16, payload_size=>$payload_size, cube=>$cube_u16, cube_size=>$cube_size,
+  neutral_span=>($config->{"fine_tune_neutral_guard"} ? 1 : 0),
+  gexp=>(($gamma eq "2.2" || $gamma eq "srgb") ? 2.2 : 2.4) };
+ if($hdr) {
+  my $fit=PGLutFineTune::fit_gamut_matrix($payload_u16,$payload_size);
+  die "This HDR10 LUT is not a matrix LUT, so it cannot be fine tuned. Run a 3D LUT Auto Cal instead.\n" if(!$fit);
+  $lut->{"matrix"}=$fit->{"matrix"};
+  $lut->{"gexp"}=$fit->{"gexp"};
+  log_line(sprintf("fine tune: matrix read back from the saved LUT, gamma %s, fit error %.2f codes",$fit->{"gexp"},$fit->{"rms_codes"}));
+ }
+ my $best={ lut=>$lut, export=>$export, round=>0 };
+ $best->{"measured"}=fine_tune_measure($config,$state,0,"Measuring the saved LUT");
+ my $first=$best->{"measured"}{"score"};
+ $ft->{"before"}=$first;
+ push @{$ft->{"scores"}},{ round=>0, mean=>$first->{"mean"}, max=>$first->{"max"}, kept=>json_true() };
+ my $on_tv=0;
+ my $stopped=0;
+ my $failure="";
+ for my $round (1..$max_rounds) {
+  my $score=$best->{"measured"}{"score"};
+  last if($score->{"mean"} <= $good_enough);
+  my $tried;
+  my $ok=eval {
+   $state->{"phase"}="fine_tune_correct";
+   $state->{"current_name"}="Fine tune: correcting the LUT";
+   $state->{"message"}="Working out correction $round";
+   $ft->{"stage"}="correct"; $ft->{"round"}=$round;
+   write_state($state);
+   blank_display_for_solve($config,$state);
+   my $next=fine_tune_correct($config,$best->{"lut"},$best->{"measured"},$round == 1 ? 1 : 0.7);
+   die "No correction could be worked out from these readings\n" if(!$next);
+   die "cancelled\n" if(cancelled());
+   # File names carry a one-second time stamp; never overwrite the last one.
+   sleep(1.1);
+   my $model={ method=>"finetune", signal_mode=>$config->{"signal_mode"}, target_gamut=>$config->{"target_gamut"},
+    target_gamma=>$config->{"target_gamma"}, signal_gamma=>$config->{"target_gamma"}, neutral_axis_source=>"fine_tune",
+    neutral_neighborhood_identity_enabled=>$config->{"fine_tune_neutral_guard"} ? 1 : 0 };
+   $tried={ lut=>$next, round=>$round, export=>export_lut($next->{"cube"},$next->{"payload"},$model,$config,$cube_size) };
+   $on_tv=$round;
+   fine_tune_upload($config,$state,$tried->{"export"}{"payload_path"},"Loading correction $round on the TV");
+   $tried->{"measured"}=fine_tune_measure($config,$state,$round,"Checking correction $round");
+   1;
+  };
+  my $error=$ok ? "" : ($@||"Fine tune failed");
+  $error=~s/\s+$//;
+  if(!$ok) {
+   fine_tune_discard($tried);
+   die "$error\n" if(lg_calibration_end_retry_forbidden($state));
+   $stopped=1 if($error =~ /^cancelled$/i);
+   $failure=$error if(!$stopped);
+   last;
+  }
+  my $new=$tried->{"measured"}{"score"};
+  my $gain=$score->{"mean"}-$new->{"mean"};
+  my $better=$gain > 0.02 ? 1 : 0;
+  push @{$ft->{"scores"}},{ round=>$round, mean=>$new->{"mean"}, max=>$new->{"max"}, kept=>json_bool($better) };
+  write_state($state);
+  if(!$better) { fine_tune_discard($tried); last; }
+  fine_tune_discard($best) if($best->{"round"});
+  $best=$tried;
+  last if($gain < 0.1*$score->{"mean"});
+ }
+ $LG_3D_HOLD_CANCEL=1 if($stopped);
+ # Put the best measured LUT back when something else is on the TV.
+ if($on_tv != $best->{"round"}) {
+  fine_tune_upload($config,$state,$best->{"export"}{"payload_path"},
+   $best->{"round"} ? "Putting back correction ".$best->{"round"} : "Putting back the original LUT");
+ }
+ blank_display_for_solve($config,$state);
+ my $final=$best->{"measured"}{"score"};
+ $ft->{"after"}=$final;
+ $ft->{"changed"}=json_bool($best->{"round"});
+ $ft->{"kept_round"}=$best->{"round"};
+ $ft->{"stage"}="done";
+ $state->{"export"}=$best->{"export"};
+ my $numbers=sprintf("Average colour error went from %.2f to %.2f dE2000.",$first->{"mean"},$final->{"mean"});
+ my $summary;
+ if($best->{"round"}) {
+  fine_tune_note_export($best->{"export"},$config,$first,$final);
+  $ft->{"result_id"}="3d:$1" if(($best->{"export"}{"payload_path"}||"") =~ m{([^/]+)\.bin$});
+  $summary="$numbers The new LUT is on the TV and saved in Calibration History. The original is still there too.";
+ } elsif($stopped || $failure ne "") {
+  $summary=sprintf("The original LUT is on the TV (%.2f dE2000 on average).",$first->{"mean"});
+ } elsif($first->{"mean"} <= $good_enough) {
+  $summary=sprintf("This LUT already measures %.2f dE2000 on average, so nothing was changed.",$first->{"mean"});
+ } else {
+  $summary=sprintf("No correction measured better than the original (%.2f dE2000 on average), so the original LUT is on the TV.",$first->{"mean"});
+ }
+ $summary="Fine tune stopped early. $summary" if($stopped);
+ $summary="Fine tune stopped early: $failure. $summary" if($failure ne "");
+ $summary=~s/\.\. /. /;
+ $ft->{"stopped"}=json_bool($stopped || $failure ne "");
+ $ft->{"summary"}=$summary;
+ log_line("fine tune: $summary");
+ write_state($state);
+}
+
+# Remove the files of a correction that was not kept.
+sub fine_tune_discard {
+ my ($entry)=@_;
+ return if(ref($entry) ne "HASH" || !$entry->{"round"} || ref($entry->{"export"}) ne "HASH");
+ foreach my $key (qw(cube_path payload_path metadata_path)) {
+  my $path=$entry->{"export"}{$key}||"";
+  unlink($path) if($path =~ m{_finetune_[^/]*\.(?:cube|bin|json)$} && -f $path);
+ }
+}
+
+# Record where a tuned LUT came from and what it gained.
+sub fine_tune_note_export {
+ my ($export,$config,$before,$after)=@_;
+ my $path=$export->{"metadata_path"}||"";
+ my $meta=decode_json_safe(read_file($path),{});
+ return if(ref($meta) ne "HASH" || !keys(%{$meta}));
+ $meta->{"fine_tuned_from"}=$config->{"fine_tune_source"}||"";
+ $meta->{"fine_tune_before"}=sprintf("%.3f",$before->{"mean"})+0;
+ $meta->{"fine_tune_after"}=sprintf("%.3f",$after->{"mean"})+0;
+ write_file($path,$json->encode($meta),0);
+}
+
 sub upload_requested {
  my ($config)=@_;
  return ($config->{"upload"} || ($config->{"output"}||"") eq "upload") ? 1 : 0;
@@ -6104,6 +6424,16 @@ unlink($stop_file);
 # trim, then commit the LUT and the corrected tone map again. It is not a Full
 # Auto Cal run, so the status never carries full_workflow.
 my $shadow_fix_only=(ref($config) eq "HASH" && $config->{"shadow_fix_only"}) ? 1 : 0;
+# Fine tune of a saved 3D LUT (Calibration History). The server put the saved
+# files into the config. The run loads that LUT, measures it and corrects it.
+my $fine_tune_only=(ref($config) eq "HASH" && $config->{"fine_tune_only"} && !$shadow_fix_only) ? 1 : 0;
+if($fine_tune_only) {
+ $config->{"method"}="imported";
+ $config->{"upload"}=json_true();
+ $config->{"output"}="upload";
+ $config->{"post_check"}=json_false();
+ delete $config->{$_} foreach(qw(full_workflow full_workflow_dpg_data hdr20_1d_dpg_data));
+}
 if($shadow_fix_only) {
  $config->{"method"}="imported";
  $config->{"upload"}=json_true();
@@ -6207,8 +6537,8 @@ my $state={
  current_step => 0,
  total_steps => ($retry_upload_only ? 1 : scalar(@steps)),
  profile_patch_count => ($retry_upload_only ? ($prior_state->{"profile_patch_count"}||0) : $profile_patch_count),
- current_name => ($retry_upload_only ? "Retrying LG 3D LUT upload..." : ($shadow_fix_only ? "Preparing Tone Mapping Shadow Fix..." : "Preparing LG 3D LUT Auto Cal...")),
- message => ($retry_upload_only ? "Reusing the exact generated payload; no measurements will be repeated" : ($shadow_fix_only ? "Reloading the saved 3D LUT and tone map" : "Starting")),
+ current_name => ($retry_upload_only ? "Retrying LG 3D LUT upload..." : ($shadow_fix_only ? "Preparing Tone Mapping Shadow Fix..." : ($fine_tune_only ? "Preparing 3D LUT fine tune..." : "Preparing LG 3D LUT Auto Cal..."))),
+ message => ($retry_upload_only ? "Reusing the exact generated payload; no measurements will be repeated" : ($shadow_fix_only ? "Reloading the saved 3D LUT and tone map" : ($fine_tune_only ? "Loading the saved 3D LUT on the TV" : "Starting"))),
  readings => ($retry_upload_only && ref($prior_state->{"readings"}) eq "ARRAY" ? $prior_state->{"readings"} : []),
  steps => ($retry_upload_only && ref($prior_state->{"steps"}) eq "ARRAY" ? $prior_state->{"steps"} : \@steps),
  signal_mode => $config->{"signal_mode"},
@@ -6227,6 +6557,7 @@ if($retry_upload_only) {
  delete $state->{"terminal_commit_verified"};
 }
 delete $state->{automation_processing_epoch}; # A new worker must obtain fresh evidence.
+$state->{"fine_tune"}={ standalone=>json_true(), stage=>"load", round=>0, source=>$config->{"fine_tune_source"}||"" } if($fine_tune_only);
 if($shadow_fix_only) {
  $state->{"shadow_fix_only"}=json_true();
  delete $state->{"hdr20_postcal_shadow"};
@@ -6511,7 +6842,7 @@ eval {
  # A standalone shadow fix reloads a LUT that is already in Calibration
  # History. Point the run at those files and drop the copy just exported, so
  # each run does not add an identical LUT to the list.
- if($shadow_fix_only && ref($export) eq "HASH") {
+ if(($shadow_fix_only || $fine_tune_only) && ref($export) eq "HASH") {
   my ($src_cube,$src_bin)=($config->{"imported_cube_path"}||"",$config->{"imported_payload_path"}||"");
   my ($new_cube,$new_bin)=($export->{"cube_path"}||"",$export->{"payload_path"}||"");
   if($src_cube ne "" && $src_bin ne "" && -f $src_cube && -f $src_bin
@@ -6555,7 +6886,7 @@ eval {
   my $probe=undef;
   # A standalone shadow fix reloads a LUT this TV already took, so the unity
   # round-trip probe (which would blank the LUT first) is skipped for it too.
-  if(($retry_upload_only || $shadow_fix_only) && ($config->{"upload_command"}||"") ne "") {
+  if(($retry_upload_only || $shadow_fix_only || $fine_tune_only) && ($config->{"upload_command"}||"") ne "") {
    $probe={
     status => "ok",
     upload_supported => json_true(),
@@ -6839,7 +7170,7 @@ eval {
  my $commit_error=autocal3d_commit_error($config,$state);
  if($commit_error ne "") {
   my $retry_export=ref($state->{"export"}) eq "HASH" ? $state->{"export"} : {};
-  my $can_retry=(-f ($retry_export->{"cube_path"}||"") && -f ($retry_export->{"payload_path"}||"")) ? 1 : 0;
+  my $can_retry=(!$fine_tune_only && -f ($retry_export->{"cube_path"}||"") && -f ($retry_export->{"payload_path"}||"")) ? 1 : 0;
   $state->{"upload_retry_available"}=json_bool($can_retry);
   $state->{"upload_retry_reason"}=$commit_error;
   $state->{"phase"}="upload_failed";
@@ -6855,6 +7186,8 @@ eval {
   if(ref($model) eq "HASH" && defined($model->{"white_y"}) && ($model->{"white_y"}+0) > 0);
  $config->{"low_light_expected_black_y"}=$model->{"black"}[1]+0
   if(ref($model) eq "HASH" && ref($model->{"black"}) eq "ARRAY" && defined($model->{"black"}[1]) && ($model->{"black"}[1]+0) >= 0);
+
+ run_fine_tune($config,$state,$export,$cube_u16,$payload_u16,$cube_size,$payload_grid) if($fine_tune_only);
 
  if($config->{"post_check"} && !$config->{"fixture_mode"}
    && (!$upload_requested || $state->{"upload_verified"})) {
@@ -7040,6 +7373,10 @@ eval {
    trim_result=>($trim_result->{"status"}||""),
    summary=>$state->{"message"});
  }
+ if($fine_tune_only) {
+  $state->{"current_name"}="3D LUT fine tune complete";
+  $state->{"message"}=$state->{"fine_tune"}{"summary"};
+ }
  $state->{"upload_retry_available"}=json_false();
  $state->{"completed_at"}=int(time()*1000);
  $state->{"elapsed_ms"}=$state->{"completed_at"}-(($state->{"started_at"}||$state->{"completed_at"})+0);
@@ -7080,7 +7417,7 @@ eval {
  $state->{"elapsed_ms"}=$state->{"completed_at"}-(($state->{"started_at"}||$state->{"completed_at"})+0);
  $state->{"elapsed_ms"}=0 if($state->{"elapsed_ms"}<0);
  my $retry_export=ref($state->{"export"}) eq "HASH" ? $state->{"export"} : {};
- my $can_retry=($state->{"status"} eq "error" && $upload_requested
+ my $can_retry=($state->{"status"} eq "error" && $upload_requested && !$fine_tune_only
   && !$state->{"terminal_commit_verified"}
   && -f ($retry_export->{"cube_path"}||"") && -f ($retry_export->{"payload_path"}||"")) ? 1 : 0;
  $state->{"upload_retry_available"}=json_bool($can_retry);

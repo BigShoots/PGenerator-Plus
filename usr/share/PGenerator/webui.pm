@@ -7240,11 +7240,11 @@ sub webui_lg_freeze_calibration_context (@) {
  $config->{tv_input}=$input;
  $config->{preflight_generation_profile}=$profile;
  $config->{generation_profile}=$profile;
- # A Tone Mapping Shadow Fix started on its own has no readiness check to hand
+ # A Tone Mapping Shadow Fix or fine tune started on its own has no readiness check to hand
  # the worker the TV's identity, and the worker resolves the 3D LUT payload
  # size from it. Take it from the same read the profile above came from.
  $config->{preflight_lg_generation}=$live->{lg_generation}
-  if($config->{shadow_fix_only} && ref($config->{lg_generation}) ne 'HASH' && ref($config->{preflight_lg_generation}) ne 'HASH'
+  if(($config->{shadow_fix_only} || $config->{fine_tune_only}) && ref($config->{lg_generation}) ne 'HASH' && ref($config->{preflight_lg_generation}) ne 'HASH'
    && ref($live->{lg_generation}) eq 'HASH' && keys(%{$live->{lg_generation}}));
  return (PGAutomation::encode_json($config),undef);
 }
@@ -7943,6 +7943,56 @@ sub webui_meter_lg_shadow_fix_request (@) {
  return (PGAutomation::encode_json($request),undef);
 }
 
+# Fine tune of a saved 3D LUT (Calibration History). The page sends the entry
+# ID; the files, the colour targets and the cube size come from what was saved
+# with that LUT. Returns (body,undef) or (undef,error-json).
+sub webui_meter_lg_fine_tune_request (@) {
+ my ($body)=@_;
+ my $request=PGAutomation::decode_json($body);
+ my $fail=sub {
+  my ($code,$message)=@_;
+  return (undef,PGAutomation::encode_json({status=>"error",error_code=>$code,message=>$message}));
+ };
+ return $fail->("fine-tune-request-invalid","The fine tune request is invalid") if(ref($request) ne "HASH");
+ return $fail->("fine-tune-request-invalid","Choose a saved 3D LUT to fine tune")
+  if(($request->{"fine_tune_id"}||"") !~ /\A3d:([A-Za-z0-9][A-Za-z0-9._-]*)\z/);
+ my $base=$1;
+ my $stem="$_meter_lg_3d_autocal_luts_dir/$base";
+ my $meta;
+ if(open(my $fh,"<","$stem.json")) { local $/; $meta=PGAutomation::decode_json(scalar(<$fh>)); close($fh); }
+ my $size=-s "$stem.bin";
+ return $fail->("fine-tune-files-missing","The files of this 3D LUT are no longer on the generator")
+  if(ref($meta) ne "HASH" || !-f "$stem.cube" || !$size || ($size != 33**3*6 && $size != 17**3*6));
+ my $signal=lc($meta->{"signal_mode"}||"");
+ return $fail->("fine-tune-signal-unsupported","Only SDR and HDR10 3D LUTs can be fine tuned") if($signal !~ /\A(?:sdr|hdr10)\z/);
+ my $live=lc($request->{"signal_mode"}||$request->{"requested_signal_mode"}||"");
+ return $fail->("fine-tune-signal-mismatch","This LUT is for ".($signal eq "hdr10" ? "HDR10" : "SDR").". Switch the generator to that signal first.")
+  if($live ne $signal);
+ my $mode=$meta->{"picture_mode"}||"";
+ return $fail->("fine-tune-picture-mode-mismatch","This LUT was made for picture mode $mode. Select that picture mode on the TV first.")
+  if($mode eq "" || lc($request->{"picture_mode"}||"") ne lc($mode));
+ # A LUT only fits the panel it was measured on.
+ my ($made_for,$connected)=map { my $v=uc($_||""); $v=~s/[^A-Z0-9]//g; $v } ($meta->{"display_model"},$request->{"display_model"});
+ return $fail->("fine-tune-display-mismatch","This LUT was made on a different TV (".$meta->{"display_model"}.").")
+  if($made_for ne "" && $connected ne "" && $made_for ne $connected);
+ delete $request->{$_} foreach(qw(full_workflow full_autocal_run_id full_autocal_phase full_workflow_dpg_data
+  full_workflow_peak_luminance shadow_fix_only peak_luminance lattice_patches solve_matrix_only solve_only));
+ $request->{"fine_tune_only"}=JSON::PP::true;
+ $request->{"fine_tune_source"}="3d:$base";
+ $request->{"fine_tune_neutral_guard"}=$meta->{"neutral_neighborhood_identity_enabled"} ? JSON::PP::true : JSON::PP::false;
+ $request->{"method"}="imported";
+ $request->{"signal_mode"}=$signal;
+ $request->{"target_gamut"}=$meta->{"target_gamut"} if(($meta->{"target_gamut"}||"") ne "");
+ $request->{"target_gamma"}=$meta->{"target_gamma"} if(($meta->{"target_gamma"}||"") ne "");
+ $request->{"solve_cube_size"}=$meta->{"cube_lut_size"}+0 if(($meta->{"cube_lut_size"}||0) =~ /\A(?:17|33|65)\z/);
+ $request->{"imported_cube_path"}="$stem.cube";
+ $request->{"imported_payload_path"}="$stem.bin";
+ $request->{"lg_autocal_hdr20_postcal_shadow_enable"}=0;
+ $request->{"upload"}=JSON::PP::true;
+ $request->{"post_check"}=JSON::PP::false;
+ return (PGAutomation::encode_json($request),undef);
+}
+
 sub webui_meter_lg_3d_autocal_start (@) {
  my ($body)=@_;
  my $automation_guard=&lg_automation_guard_json($body);
@@ -7973,6 +8023,11 @@ sub webui_meter_lg_3d_autocal_start (@) {
   my ($shadow_body,$shadow_error)=&webui_meter_lg_shadow_fix_request($body);
   return $shadow_error if(defined($shadow_error));
   $body=$shadow_body;
+ }
+ elsif($body =~ /"fine_tune_only"\s*:\s*(?:true|1)\b/) {
+  my ($tune_body,$tune_error)=&webui_meter_lg_fine_tune_request($body);
+  return $tune_error if(defined($tune_error));
+  $body=$tune_body;
  }
  my ($scoped_body,$scope_error)=&webui_lg_freeze_calibration_context($body);
  return PGAutomation::encode_json({status=>'error',message=>$scope_error}) if($scope_error);
