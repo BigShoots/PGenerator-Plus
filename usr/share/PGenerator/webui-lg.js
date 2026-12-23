@@ -2587,7 +2587,7 @@ async function lgCalHistoryFineTune(id){
   return;
  }
  const greys='The greyscale is not changed. It has to be the one this LUT was made with, so restore the matching 1D LUT first if you have calibrated this mode again since.';
- if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+greys+'\n\nIt usually takes 5 to 10 minutes. Put the meter on the screen first.')) return;
+ if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+greys+'\n\nIt usually takes 10 to 15 minutes. Put the meter on the screen first.')) return;
  lgCalHistoryBusy=true;
  lgLutFineTuneItem=item;
  lgLutFineTuneHidden=false;
@@ -2630,8 +2630,8 @@ function lgLutFineTuneSteps(status){
  }
  if(state==='error'||state==='cancelled'){
   const active=steps.find(s=>s.state==='active')||steps[4];
-  active.state='error';
-  active.detail=String((status&&status.message)||'Fine tune failed');
+  active.state=state==='cancelled'?'skipped':'error';
+  active.detail=state==='cancelled'?'Stopped. The original LUT is on the TV.':String((status&&status.message)||'Fine tune failed');
  }
  return steps;
 }
@@ -2661,7 +2661,7 @@ function lgLutFineTuneRender(status){
    return '<tr style="text-align:right;font-variant-numeric:tabular-nums'+(kept?';font-weight:700;color:var(--text)':';color:var(--text2)')+'"><td style="text-align:left;padding:4px 0">'+(Number(s.round)?'Correction '+Number(s.round):'Original')+(kept?' (on the TV)':'')+'</td><td>'+Number(s.mean).toFixed(2)+'</td><td>'+Number(s.max).toFixed(2)+'</td></tr>';
   }).join('')+'</tbody></table>':'';
  document.getElementById('lgLutFineTuneNote').textContent=running
-  ? (lgLutFineTuneStopping?'Stopping. The best LUT measured so far is being put back on the TV.':'Keep the meter on the screen.')
+  ? (lgLutFineTuneStopping?'Stopping. The best LUT measured so far is being put back on the TV.':'Keep the meter on the screen.'+(f.white?' Colours are aimed at the white this LUT was made for (x '+Number(f.white.target_x).toFixed(4)+', y '+Number(f.white.target_y).toFixed(4)+').':''))
   : (status&&status.status==='complete'?String(f.summary||''):'');
  const stop=document.getElementById('lgLutFineTuneStopBtn');
  stop.style.display=running?'':'none';
@@ -2698,6 +2698,7 @@ function lgLutFineTuneFinish(status,announce){
   lgLutFineTuneHidden=false;
   lgLutFineTuneRender(status);
   if(status.status==='complete') toast(f.changed?'3D LUT fine tuned':'Fine tune finished, original LUT kept');
+  else if(status.status==='cancelled') toast('Fine tune stopped, original LUT kept');
   else toast(status.message||'Fine tune failed','err');
  }
  lgLutFineTuneStopping=false;

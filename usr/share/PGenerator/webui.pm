@@ -7985,6 +7985,8 @@ sub webui_meter_lg_fine_tune_request (@) {
  $request->{"target_gamut"}=$meta->{"target_gamut"} if(($meta->{"target_gamut"}||"") ne "");
  $request->{"target_gamma"}=$meta->{"target_gamma"} if(($meta->{"target_gamma"}||"") ne "");
  $request->{"solve_cube_size"}=$meta->{"cube_lut_size"}+0 if(($meta->{"cube_lut_size"}||0) =~ /\A(?:17|33|65)\z/);
+ $request->{"fine_tune_white"}=[ map { $_+0 } @{$meta->{"target_white"}} ]
+  if(ref($meta->{"target_white"}) eq "ARRAY" && @{$meta->{"target_white"}} == 2);
  $request->{"imported_cube_path"}="$stem.cube";
  $request->{"imported_payload_path"}="$stem.bin";
  $request->{"lg_autocal_hdr20_postcal_shadow_enable"}=0;
