@@ -4364,7 +4364,7 @@ sub run_fine_tune {
    die "cancelled\n" if(cancelled());
    # File names carry a one-second time stamp; never overwrite the last one.
    sleep(1.1);
-   my $model={ method=>"finetune", signal_mode=>$config->{"signal_mode"}, target_gamut=>$config->{"target_gamut"},
+   my $model={ method=>"finetune", signal_mode=>$config->{"signal_mode"}, target_gamut=>$hdr ? "bt2020" : $config->{"target_gamut"},
     target_gamma=>$config->{"target_gamma"}, signal_gamma=>$config->{"target_gamma"}, neutral_axis_source=>"fine_tune",
     neutral_neighborhood_identity_enabled=>$config->{"fine_tune_neutral_guard"} ? 1 : 0 };
    $tried={ lut=>$next, round=>$round, export=>export_lut($next->{"cube"},$next->{"payload"},$model,$config,$cube_size) };
