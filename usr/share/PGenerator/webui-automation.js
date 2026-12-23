@@ -1862,6 +1862,7 @@ function pgAutomationRenderLiveRun(run,execution){
  const actions=pgAutomationEl('RunActions'),active_run=!!run&&(PG_AUTOMATION_ACTIVE_STATUSES.includes(status)||!!run.cleanup_required);
  if(actions)actions.style.display=active_run?'':'none';
  const pending=pgAutomationEl('EditPendingButton');if(pending)pending.disabled=!active_run||!!run?.preflight_only||!!run?.cleanup_required;
+ pgAutomationSyncLiveCharts(run);
  const live=pgAutomationEl('Live');
  // The run carries the verdict; the check list is in the saved preflight
  // status the same poll delivers for this run.
@@ -2919,6 +2920,110 @@ function pgAutomationDrainReports(){
   const section=host?[...host.querySelectorAll('details.auto-section')].find(el=>el.dataset.sectionKey===pending.key):null;
   if(section&&section.open)pgAutomationRenderSectionCharts(pending.view,section);
  });
+ if(pgAutomation.liveCharts?.waiting)pgAutomationRenderLiveCharts();
+}
+// Live charts: RGB balance and Delta E for the job in progress, under the
+// progress on every tab. They read the same job detail as the other views and
+// draw through the same report builder.
+function pgAutomationLiveChartEntry(data){
+ const item=data?.item||{},scored=/^(?:grey|greyscale-21|colors-30|saturations-24)$/;
+ const usable=s=>s&&scored.test(s.key||'')&&(s.snapshot?.readings||[]).length;
+ const pick=(source,isLive)=>{
+  const phase={pre:'Before',post:'After'}[source.phase]||'';
+  const name=source.key==='grey'?'1D LUT':[phase,pgAutomationSeriesLabel(source.key)].filter(Boolean).join(' · ');
+  return {key:'strip:'+source.phase+':'+source.key,name,title:name,phase:source.phase,isLive,greyscale:pgAutomationGraphGroup(source.key)==='greyscale',snapshot:pgAutomationGraphSnapshot(source,item)};
+ };
+ if(usable(data?.live))return pick(data.live,true);
+ // Between measuring stages the newest finished readings stay up.
+ const newest=s=>Math.max(0,...s.snapshot.readings.map(r=>Number(r?.timestamp)||0)),rank={pre:0,calibration:1,post:2};
+ const saved=(data?.snapshots||[]).filter(usable).sort((a,b)=>(newest(b)-newest(a))||((rank[b.phase]||0)-(rank[a.phase]||0)));
+ return saved.length?pick(saved[0],false):null;
+}
+function pgAutomationLiveChartsHidden(box){
+ if(!box.open||pgAutomationEl('Editor')?.open||!pgAutomationOnScreen(box))return true;
+ const at=box.getBoundingClientRect();
+ return at.bottom<-200||at.top>(window.innerHeight||0)+200;
+}
+function pgAutomationSyncLiveCharts(run){
+ const box=pgAutomationEl('LiveCharts');if(!box||typeof box.getBoundingClientRect!=='function')return;
+ const shown=!!run&&run.active_item!=null&&!run.preflight_only&&run.active_stage!=='queue-preflight'&&PG_AUTOMATION_ACTIVE_STATUSES.includes(run.status);
+ if(!shown){if(box.style.display!=='none')box.style.display='none';pgAutomation.liveCharts=null;return;}
+ const key=run.id+':'+Number(run.active_item);
+ let state=pgAutomation.liveCharts;
+ if(!state||state.key!==key){
+  state=pgAutomation.liveCharts={key,runId:run.id,index:Number(run.active_item),lastFetch:0,data:null,signature:''};
+  if(!box.dataset.ready){
+   box.dataset.ready='1';box.open=pgAutomationFoldOpen('live-charts',true);
+   box.addEventListener('toggle',()=>{pgAutomationSetFold('live-charts',box.open);if(box.open)pgAutomationSyncLiveCharts(pgAutomation.current?.run);});
+   // A paused batch is polled every 30 s; opening the page or scrolling here
+   // should not wait that long for the charts.
+   if(typeof IntersectionObserver==='function')new IntersectionObserver(seen=>{if(seen.some(entry=>entry.isIntersecting))pgAutomationSyncLiveCharts(pgAutomation.current?.run);}).observe(box);
+  }
+  box.style.display='';
+  pgAutomationEl('LiveChartsTitle').textContent='Live charts';pgAutomationEl('LiveChartsFigure').textContent='';pgAutomationEl('LiveChartsNote').textContent='';
+  pgAutomationEl('LiveChartsBody').innerHTML='<p class="auto-muted">Charts appear with this job’s first readings.</p>';
+ }
+ pgAutomationLiveChartsHeading();
+ if(pgAutomationLiveChartsHidden(box))return;
+ const measuring=run.status==='running'&&['pre-readings-done','greyscale-done','post-readings-done'].includes(run.active_stage);
+ const moved=state.stage!==run.active_stage;
+ if(state.loading||Date.now()-state.lastFetch<(measuring||moved?PG_AUTOMATION_JOB_REFRESH_MS:30000)){if(state.stale)pgAutomationRenderLiveCharts();return;}
+ state.loading=true;state.lastFetch=Date.now();
+ pgAutomationLoadJob(state.runId,state.index).then(data=>{
+  if(pgAutomation.liveCharts!==state||data?.status!=='ok')return;
+  // A shared reply can predate a stage change; the next poll then asks again.
+  state.data=data;state.stage=data.active_stage;return pgAutomationRenderLiveCharts();
+ }).catch(()=>{}).finally(()=>{state.loading=false;});
+}
+function pgAutomationLiveChartsHeading(){
+ const state=pgAutomation.liveCharts,run=pgAutomation.current?.run;if(!state?.entry||!run)return;
+ const live=state.entry.isLive&&state.entry.stage===run.active_stage&&run.status==='running';
+ const title=state.entry.name+(live?': measuring':['paused','interrupted'].includes(run.status)?': '+run.status:': last measured');
+ const el=pgAutomationEl('LiveChartsTitle');if(el.textContent!==title)el.textContent=title;
+ pgAutomationEl('LiveCharts').classList.toggle('auto-live-charts-on',live);
+ const note=!live&&run.status==='running'&&run.active_stage==='volume-done'?'Profile patches have no target to score against, so the finished readings stay here until the after readings start.':'';
+ const noteEl=pgAutomationEl('LiveChartsNote');if(noteEl.textContent!==note)noteEl.textContent=note;
+}
+async function pgAutomationRenderLiveCharts(){
+ const state=pgAutomation.liveCharts,box=pgAutomationEl('LiveCharts');
+ if(!state?.data||!box)return;
+ state.waiting=false;
+ const found=pgAutomationLiveChartEntry(state.data);if(!found)return;
+ const entry={...found,stage:state.data.active_stage};
+ if(pgAutomationLiveChartsHidden(box)){state.stale=true;return;}
+ state.stale=false;
+ const body=pgAutomationEl('LiveChartsBody'),width=body.clientWidth||0,keys=entry.greyscale?['rgb-balance','delta-e']:['color-delta-e'];
+ const each=entry.greyscale&&width>=900?Math.floor((width-14)/2):width;
+ const signature=JSON.stringify([entry.key,entry.snapshot,each,window.devicePixelRatio||1,document.documentElement.dataset.theme||'']);
+ if(signature===state.signature){state.entry=entry;pgAutomationLiveChartsHeading();return;}
+ if(typeof meterFullAutoCalBuildSnapshotReportSections!=='function')return;
+ if(pgAutomation.reportBusy){state.waiting=true;return;}
+ let html='';
+ try{
+  pgAutomation.reportBusy=true;
+  // The off-screen card's own padding takes about 20 px of what it is given.
+  html=await pgAutomationDrawOffscreen(entry,Math.max(PG_AUTOMATION_NARROW_CHART,each)+20,null,'pg-automation-strip-render');
+ }catch(e){return;}
+ finally{pgAutomation.reportBusy=false;pgAutomationDrainReports();}
+ if(pgAutomation.liveCharts!==state)return;
+ const template=document.createElement('template');template.innerHTML=html;
+ const figures=keys.map(key=>template.content.querySelector('[data-chart-key="'+key+'"]')).filter(Boolean).map(card=>{
+  const source=card.querySelector('img');if(!source)return null;
+  const name=String(card.querySelector('.report-chart-name')?.textContent||''),value=String(card.querySelector('.report-chart-figure')?.textContent||'');
+  const figure=document.createElement('figure');figure.innerHTML='<figcaption><span>'+pgAutomationEscape(name)+'</span><span class="auto-muted">'+pgAutomationEscape(value)+'</span></figcaption>';
+  const img=document.createElement('img');img.alt=[entry.name,name,value].filter(Boolean).join(', ');img.src=source.src;figure.append(img);
+  return figure;
+ }).filter(Boolean);
+ // A stage whose only readings are reference patches has nothing to draw yet.
+ if(!figures.length)return;
+ // Swap decoded images in one step, so a refresh never blinks.
+ await Promise.all(figures.map(figure=>figure.querySelector('img').decode().catch(()=>{})));
+ if(pgAutomation.liveCharts!==state)return;
+ const section=template.content.querySelector('.report-section'),parts=section?pgAutomationReportSectionParts(section):{count:'',stats:[]};
+ const average=parts.stats.find(stat=>/^Average (ΔE|Delta)/i.test(stat.label)&&stat.value&&stat.value!=='--');
+ body.replaceChildren(...figures);body.dataset.columns=String(figures.length>1&&width>=900?2:1);
+ pgAutomationEl('LiveChartsFigure').textContent=[average?average.label+' '+average.value:'',parts.count?parts.count+' readings':''].filter(Boolean).join(' · ');
+ state.signature=signature;state.entry=entry;pgAutomationLiveChartsHeading();
 }
 // The caller holds pgAutomation.reportBusy: there is one set of calibration
 // canvases, so only one report can be drawn at a time.
@@ -2994,12 +3099,14 @@ if(typeof window!=='undefined')window.addEventListener('resize',event=>{
    const target=pgAutomationJobTarget(view);
    if(target&&target.getBoundingClientRect().width>0)pgAutomationRenderJobGraphs(view,state);
   });
+  if(pgAutomation.liveCharts?.data)pgAutomationRenderLiveCharts();
  },200);
 });
 if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
  // Chart images carry the colours they were drawn in.
  document.addEventListener('pgen:themechange',()=>{
   Object.entries(pgAutomation.jobViews||{}).forEach(([view,state])=>pgAutomationRenderJobGraphs(view,state));
+  if(pgAutomation.liveCharts?.data)pgAutomationRenderLiveCharts();
  });
  // Job details are not read for a hidden page; catch up when it is shown.
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pgAutomation.loaded)pgAutomationPollLive();});
