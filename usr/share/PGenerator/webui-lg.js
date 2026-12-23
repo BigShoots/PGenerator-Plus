@@ -2477,15 +2477,17 @@ function lgRenderCalHistoryInto(el){
    const de=(it.de!=null&&isFinite(it.de))?' · best dE '+Number(it.de).toFixed(3):'';
    const note=it.note?('<small style="color:var(--orange)">'+String(it.note).replace(/</g,'&lt;')+'</small>'):'';
    const canUp=it.reuploadable!==0;
+   const tuned=(it.type==='3d'&&it.fine_tuned_from)?('<small>Fine tuned'+((isFinite(it.fine_tune_before)&&isFinite(it.fine_tune_after))?': average colour error '+Number(it.fine_tune_before).toFixed(2)+' to '+Number(it.fine_tune_after).toFixed(2)+' \u0394E2000':'')+'</small>'):'';
    html+='<div class="lg-cal-hist-item" data-id="'+String(it.id||'').replace(/"/g,'&quot;')+'">'
     +'<div class="lg-cal-hist-meta"><strong>'+lgCalHistoryTypeLabel(it.type)+'</strong> '
     +String(it.label||it.id||'').replace(/</g,'&lt;')
     +'<small>'+lgCalHistoryFormatTime(it.mtime)
     +(it.signal_mode?(' · '+it.signal_mode):'')
     +(it.picture_mode?(' · '+it.picture_mode):'')
-    +de+'</small>'+lgCalHistorySourceHtml(it)+note+'</div>'
+    +de+'</small>'+tuned+lgCalHistorySourceHtml(it)+note+'</div>'
     +'<div class="lg-cal-hist-actions">'
     +(canUp?('<button type="button" class="btn btn-sm btn-primary" onclick="lgCalHistoryReupload(\''+String(it.id).replace(/'/g,"\\'")+'\')">Reupload</button>'):'')
+    +((it.type==='3d'&&it.fine_tunable)?('<button type="button" class="btn btn-sm btn-secondary" title="Measure colours through this LUT and correct what is still off" onclick="lgCalHistoryFineTune(\''+String(it.id).replace(/'/g,"\\'")+'\')">Fine tune</button>'):'')
     +((it.download||it.type==='1d'||(it.type==='3d'&&it.has_cube))?('<button type="button" class="btn btn-sm btn-secondary" onclick="lgCalHistoryDownload(\''+String(it.id).replace(/'/g,"\\'")+'\')">Download</button>'):'')
     +'</div></div>';
   });
@@ -2553,6 +2555,153 @@ async function lgCalHistoryReupload(id){
   if(typeof lgEndCommand==='function') lgEndCommand();
   try{ if(typeof loadLgStatus==='function') loadLgStatus(true); }catch(e){}
  }
+}
+
+// --- Fine tune of a saved 3D LUT ---
+// The generator loads the LUT, measures colours through it, corrects it and
+// measures again. It keeps the best LUT it measured, so the original stays on
+// the TV when no correction is better.
+let lgLutFineTuneItem=null;
+let lgLutFineTuneHidden=false;
+let lgLutFineTuneStopping=false;
+
+function lgLutFineTuneActive(status){
+ const f=status&&status.fine_tune;
+ return !!(f&&typeof f==='object'&&f.standalone);
+}
+
+async function lgCalHistoryFineTune(id){
+ if(lgCalHistoryBusy) return;
+ const item=lgCalHistoryCache.find(x=>x&&x.id===id);
+ if(!item){ toast('History item not found','err'); return; }
+ if(typeof meterBlockAutoCalForSimulation==='function'&&meterBlockAutoCalForSimulation()) return;
+ const signal=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
+ if(signal!==String(item.signal_mode||'').toLowerCase()){
+  toast('This LUT is for '+(item.signal_mode==='hdr10'?'HDR10':'SDR')+'. Switch the generator to that signal first.','err');
+  return;
+ }
+ const canonical=v=>String((typeof lgPictureModeCanonicalValue==='function'&&lgPictureModeCanonicalValue(v))||v||'').toLowerCase();
+ const live=(typeof meterLgPictureModeValue==='function')?meterLgPictureModeValue():'';
+ if(canonical(live)!==canonical(item.picture_mode)){
+  toast('This LUT was made for picture mode '+item.picture_mode+'. Select that picture mode on the TV first.','err');
+  return;
+ }
+ const greys='The greyscale is not changed. It has to be the one this LUT was made with, so restore the matching 1D LUT first if you have calibrated this mode again since.';
+ if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?12:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+greys+'\n\nIt usually takes 5 to 10 minutes. Put the meter on the screen first.')) return;
+ lgCalHistoryBusy=true;
+ lgLutFineTuneItem=item;
+ lgLutFineTuneHidden=false;
+ lgLutFineTuneStopping=false;
+ try{
+  const started=await meterStartLg3dAutoCal({method:'imported',fineTuneId:id,fineTunePictureMode:item.picture_mode,skipConfirm:true});
+  if(started){ lgCloseCalHistoryModal(); }
+ }catch(e){ toast('The fine tune did not start','err'); }
+ finally{ lgCalHistoryBusy=false; }
+}
+
+function lgLutFineTuneSteps(status){
+ const f=(status&&status.fine_tune)||{};
+ const state=String((status&&status.status)||'');
+ const phase=String((status&&status.phase)||'');
+ const scores=Array.isArray(f.scores)?f.scores:[];
+ const first=scores.find(s=>Number(s.round)===0);
+ const rounds=scores.filter(s=>Number(s.round)>0);
+ const stage=String(f.stage||'load');
+ const round=Number(f.round)||0;
+ const progress=(f.total&&f.current)?(f.current+' of '+f.total+(f.patch?': '+f.patch:'')):'';
+ const steps=[
+  {label:'Load the saved LUT on the TV',state:'pending',detail:''},
+  {label:'Measure colours through it',state:'pending',detail:''},
+  {label:'Correct the LUT and load the new one',state:'pending',detail:''},
+  {label:'Measure the new LUT',state:'pending',detail:''},
+  {label:'Keep the best measured LUT',state:'pending',detail:''}
+ ];
+ const at=stage==='load'?0:stage==='measure'?1:(stage==='correct'||stage==='upload')?2:stage==='check'?3:5;
+ steps.forEach((s,i)=>{ if(i<at) s.state='done'; });
+ if(at<5) steps[at].state='active';
+ if(first) steps[1].detail='Average error '+Number(first.mean).toFixed(2)+' \u0394E2000, highest '+Number(first.max).toFixed(2);
+ else if(at===1) steps[1].detail=progress;
+ if(at===2) steps[2].detail='Correction '+round+(stage==='upload'?': loading on the TV':'');
+ if(at===3) steps[3].detail='Correction '+round+', '+progress;
+ if(at===5){
+  if(!rounds.length) steps.slice(2,4).forEach(s=>{ s.state='skipped'; });
+  if(rounds.length) steps[3].detail=rounds.length===1?'1 correction measured':rounds.length+' corrections measured';
+  steps[4].detail=f.changed?'Correction '+f.kept_round+' is on the TV':'The original LUT is on the TV';
+ }
+ if(state==='error'||state==='cancelled'){
+  const active=steps.find(s=>s.state==='active')||steps[4];
+  active.state='error';
+  active.detail=String((status&&status.message)||'Fine tune failed');
+ }
+ return steps;
+}
+
+function lgLutFineTuneRender(status){
+ const modal=document.getElementById('lgLutFineTuneModal');
+ if(!modal) return;
+ const f=(status&&status.fine_tune)||{};
+ const running=String((status&&status.status)||'')==='running';
+ if(!lgLutFineTuneHidden&&modal.style.display!=='flex'){
+  if(typeof meterEnsureModalOnBody==='function') meterEnsureModalOnBody(modal);
+  modal.style.display='flex';
+  if(typeof uiSyncBodyScrollLock==='function') uiSyncBodyScrollLock();
+ }
+ const item=lgLutFineTuneItem||lgCalHistoryCache.find(x=>x&&x.id===f.source)||{};
+ document.getElementById('lgLutFineTuneName').textContent=item.label||String(f.source||'').replace(/^3d:/,'');
+ const colors={pending:'var(--text2)',active:'var(--warning)',done:'var(--success)',error:'var(--danger)',skipped:'var(--text2)'};
+ const markers={pending:'\u25cb',active:'\u25cf',done:'\u2713',error:'\u2715',skipped:'\u2013'};
+ document.getElementById('lgLutFineTuneSteps').innerHTML=lgLutFineTuneSteps(status).map(s=>'<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--border);font-size:.84rem">'
+  +'<span style="color:'+colors[s.state]+';width:14px;flex:none;text-align:center">'+markers[s.state]+'</span>'
+  +'<div style="min-width:0"><div style="color:'+(s.state==='pending'||s.state==='skipped'?'var(--text2)':'var(--text)')+';font-weight:'+(s.state==='active'?'700':'400')+'">'+lgEscapeHtml(s.label)+'</div>'
+  +(s.detail?'<div style="font-size:.76rem;color:var(--text2);margin-top:2px;overflow-wrap:anywhere">'+lgEscapeHtml(s.detail)+'</div>':'')+'</div></div>').join('');
+ const scores=Array.isArray(f.scores)?f.scores:[];
+ document.getElementById('lgLutFineTuneScores').innerHTML=scores.length?'<table style="width:100%;border-collapse:collapse;font-size:.8rem"><thead><tr style="color:var(--text2);text-align:right"><th style="text-align:left;font-weight:400;padding:4px 0">Colour error (\u0394E2000)</th><th style="font-weight:400">Average</th><th style="font-weight:400">Highest</th></tr></thead><tbody>'
+  +scores.map(s=>{
+   const kept=Number(s.round)===Number(f.kept_round)&&f.stage==='done';
+   return '<tr style="text-align:right;font-variant-numeric:tabular-nums'+(kept?';font-weight:700;color:var(--text)':';color:var(--text2)')+'"><td style="text-align:left;padding:4px 0">'+(Number(s.round)?'Correction '+Number(s.round):'Original')+(kept?' (on the TV)':'')+'</td><td>'+Number(s.mean).toFixed(2)+'</td><td>'+Number(s.max).toFixed(2)+'</td></tr>';
+  }).join('')+'</tbody></table>':'';
+ document.getElementById('lgLutFineTuneNote').textContent=running
+  ? (lgLutFineTuneStopping?'Stopping. The best LUT measured so far is being put back on the TV.':'Keep the meter on the screen.')
+  : (status&&status.status==='complete'?String(f.summary||''):'');
+ const stop=document.getElementById('lgLutFineTuneStopBtn');
+ stop.style.display=running?'':'none';
+ stop.disabled=lgLutFineTuneStopping;
+ document.getElementById('lgLutFineTuneHideBtn').textContent=running?'Hide':'Close';
+}
+
+function lgLutFineTuneHide(){
+ lgLutFineTuneHidden=true;
+ const modal=document.getElementById('lgLutFineTuneModal');
+ if(modal) modal.style.display='none';
+ if(typeof uiSyncBodyScrollLock==='function') uiSyncBodyScrollLock();
+}
+
+// A graceful stop: the worker finishes any LUT write and puts the best
+// measured LUT back before it ends.
+async function lgLutFineTuneStop(){
+ if(lgLutFineTuneStopping) return;
+ lgLutFineTuneStopping=true;
+ const stop=document.getElementById('lgLutFineTuneStopBtn');
+ if(stop) stop.disabled=true;
+ const r=await fetchJSON('/api/meter/lg-3d-autocal/stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({automation_graceful:true}),_timeoutMs:15000});
+ if(!r||r.status!=='ok'){
+  lgLutFineTuneStopping=false;
+  if(stop) stop.disabled=false;
+  toast((r&&r.message)||'Could not stop the fine tune','err');
+ }
+}
+
+// The run ended. announce is false when this page was not following it.
+function lgLutFineTuneFinish(status,announce){
+ const f=(status&&status.fine_tune)||{};
+ if(announce){
+  lgLutFineTuneHidden=false;
+  lgLutFineTuneRender(status);
+  if(status.status==='complete') toast(f.changed?'3D LUT fine tuned':'Fine tune finished, original LUT kept');
+  else toast(status.message||'Fine tune failed','err');
+ }
+ lgLutFineTuneStopping=false;
+ try{ lgRefreshCalHistory(); }catch(e){}
 }
 
 async function lgCalHistoryDownload(id){

@@ -3721,7 +3721,8 @@ sub _lg_cal_hist_fingerprint {
  eval { require Time::HiRes; 1 };
  my $md5=Digest::MD5->new;
  # 2: 1D archive items carry source_run (24 Sep 2026).
- $md5->add("calibration-history-list:2\n");
+ # 3: 3D items say whether they can be fine tuned, and what that gained.
+ $md5->add("calibration-history-list:3\n");
  my $add=sub {
   my ($path)=@_;
   my @st=eval { Time::HiRes::stat($path) };
@@ -3933,6 +3934,10 @@ sub _lg_cal_hist_list_uncached (@) {
     display_model => $display_model,
     mtime => $mtime+0,
     has_cube => (-f "$_lg_cal_hist_luts/$base.cube") ? 1 : 0,
+    fine_tunable => (-f "$_lg_cal_hist_luts/$base.cube" && $pm ne "" && $sm =~ /^(?:sdr|hdr10)$/) ? 1 : 0,
+    fine_tuned_from => $meta->{"fine_tuned_from"} || "",
+    fine_tune_before => $meta->{"fine_tune_before"},
+    fine_tune_after => $meta->{"fine_tune_after"},
     download => (-f "$_lg_cal_hist_luts/$base.cube") ? "/api/3d-lut/cube?file=${base}.cube" : "",
     source => "luts",
    };
@@ -3996,14 +4001,15 @@ sub _lg_cal_hist_list_uncached (@) {
  my @json;
  foreach my $it (@items) {
   my @pairs;
-  for my $k (qw(id type label run_id base picture_mode signal_mode display_model method download note source)) {
+  for my $k (qw(id type label run_id base picture_mode signal_mode display_model method download note source fine_tuned_from)) {
    next unless(defined($it->{$k}) && $it->{$k} ne "");
    push @pairs,"\"$k\":\""._lg_cal_hist_json_escape($it->{$k})."\"";
   }
-  for my $k (qw(mtime de has_cube reuploadable)) {
+  for my $k (qw(mtime de has_cube reuploadable fine_tunable fine_tune_before fine_tune_after)) {
    next unless(defined($it->{$k}));
    my $v=$it->{$k};
-   if($k eq "de") { push @pairs,"\"de\":".sprintf("%.4f",$v+0); }
+   if($k =~ /^fine_tune_/) { push @pairs,"\"$k\":".sprintf("%.3f",$v+0); }
+   elsif($k eq "de") { push @pairs,"\"de\":".sprintf("%.4f",$v+0); }
    else { push @pairs,"\"$k\":".(int($v+0)); }
   }
   push @json,"{".join(",",@pairs)."}";

@@ -1737,7 +1737,7 @@ const uiBlockingOverlayIds=[
  'meterBuild3dLutMeasureModal','lutSolveDoneModal','meterLg3dStartModal',
  'meterLg3dSelectSeriesModal','meterLatticeGenModal','meterCcssCreateModal',
  'customCcssEditorModal','meterSpectroSetupModal','meterReportOverlay',
- 'lgDisplayControlModal','lgApplyAllInputsModal'
+ 'lgDisplayControlModal','lgApplyAllInputsModal','lgLutFineTuneModal'
 ];
 let uiLockedScrollTop=0;
 
