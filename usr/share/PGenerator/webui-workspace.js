@@ -5014,6 +5014,14 @@ function meterAutoCalRenderResults(status){
   if(!showNote||applyAllNote.style.display==='none') meterAutoCalClearApplyAllStatus();
   applyAllNote.style.display=showNote?'':'none';
  }
+ // A 3D LUT run on its own: offer the LUT file here.
+ const lutRow=document.getElementById('meterAutoCalResultsLutRow');
+ const cubeFile=(status&&status.autocal3d&&!status.full_autocal&&status.export&&String(status.export.cube_path||'').split('/').pop())||'';
+ if(lutRow){
+  const known=/^[A-Za-z0-9._-]+\.cube$/.test(cubeFile);
+  lutRow.style.display=known?'flex':'none';
+  if(known) meterLutSolveDoneName=cubeFile;
+ }
  if(!summary&&!worst) return;
  if(status&&status.full_autocal){
   const lut=status.lut3d||{};
@@ -5032,7 +5040,8 @@ function meterAutoCalRenderResults(status){
   if(summary) summary.textContent=doneText+uploadText+greyText+reportText;
   const post=lut.post_check_summary||{};
   const postText=(post.mean_delta_e_2000!=null&&post.max_delta_e_2000!=null)?('3D LUT post-check mean ΔE2000 '+Number(post.mean_delta_e_2000).toFixed(2)+', max '+Number(post.max_delta_e_2000).toFixed(2)+'.'):'';
-  if(worst) worst.textContent=postText||(status.message||'');
+  const tuned=(lut.fine_tune&&lut.fine_tune.summary)||'';
+  if(worst) worst.textContent=(tuned?'3D LUT fine tune: '+tuned+' ':'')+(postText||(tuned?'':(status.message||'')));
   return;
  }
  if(status&&status.autocal3d){
@@ -5042,8 +5051,9 @@ function meterAutoCalRenderResults(status){
   const method=String(status.method||'ramp').toUpperCase();
   const uploadText=status.upload_verified?' Uploaded and verified.':(status.upload_supported===false?' Upload unavailable; export kept.':'');
   const deText=(post.mean_delta_e_2000!=null&&post.max_delta_e_2000!=null)?(' Post-check mean ΔE2000 '+Number(post.mean_delta_e_2000).toFixed(2)+', max '+Number(post.max_delta_e_2000).toFixed(2)+'.'):'';
-  if(summary) summary.textContent=method+' 3D LUT AutoCal complete.'+uploadText;
-  if(worst) worst.textContent=deText||(probe.message||upload.message||status.message||'');
+  const tuned=(status.fine_tune&&status.fine_tune.summary)||'';
+  if(summary) summary.textContent=method+(tuned?' + Fine tune':'')+' 3D LUT AutoCal complete.'+uploadText;
+  if(worst) worst.textContent=tuned||deText||(probe.message||upload.message||status.message||'');
   return;
  }
 	 const rows=meterAutoCalSummaryRows(status);
@@ -12520,38 +12530,10 @@ async function meterPollLg3dAutoCal(options){
 	    meterClearDisplayPattern();
 	    meterAutoCalSetOverlay(true,{...r,autocal3d:true,phase:'complete'});
     toast('LG 3D LUT AutoCal complete');
-    // The server worker already solved + wrote the cube on disk; surface it in
-    // LUT Tools and open the download / 3D-view prompt so the standalone run
-    // produces the same build + save flow as the lattice "Build 3D LUT" path.
-    // Without this the standalone only showed the completion overlay (no way to
-    // retrieve the cube, and the LUT list never refreshed). Progress spinner
-    // hands off to the solved modal inside meterLutSolveDonePrompt.
-    setTimeout(function(){
-     try{
-      fetchJSON('/api/3d-lut/luts',{_quiet:true,_timeoutMs:5000}).then(function(resp){
-       const luts=(resp&&Array.isArray(resp.luts))?resp.luts:[];
-       if(!luts.length){
-        try{ meterLutSolveProgressHide(); }catch(_e){}
-        return;
-       }
-       const newest=luts.slice().sort(function(a,b){return Number(b&&b.mtime||0)-Number(a&&a.mtime||0);})[0];
-       if(!newest||!newest.name){
-        try{ meterLutSolveProgressHide(); }catch(_e){}
-        return;
-       }
-       try{ meterLoadSolvedLutList(); }catch(_e){}
-       try{
-        const sz=meterNormalizeSolveCubeSize(
-         (r&&(r.cube_lut_size!=null?r.cube_lut_size:r.solve_cube_size)),
-         17
-        );
-        meterLutSolveDonePrompt(newest.name,'standalone 3D LUT AutoCal',{cube_lut_size:sz,solve_cube_size:sz});
-       }catch(_e){
-        try{ meterLutSolveProgressHide(); }catch(__e){}
-       }
-      }).catch(function(){ try{ meterLutSolveProgressHide(); }catch(_e){} });
-     }catch(_e){ try{ meterLutSolveProgressHide(); }catch(__e){} }
-    },400);
+    // The Auto Cal complete window is the only one a run opens. It offers the
+    // LUT file itself; LUT Tools only needs its list refreshed.
+    try{ meterLutSolveProgressHide(); }catch(_e){}
+    try{ meterLoadSolvedLutList(); }catch(_e){}
    }else if(r.status==='error'){
     meterClearDisplayPattern();
     try{ meterLutSolveProgressHide(); }catch(_e){}
