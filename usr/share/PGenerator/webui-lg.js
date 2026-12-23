@@ -2559,7 +2559,7 @@ async function lgCalHistoryReupload(id){
 
 // --- Fine tune of a saved 3D LUT ---
 function lgLutFineTuneTip(item){
- const n=item&&item.signal_mode==='hdr10'?48:18;
+ const n=item&&item.signal_mode==='hdr10'?48:36;
  return 'Measure '+n+' colours through this LUT and correct what is still off.';
 }
 // The generator loads the LUT, measures colours through it, corrects it and
@@ -2595,7 +2595,7 @@ async function lgCalHistoryFineTune(id){
  }
  const modeCheck=live?'':'This TV does not report its picture mode. Check that it is in '+modeLabel+' before you continue.\n\n';
  const greys='The greyscale is not changed. It has to be the one this LUT was made with, so restore the matching 1D LUT first if you have calibrated this mode again since.';
- if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?48:18)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+modeCheck+greys+'\n\nIt usually takes '+(signal==='hdr10'?'15 to 25':'5 to 15')+' minutes. Put the meter on the screen first.')) return;
+ if(!window.confirm('Fine tune this 3D LUT?\n\nIt loads the LUT on the TV, measures '+(signal==='hdr10'?48:36)+' colours through it, corrects what is still off and measures again. The new LUT is only kept if it measures better. The original stays in Calibration History.\n\n'+modeCheck+greys+'\n\nIt usually takes '+(signal==='hdr10'?'15 to 25':'5 to 20')+' minutes. Put the meter on the screen first.')) return;
  lgCalHistoryBusy=true;
  lgLutFineTuneItem=item;
  lgLutFineTuneHidden=false;
