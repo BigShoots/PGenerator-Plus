@@ -5078,6 +5078,86 @@ sub lg_dv_calman_reset_workflow (@) {
 # let the greyscale stage upload its own identity DPG inside a held CAL_START;
 # that did not clear a prior HDR cycle's BT2020 3x3 matrix / 3D LUT, so the
 # SDR DPG deltas were applied through the BT.2020 chain and the autocal spun.
+# Return the calibration slots of a picture mode to the TV's own factory data.
+# Write option 1 saves the data that is sent, so a flat LUT stays in the slot
+# and the TV keeps using it. Option 2 with no data removes what is stored,
+# which otherwise takes a factory reset of the whole TV. Must be called with
+# calibration mode open. A refusal is recorded and never stops the caller.
+sub lg_factory_clear_slots (@) {
+ my ($session,$cal_mode,$signal_mode,$timeout)=@_;
+ $signal_mode=lc($signal_mode||"sdr");
+ my @items=(
+  ["1D_2_2_EN","unsigned integer16"],
+  ["1D_0_45_EN","unsigned integer16"],
+  ["BT709_3BY3_GAMUT_DATA","float"],
+  ["BT2020_3BY3_GAMUT_DATA","float"],
+  ["BT709_3D_LUT_DATA","unsigned integer16"],
+  ["BT2020_3D_LUT_DATA","unsigned integer16"],
+  ["1D_DPG_DATA","unsigned integer16"],
+ );
+ push(@items,["1D_TONEMAP_PARAM","unsigned integer16"]) if($signal_mode eq "hdr10");
+ my @steps=();
+ foreach my $item (@items) {
+  my ($command,$type)=@{$item};
+  my $response=&lg_calibration_request($session,"factory_clear_".lc($command),$command,&lg_force_pic_mode_payload({ values => [], data_type => $type, data_opt => 2 }),2,$cal_mode,$timeout);
+  my ($failed,$message)=&response_is_app_failure_or_missing($response);
+  push(@steps,{ command => $command, failed => &json_bool($failed), message => $message||"" });
+  last if(ref($response) ne "HASH" || ($response->{"type"}||"") eq "close");
+ }
+ my @refused=map { $_->{"command"} } grep { $_->{"failed"} } @steps;
+ my $complete=(@steps == @items && !@refused) ? 1 : 0;
+ &diag_log_append("factory_clear",{ picture_mode => $cal_mode, signal_mode => $signal_mode, complete => &json_bool($complete), refused => \@refused, sent => scalar(@steps) });
+ return { complete => &json_bool($complete), refused => \@refused, steps => \@steps };
+}
+
+# Factory calibration reset on its own: the picture mode is left with the
+# TV's factory colour data instead of flat LUTs.
+sub lg_factory_calibration_reset_workflow (@) {
+ my ($ip,$client_key,$connect_timeout,$picture_mode,$signal_mode)=@_;
+ return &json_error("Connect / Pair the LG TV before resetting calibration data",{ ip => $ip }) if($client_key eq "");
+ $signal_mode=lc($signal_mode||"sdr");
+ $signal_mode="hdr10" if($signal_mode eq "hdr" || $signal_mode eq "hlg");
+ my $auth=&lg_authenticated_session($ip,$client_key,$connect_timeout,$DEFAULT_PAIR_TIMEOUT,0);
+ return $auth if(($auth->{"status"}||"") ne "ok");
+ my $session=$auth->{"session"};
+ my $generation=&lg_generation_info($auth->{"system_info"},$auth->{"software_info"},$auth->{"hello_info"});
+ my $profile_error=&lg_calibration_profile_guard($session,$ip,$generation,"one_d_lut");
+ return $profile_error if($profile_error);
+ my ($active_picture_mode,$cal_mode)=&lg_3d_lut_resolve_mode($session,$ip,$picture_mode,$generation,$connect_timeout + 2,$signal_mode);
+ my $mode_signal=($cal_mode =~ /^dolby_/) ? "dv" : ($cal_mode =~ /^hdr_/) ? "hdr10" : "sdr";
+ if($cal_mode eq "" || $mode_signal ne $signal_mode) {
+  &websocket_close($session);
+  return &json_error("The picture mode does not match the current signal. Nothing was reset.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, signal_mode => $signal_mode });
+ }
+ my $cal_payload=&lg_force_pic_mode_payload($signal_mode eq "sdr" ? { values => [0,0,0,0,0,0,0,0,0], data_type => "float" } : &lg_hdr_calman_float_payload());
+ my $start=&lg_calibration_request($session,"factory_clear_cal_start","CAL_START",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+ if(!&lg_calibration_start_confirmed($start)) {
+  my ($start_failed,$start_message)=&response_is_app_failure($start);
+  &lg_calibration_start_cleanup_if_safe($session,"factory_clear_cal_end_after_start",$start,0,$cal_payload,1,$cal_mode,$connect_timeout + 4);
+  &websocket_close($session);
+  return &json_error($start_message||"The LG TV did not open calibration mode. Nothing was reset.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode });
+ }
+ &lg_log_stored_luts($session,"factory_reset","before",$cal_mode);
+ my $clear=&lg_factory_clear_slots($session,$cal_mode,$signal_mode,$connect_timeout + 6);
+ my $end=&lg_calibration_request($session,"factory_clear_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+ my ($end_failed,$end_message)=&response_is_app_failure_or_unacknowledged($end);
+ &lg_log_stored_luts($session,"factory_reset","after",$cal_mode);
+ &websocket_close($session);
+ my %info=(
+  ip => $ip,
+  active_picture_mode => $active_picture_mode,
+  calibration_picture_mode => $cal_mode,
+  signal_mode => $signal_mode,
+  factory_clear => $clear,
+  calibration_session_unconfirmed => &json_bool($end_failed),
+  lg_generation => $generation,
+ );
+ return &json_error($end_message||"The LG TV did not confirm the end of calibration mode after the factory calibration reset.",\%info) if($end_failed);
+ return &json_error("The LG TV refused part of the factory calibration reset: ".join(", ",@{$clear->{"refused"}}).".",\%info) if(!$clear->{"complete"});
+ &lg_ddc_clear_state($ip,$active_picture_mode);
+ return &json_ok({ %info, factory_calibration_reset => &json_true(), message => "Calibration data removed. The picture mode is back on the TV's factory colour data." });
+}
+
 sub lg_sdr_calman_reset_workflow (@) {
  my ($ip,$client_key,$connect_timeout,$picture_mode,$tv_input)=@_;
  return &json_error("Connect / Pair the LG TV before resetting SDR calibration data",{ ip => $ip }) if($client_key eq "");
@@ -9340,6 +9420,8 @@ sub main (@) {
 	  $result=&lg_hdr_calman_reset_workflow($ip,$client_key,$connect_timeout,$picture_mode,$tv_input,$last_written_picture_mode);
 	 } elsif($action eq "dv_calman_reset") {
 	  $result=&lg_dv_calman_reset_workflow($ip,$client_key,$connect_timeout,$picture_mode,$tv_input,$last_written_picture_mode);
+	 } elsif($action eq "factory_calibration_reset") {
+	  $result=&lg_factory_calibration_reset_workflow($ip,$client_key,$connect_timeout,$picture_mode,$signal_mode);
 	 } elsif($action eq "sdr_calman_reset") {
 	  $result=&lg_sdr_calman_reset_workflow($ip,$client_key,$connect_timeout,$picture_mode,$tv_input);
 	 } elsif($action eq "hdr_tone_map_upload") {

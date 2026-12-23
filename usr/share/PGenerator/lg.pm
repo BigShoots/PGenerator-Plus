@@ -3493,6 +3493,50 @@ sub webui_lg_sdr_calman_reset (@) {
  return &lg_encode_json($result);
 }
 
+sub webui_lg_factory_calibration_reset (@) {
+ # Clears the calibration slots of one picture mode back to the TV's factory
+ # data, instead of storing flat LUTs as the other calibration resets do.
+ my $body=shift;
+ my $payload=&lg_decode_json($body);
+ my $clients=&lg_load_clients();
+ ($clients,my $pin_state)=&lg_reconcile_pin_pairing($clients);
+	 if(ref($pin_state) eq "HASH" && ($pin_state->{"status"}||"") eq "pending") {
+	  return &lg_encode_json({ status => "error", message => "Complete LG PIN pairing before resetting calibration data.", needs_repair => &lg_json_true() });
+	 }
+	 return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Connect the LG TV before resetting calibration data." }) if(&lg_clients_disconnected($clients));
+	 my $ip=&lg_target_ip($payload,$clients);
+ return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Connect the LG TV before resetting calibration data." }) if($ip eq "");
+ my $client=&lg_primary_client($clients);
+ my $client_key=$client->{"client_key"}||$client->{"client-key"}||"";
+ return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Connect the LG TV before resetting calibration data." }) if($client_key eq "");
+ my $picture_mode=$payload->{"picture_mode"}||$clients->{"calibration_picture_mode"}||"";
+ my $signal_mode=lc($payload->{"signal_mode"}||"sdr");
+ # Confirmed on SDR picture modes only so far.
+ return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Removing calibration data is available for SDR picture modes only. Switch the output to SDR first." }) if($signal_mode ne "sdr");
+ my $stale_cleanup=&lg_clear_stale_calibration_mode_for_reset($clients,$ip,$client_key,$picture_mode,$signal_mode);
+ return &lg_encode_json($stale_cleanup) if(ref($stale_cleanup) eq "HASH" && ($stale_cleanup->{"status"}||"") ne "ok");
+ my $result=&lg_helper_run({
+  action => "factory_calibration_reset",
+  expected_tv_input => $payload->{"expected_tv_input"}||"",
+  expected_profile_hash => $payload->{"expected_profile_hash"}||"",
+  tv_input => $payload->{"tv_input"}||"",
+  ip => $ip,
+  client_key => $client_key,
+  picture_mode => $picture_mode,
+  signal_mode => $signal_mode,
+  helper_timeout => int($payload->{"helper_timeout"}||0),
+  connect_timeout => 5,
+ });
+ $result->{"stale_calibration_mode_cleanup"}=$stale_cleanup if(ref($result) eq "HASH" && ref($stale_cleanup) eq "HASH");
+ &lg_record_calibration_mode_result($clients,$result,0,$picture_mode);
+ &lg_update_connect_metadata($result,$clients->{"manual_ip"} || $ip) if(($result->{"status"}||"") eq "ok");
+ if(&lg_picture_needs_repair($result)) {
+  $result->{"message"}="The saved LG client key does not have calibration permission. Use Display -> Pair With PIN once, enter the TV PIN, then try the reset again.";
+  $result->{"repair_hint"}="Use Display -> Pair With PIN once, then submit the PIN shown on the TV.";
+ }
+ return &lg_encode_json($result);
+}
+
 
 # --- Calibration history: final uploaded 1D DPGs, 3D LUTs, DV configs ---
 my $_lg_cal_hist_runs="/var/lib/PGenerator/lg/autocal-runs";
@@ -4258,6 +4302,9 @@ sub webui_lg_api (@) {
  }
  if($path eq "/api/lg/dv-calman-reset" && $method eq "POST") {
   return &webui_lg_dv_calman_reset($body);
+ }
+ if($path eq "/api/lg/factory-calibration-reset" && $method eq "POST") {
+  return &webui_lg_factory_calibration_reset($body);
  }
  if($path eq "/api/lg/sdr-calman-reset" && $method eq "POST") {
   return &webui_lg_sdr_calman_reset($body);

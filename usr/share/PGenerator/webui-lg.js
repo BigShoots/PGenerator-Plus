@@ -1272,6 +1272,8 @@ function lgDisplayControlRender(){
  const modeActionsDisabled=lgDisplayControlPending||lgVerification.busy||!lgDisplayControlConnected()||lgPictureModePending||lgCalibrationModePending||lgApplyAllInputsPending;
  if(resetBtn) resetBtn.disabled=modeActionsDisabled;
  if(applyAllBtn) applyAllBtn.disabled=modeActionsDisabled;
+ const removeCalBtn=document.getElementById('lgRemoveCalibrationBtn');
+ if(removeCalBtn) removeCalBtn.disabled=modeActionsDisabled||lgSignalModeKey()!=='sdr';
  lgVerificationRender();
  if(!grid) return;
  const connected=lgDisplayControlConnected();
@@ -2297,6 +2299,32 @@ async function lgResetPictureMode(){
  }finally{
   lgEndCommand(commandHandle);
   lgSetPictureResetButtonsDisabled(false);
+  await loadLgStatus(true);
+  lgDisplayControlRender();
+ }
+}
+
+// The TV's own picture reset keeps stored LUTs and only stops using them. This
+// deletes them, so the mode is back on the factory colour data.
+async function lgRemoveCalibration(){
+ if(!lgStatusConnected(window.lgStatusState||{})){toast('Connect the LG TV first',true);return;}
+ if(lgSignalModeKey()!=='sdr'){toast('Switch the output to SDR first. This works on SDR picture modes only.',true);return;}
+ const mode=lgSelectedPictureModeValue()||lgPictureModeCanonicalValue(lgPictureModeValue)||'';
+ if(!mode){toast('Select the LG picture mode first.',true);return;}
+ const label=lgPictureModeLabel(mode);
+ if(!confirm('Remove the calibration stored in '+label+'?\n\nThis deletes the 1D and 3D LUTs in this SDR picture mode and returns it to the TV\'s factory colour data. Brightness, contrast and other menu settings stay as they are. It cannot be undone; run Auto Cal again to calibrate this mode.')) return;
+ const button=document.getElementById('lgRemoveCalibrationBtn');
+ if(button) button.disabled=true;
+ const commandHandle=lgBeginCommand('Removing LG calibration');
+ try{
+  const r=await fetchJSON('/api/lg/factory-calibration-reset',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({picture_mode:mode,signal_mode:'sdr'}),_timeoutMs:120000});
+  const ok=!!(r&&r.status==='ok');
+  toast(ok?'Calibration removed. '+label+' is back on the TV\'s factory colour data.':((r&&(r.repair_hint||r.message))||'Unable to remove the calibration'),!ok);
+ }catch(e){
+  toast((e&&e.message)||'Unable to remove the calibration',true);
+ }finally{
+  lgEndCommand(commandHandle);
   await loadLgStatus(true);
   lgDisplayControlRender();
  }
