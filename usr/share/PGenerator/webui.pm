@@ -17861,6 +17861,28 @@ sub webui_automation_reconnect_for_readiness (@) {
  return {status=>"error",error_code=>"tv-reconnect-failed",message=>"The LG TV is paired, but reconnecting failed: $reason. Turn the TV on and check its network connection, then retry Run queue. If the saved key was rejected, reconnect or pair it in LG Display."};
 }
 
+# Whether a pixel clock (kHz) can carry a video format over HDMI 2.0 (600 MHz
+# TMDS). 4:2:2 is a fixed 36-bit container at the plain pixel clock; RGB and
+# 4:4:4 grow with bit depth, so 4K60 fits 8-bit only. A format that does not
+# fit makes the renderer fail and leaves the screen black.
+sub webui_video_format_fits (@) {
+ my ($clock,$color_format,$bpc)=@_;
+ return 1 if(!$clock || $clock!~/^\d+$/);
+ my $factor=(($color_format // "0") eq "2") ? 1 : (($bpc || 8)/8);
+ return ($clock*$factor <= 600000) ? 1 : 0;
+}
+
+# The resolution PGenerator is set to send, for the bandwidth check:
+# (label, pixel clock in kHz), or an empty list when it cannot be read.
+sub webui_output_mode_clock (@) {
+ my $idx=$pgenerator_conf{"mode_idx"} // "";
+ return () if($idx!~/^\d+$/);
+ my $mt=`timeout 3 $modetest -c 2>/dev/null`;
+ return ("$1 at ".int($2+0.5)." Hz",$3)
+  if($mt=~/^\s*#$idx\s+(\S+)\s+([\d.]+)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)\s+/m);
+ return ();
+}
+
 sub webui_automation_readiness_data (@) {
  my ($payload)=@_;
  $payload={} if(ref($payload) ne "HASH");
@@ -17897,10 +17919,13 @@ sub webui_automation_readiness_data (@) {
  $check->($meter_detected && !$meter_simulated,"meter-detected",$meter_simulated ? "The simulated meter cannot run calibration" : $meter_detected ? "Meter detected" : "Connect a physical meter before starting automation");
  my $guided_busy=(&webui_meter_series_alive() || &webui_meter_lg_autocal_running() || &webui_meter_lg_3d_autocal_running() || &webui_meter_lg_dv_profile_running()) ? 1 : 0;
  my $session_alive=&webui_meter_session_alive() ? 1 : 0;
+ # The meter process stays open for up to 15 minutes after a manual reading.
+ # Idle, it is reused; only a reading in progress is a conflict.
+ my $session_reading=$session_alive && &webui_display_owner() eq "meter reading" ? 1 : 0;
  my $execution=&webui_automation_read_execution();
  my $owns_session=ref($execution) eq "HASH" && ($payload->{automation_token}||"") ne ""
   && ($payload->{automation_token}||"") eq ($execution->{token}||"");
- my $busy=$guided_busy || ($session_alive && !$owns_session) ? 1 : 0;
+ my $busy=$guided_busy || ($session_reading && !$owns_session) ? 1 : 0;
  $busy=1 if(ref($execution) eq 'HASH' && &webui_automation_active_status($execution->{status}) && !$owns_session);
  my $meter_message=$busy ? "Stop the active meter operation before starting automation" : ($session_alive ? "Meter session is reusable" : "Meter is idle");
  $check->(!$busy,"meter-idle",$meter_message);
@@ -17951,6 +17976,7 @@ sub webui_automation_readiness_data (@) {
   }
  }
  my @prepared;
+ my ($output_label,$output_clock)=@$items ? &webui_output_mode_clock() : ();
  for(my $index=0;$index<@$items;$index++) {
   my $item=&webui_automation_normalize_item($items->[$index]);
   $progress->($index,($job_checks?"Checking TV settings for ":"Validating queue configuration for ").$item->{name});
@@ -17958,6 +17984,12 @@ sub webui_automation_readiness_data (@) {
   my $signal=$item->{signal_format};
   my $mode_ok=&webui_automation_mode_signal_ok($signal,$item->{picture_mode});
   $check->($mode_ok,"item-$index-mode","Picture mode $item->{picture_mode} matches $signal",$index);
+  if($output_clock) {
+   my $fits=&webui_video_format_fits($output_clock,$item->{color_format},$item->{max_bpc});
+   my $format=($item->{max_bpc}||8)."-bit ".({0=>"RGB",1=>"YCbCr 4:4:4",2=>"YCbCr 4:2:2"}->{$item->{color_format}//"0"}||"video");
+   $check->($fits,"item-$index-bandwidth",$fits ? "$format fits $output_label"
+    : "$format does not fit $output_label over HDMI. Set Resolution to 1920x1080 at 60 Hz, or use YCbCr 4:2:2 or 8-bit for this job",$index);
+  }
   my $stage_count=grep { $item->{stages}{$_} } qw(pre_readings calibration post_readings);
   $check->(!($signal eq "hlg" && $item->{stages}{calibration}),"item-$index-calibration-format","LG AutoCal supports SDR, HDR10 and Dolby Vision; HLG items support readings only",$index);
   $check->($stage_count>0,"item-$index-stages","At least one stage is enabled",$index);
