@@ -4294,7 +4294,7 @@ sub fine_tune_upload {
  },240);
  preserve_unconfirmed_lg_calibration_session($state,$r,"3D LUT write");
  my $ok=(ref($r) eq "HASH" && ($r->{"status"}||"") eq "ok" && $r->{"upload_verified"}) ? 1 : 0;
- log_line("fine tune upload ($label): ".($ok ? "verified" : "failed: ".((ref($r) eq "HASH" ? $r->{"message"} : "")||"no response")));
+ log_line("fine tune upload ($label): ".($ok ? ($r->{"readback_unavailable"} ? "written, this set cannot read it back" : "verified") : "failed: ".((ref($r) eq "HASH" ? $r->{"message"} : "")||"no response")));
  die((((ref($r) eq "HASH") ? $r->{"message"} : "")||"The TV did not confirm the 3D LUT")."\n") if(!$ok);
 }
 
@@ -6936,6 +6936,17 @@ eval {
     get_command => $unity_reset->{"get_command"}||"",
     message => "3D LUT upload path verified by the pre-profile unity reset.",
     reset_to_unity => json_true(),
+   };
+  } elsif($fine_tune_only || lc($config->{"method"}||"") eq "imported") {
+   # A finished LUT needs no unity round trip first. The upload finds the
+   # command and checks the write itself, and it also covers the sets that
+   # cannot read a LUT back, where the probe can never succeed.
+   $probe={
+    status => "ok",
+    upload_supported => json_true(),
+    upload_command => "",
+    get_command => "",
+    message => "The upload checks its own write.",
    };
   } else {
    $state->{"phase"}="upload_probe";
