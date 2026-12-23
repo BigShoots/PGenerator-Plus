@@ -9164,7 +9164,7 @@ async function meterStartFullAutoCal(){
  // added for DV AutoCal.
  const dvSignal=(String(getVal('signal_mode')||'').toLowerCase()==='dv');
  // HDR10 profiles with the five matrix readings; the wizard offers the 3D LUT
- // builder (hybrid or matrix) instead of the SDR profiling methods.
+ // builder (matrix, or matrix + fine tune) instead of the SDR profiling methods.
  const hdrMatrixOnly=(signalMode==='hdr10');
  // Display type / meter profile first: the pre-cal report readings below
  // are taken with it.
@@ -9190,7 +9190,7 @@ async function meterStartFullAutoCal(){
 		 let profilingSource=(accepted&&typeof accepted==='object'&&accepted.profileSource)
 		  ?String(accepted.profileSource)
 		  :((profilingMethod==='matrix')?'matrix':(profilingMethod==='skeleton')?'skeleton':'hybrid3');
-		 const hdrLutBuilder=hdrMatrixOnly?((accepted&&accepted.hdrLutBuilder)==='matrix'?'matrix':'hybrid'):undefined;
+		 const hdrLutBuilder=hdrMatrixOnly?((accepted&&accepted.hdrLutBuilder)==='matrix'?'matrix':'finetune'):undefined;
 		 if(hdrMatrixOnly){
 		  profilingMethod='matrix';
 		  profilingSource='matrix';
@@ -11457,7 +11457,7 @@ function meterShadowFixRender(status){
 function meterLg3dAutoCalSummary(status){
  if(!status) return '';
  const bits=[];
- if(status.method) bits.push(status.hdr_lut_builder==='hybrid'?'HYBRID':String(status.method).toUpperCase());
+ if(status.method) bits.push(String(status.method).toUpperCase()+(status.fine_tune_after?' + FINE TUNE':''));
  // After the LUT upload an HDR run can spend many minutes in the Tone Mapping
  // Shadow Fix. With "upload verified" as the last words of the label that
  // read as a stalled upload, so name the stage and show what it is doing.
@@ -11563,13 +11563,13 @@ function meterLg3dHdrMatrixOnly(){
  }catch(e){ return false; }
 }
 
-// HDR10 3D LUT builder. Both start from the five matrix readings; "hybrid"
+// HDR10 3D LUT builder. Both start from the five matrix readings; "finetune"
 // then measures colours through that LUT and corrects it.
 function meterHdrLutBuilderPref(){
- try{ return localStorage.getItem('meterHdrLutBuilder')==='matrix'?'matrix':'hybrid'; }catch(e){ return 'hybrid'; }
+ try{ return localStorage.getItem('meterHdrLutBuilder')==='matrix'?'matrix':'finetune'; }catch(e){ return 'finetune'; }
 }
 function meterHdrLutBuilderSave(value){
- const v=value==='matrix'?'matrix':'hybrid';
+ const v=value==='matrix'?'matrix':'finetune';
  try{ localStorage.setItem('meterHdrLutBuilder',v); }catch(e){}
  return v;
 }
@@ -11720,17 +11720,17 @@ function meterLg3dModalProfileSourceChanged(){
  }
  const hdrBuilderRow=document.getElementById('meterLg3dModalHdrBuilderRow');
  const hdrBuilder=document.getElementById('meterLg3dModalHdrBuilder');
- const hdrHybrid=meterLg3dHdrMatrixOnly()&&src==='matrix'&&!!hdrBuilder&&hdrBuilder.value!=='matrix';
+ const hdrFineTune=meterLg3dHdrMatrixOnly()&&src==='matrix'&&!!hdrBuilder&&hdrBuilder.value!=='matrix';
  if(hdrBuilderRow) hdrBuilderRow.style.display=(meterLg3dHdrMatrixOnly()&&src==='matrix')?'':'none';
  const explain=document.getElementById('meterLg3dModalExplain');
- if(explain) explain.textContent=hdrHybrid
-  ?'Hybrid. Starts from the matrix LUT (white, red, green, blue and black), uploads it and measures 42 colours through it on the TV: six hues at three brightness levels. It then corrects each part of the LUT, up to twice, and measures again. The matrix LUT stays if no correction measures better. Greys are not changed. Adds 10 to 20 minutes.'
+ if(explain) explain.textContent=hdrFineTune
+  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 42 colours through it on the TV: six hues at three brightness levels. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 15 to 25 minutes.'
   :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrHybrid?', then 44 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 44 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;
@@ -12774,8 +12774,8 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // Imported upload: the .cube saved on the generator; the worker resamples
   // it to the 33-point payload and skips profiling entirely.
   imported_cube_path:(method==='imported'&&!savedLutRun)?importedCubePath:undefined,
-  // HDR10 only: how the LUT is made from the matrix readings.
-  hdr_lut_builder:(signalMode==='hdr10'&&method==='matrix'&&!savedLutRun)?((options&&options.hdrLutBuilder)==='hybrid'?'hybrid':'matrix'):undefined,
+  // Measure the new LUT on the TV and correct it as the last step.
+  fine_tune_after:(method!=='imported'&&!savedLutRun)?!!((signalMode==='hdr10')?(options&&options.hdrLutBuilder)==='finetune':(options&&options.fineTuneAfter)):undefined,
   shadow_fix_only:shadowFixOnly?true:undefined,
   fine_tune_only:fineTuneId?true:undefined,
   fine_tune_id:fineTuneId||undefined,

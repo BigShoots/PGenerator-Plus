@@ -131,10 +131,9 @@ sub describe_and_exit {
   payload_channel_order => "RGB values per node",
   cube_axis_order => "R fastest, G middle, B slowest (standard .cube)",
   signal_modes => ["sdr","hdr10"],
-  # HDR10 profiles with the five matrix readings; hdr_lut_builder decides
-  # what is made from them. Imported is upload-only.
+  # HDR10 profiles with the five matrix readings; fine_tune_after corrects
+  # the LUT made from them. Imported is upload-only.
   hdr10_methods => ["matrix","imported"],
-  hdr10_lut_builders => ["matrix","hybrid"],
   target_gamuts => ["bt709","p3d65","p3dci","bt2020"],
   target_gammas => ["bt1886","2.2","2.4","srgb","st2084"],
   ramp_levels => [ramp_levels()],
@@ -4273,14 +4272,14 @@ sub fine_tune_correct {
  if($lut->{"hdr"}) {
   my $container=rgb_to_xyz_matrix_for_gamut("bt2020");
   my $p3=matrix3_inverse(rgb_to_xyz_matrix_for_gamut("p3d65")) or return undef;
-  my $corr=PGLutFineTune::hdr_correction($measured->{"rows"},matrix3_multiply($p3,$container),$gain) or return undef;
+  my $corr=PGLutFineTune::hdr_correction($measured->{"rows"},matrix3_multiply($p3,$container),$gain,$measured->{"white"}) or return undef;
   my @y=map { $_*$measured->{"scale"} } @{$container->[1]};
   my @fixed=($corr,$gexp,$config->{"fine_tune_white_y"},\@y,$span);
   return { %{$lut},
    payload=>PGLutFineTune::apply_hdr_correction($lut->{"payload"},$n,"r_fastest",@fixed),
    cube=>PGLutFineTune::apply_hdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",@fixed) };
  }
- my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain) or return undef;
+ my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain,$measured->{"white"}) or return undef;
  my $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
  my $gamma=$config->{"target_gamma"}||"bt1886";
  my $context=autocal3d_target_context_for($gamma,"sdr");
@@ -4329,7 +4328,7 @@ sub run_fine_tune {
  my $max_rounds=2;
  my $good_enough=0.5;
  my $standalone=$config->{"fine_tune_only"} ? 1 : 0;
- my $original=$standalone ? "original LUT" : "matrix LUT";
+ my $original=$standalone ? "original LUT" : "first LUT";
  my $ft=$state->{"fine_tune"}={ standalone=>json_bool($standalone), stage=>"measure", round=>0, max_rounds=>$max_rounds,
   source=>$config->{"fine_tune_source"}||"", scores=>[] };
  my $gamma=lc($config->{"target_gamma"}||"");
@@ -4338,14 +4337,18 @@ sub run_fine_tune {
   gexp=>(($gamma eq "2.2" || $gamma eq "srgb") ? 2.2 : 2.4) };
  if($hdr) { $lut->{"hdr"}=1; $lut->{"gexp"}=2.2; }
  my $best={ lut=>$lut, export=>$export, round=>0 };
- $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the matrix LUT");
+ $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the first LUT");
  my $first=$best->{"measured"}{"score"};
  $ft->{"before"}=$first;
  push @{$ft->{"scores"}},{ round=>0, mean=>$first->{"mean"}, max=>$first->{"max"}, kept=>json_true() };
  my $on_tv=0;
  my $stopped=0;
  my $failure="";
- for my $round (1..$max_rounds) {
+ # The highest error must not go up either. A correction that improves the
+ # average but makes the worst colour worse is thrown away and tried once more
+ # with the colours that got worse left as they were.
+ my $held=0;
+ for(my $round=1;$round<=$max_rounds;$round++) {
   my $score=$best->{"measured"}{"score"};
   last if($score->{"mean"} <= $good_enough);
   my $tried;
@@ -4356,7 +4359,7 @@ sub run_fine_tune {
    $ft->{"stage"}="correct"; $ft->{"round"}=$round;
    write_state($state);
    blank_display_for_solve($config,$state);
-   my $next=fine_tune_correct($config,$best->{"lut"},$best->{"measured"},$round == 1 ? 1 : 0.7);
+   my $next=fine_tune_correct($config,$best->{"lut"},$best->{"measured"},($round == 1 || $held) ? 1 : 0.7);
    die "No correction could be worked out from these readings\n" if(!$next);
    die "cancelled\n" if(cancelled());
    # File names carry a one-second time stamp; never overwrite the last one.
@@ -4381,10 +4384,26 @@ sub run_fine_tune {
   }
   my $new=$tried->{"measured"}{"score"};
   my $gain=$score->{"mean"}-$new->{"mean"};
-  my $better=$gain > 0.02 ? 1 : 0;
-  push @{$ft->{"scores"}},{ round=>$round, mean=>$new->{"mean"}, max=>$new->{"max"}, kept=>json_bool($better) };
+  # Two reads of the same colour differ by a few hundredths.
+  my $higher=$new->{"max"} > $score->{"max"}+0.05 ? 1 : 0;
+  my $better=($gain > 0.02 && !$higher) ? 1 : 0;
+  push @{$ft->{"scores"}},{ round=>$round, mean=>$new->{"mean"}, max=>$new->{"max"}, kept=>json_bool($better),
+   ($higher ? (higher_max=>json_true()) : ()) };
   write_state($state);
-  if(!$better) { fine_tune_discard($tried); last; }
+  if(!$better) {
+   fine_tune_discard($tried);
+   last if($held || $gain <= 0.02);
+   my %was=map { $_->{"name"} => $_->{"delta_e_2000"} } @{$best->{"measured"}{"rows"}};
+   my %now=map { $_->{"name"} => $_->{"delta_e_2000"} } @{$tried->{"measured"}{"rows"}};
+   my @worse=grep { defined($now{$_}) && $now{$_} > $was{$_}+0.1 } sort keys %was;
+   last if(!@worse);
+   log_line(sprintf("fine tune: the highest error went from %.2f to %.2f, trying again without %s",$score->{"max"},$new->{"max"},join(", ",@worse)));
+   my %skip=map { $_=>1 } @worse;
+   $_->{"weight"}=$skip{$_->{"name"}} ? 0 : 1 foreach(@{$best->{"measured"}{"rows"}});
+   $held=1;
+   $max_rounds=$round+1;
+   next;
+  }
   fine_tune_discard($best) if($best->{"round"});
   $best=$tried;
   last if($gain < 0.1*$score->{"mean"});
@@ -4426,27 +4445,21 @@ sub run_fine_tune {
  write_state($state);
 }
 
-# HDR10 3D LUT builders. "matrix" is the LUT worked out from five readings.
-# "hybrid" starts from it, measures colours through it on the TV and corrects
-# the LUT freely from those readings.
-sub hdr_lut_builder {
- my ($config)=@_;
- return lc($config->{"hdr_lut_builder"}||"") eq "hybrid" ? "hybrid" : "matrix";
-}
-
-sub hdr_hybrid_wanted {
+# Fine tune as the last step of a 3D LUT Auto Cal: the LUT that was just built
+# is measured on the TV and corrected from those readings.
+sub fine_tune_after_wanted {
  my ($config,$state)=@_;
- return 0 if(lc($config->{"signal_mode"}||"") ne "hdr10" || $config->{"fixture_mode"} || $config->{"solve_only"});
- return 0 if(lc($config->{"method"}||"") ne "matrix" || hdr_lut_builder($config) ne "hybrid");
+ return 0 if(!$config->{"fine_tune_after"} || $config->{"fixture_mode"} || $config->{"solve_only"});
+ return 0 if(lc($config->{"signal_mode"}||"") !~ /\A(?:sdr|hdr10)\z/ || lc($config->{"method"}||"") eq "imported");
  return ($state->{"upload_verified"} && $state->{"terminal_commit_verified"}) ? 1 : 0;
 }
 
-# Second half of the hybrid builder. The matrix calibration is finished and on
-# the TV here, so a problem while measuring is reported and leaves it as it
-# is. Only a stop, or a TV left without a known LUT, ends the run.
-sub run_hdr_hybrid {
+# The calibration is finished and on the TV here, so a problem while measuring
+# is reported and leaves it as it is. Only a stop, or a TV left without a
+# known LUT, ends the run.
+sub run_fine_tune_after {
  my ($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_size)=@_;
- log_line("HDR10 hybrid 3D LUT: correcting the matrix LUT from colours measured through it");
+ log_line("3D LUT Auto Cal: fine tuning the new LUT from colours measured through it");
  $config->{"fine_tune_white"}=[autocal3d_target_white_xy()];
  $config->{"fine_tune_neutral_guard"}=$model->{"neutral_neighborhood_identity_enabled"} ? 1 : 0;
  $config->{"fine_tune_source"}=($export->{"payload_path"}||"") =~ m{([^/]+)\.bin$} ? "3d:$1" : "";
@@ -4460,13 +4473,13 @@ sub run_hdr_hybrid {
  if($error ne "" && ($ft->{"restoring"} || lg_calibration_end_retry_forbidden($state))) {
   $state->{"upload_verified"}=json_false();
   $state->{"terminal_commit_verified"}=json_false();
-  die "The TV did not take the matrix 3D LUT back after the hybrid step: $error\n";
+  die "The TV did not take the 3D LUT back after the fine tune: $error\n";
  }
  die "cancelled\n" if($stopped);
  return if($error eq "");
  $ft->{"stage"}="done";
  $ft->{"changed"}=json_false();
- $ft->{"summary"}="The hybrid step did not run, so the matrix LUT is on the TV: $error";
+ $ft->{"summary"}="The fine tune did not run, so the first LUT is on the TV: $error";
  log_line("fine tune: ".$ft->{"summary"});
  write_state($state);
 }
@@ -6556,15 +6569,13 @@ if(!$config->{"solve_only"}
 }
 my ($signal_mode,$signal_mode_error)=sanitize_signal_mode($config->{"requested_signal_mode"},$config->{"ui_signal_mode"},$config->{"signal_mode"});
 $config->{"signal_mode"}=$signal_mode;
-# HDR10 always starts from the five matrix readings (imported upload OK). The
-# hybrid builder corrects that LUT afterwards, see hdr_lut_builder.
+# HDR10 always starts from the five matrix readings (imported upload OK).
 # Also demote solve_only hybrid/lattice so standalone HDR solves stay matrix.
 if($signal_mode eq "hdr10" && $method ne "matrix" && $method ne "imported") {
  log_line("HDR10 forces method=matrix (was $method)");
  $method="matrix";
  $config->{"solve_matrix_only"}=1 if($config->{"solve_only"});
 }
-$config->{"hdr_lut_builder"}=hdr_lut_builder($config);
 $config->{"method"}=$method;
 $config->{"target_gamut"}=sanitize_target_gamut($config->{"target_gamut"},$signal_mode);
 $config->{"target_gamma"}=sanitize_target_gamma($config->{"target_gamma"},$signal_mode);
@@ -6641,7 +6652,7 @@ my $state={
  readings => ($retry_upload_only && ref($prior_state->{"readings"}) eq "ARRAY" ? $prior_state->{"readings"} : []),
  steps => ($retry_upload_only && ref($prior_state->{"steps"}) eq "ARRAY" ? $prior_state->{"steps"} : \@steps),
  signal_mode => $config->{"signal_mode"},
- ($method eq "matrix" && $config->{"signal_mode"} eq "hdr10" ? (hdr_lut_builder => $config->{"hdr_lut_builder"}) : ()),
+ fine_tune_after => json_bool($config->{"fine_tune_after"}),
  target_gamut => $config->{"target_gamut"},
  target_gamma => $config->{"target_gamma"},
  calibration_target_context => {%{$run_target_context}},
@@ -7448,10 +7459,10 @@ eval {
   }
  }
 
- if(!$fine_tune_only && !$shadow_fix_only && !$retry_upload_only && hdr_hybrid_wanted($config,$state)) {
+ if(!$fine_tune_only && !$shadow_fix_only && !$retry_upload_only && fine_tune_after_wanted($config,$state)) {
   # Measure with the picture settings the run is meant to end on.
   PGAutomationProcessing::enforce($config,$state,$LG_3D_SETTINGS_EPOCH,\&api_json,\&log_line);
-  run_hdr_hybrid($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_grid);
+  run_fine_tune_after($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_grid);
  }
 
  # The final smoothing upload also exits CAL mode. Verify queued processing
@@ -7474,7 +7485,7 @@ eval {
  $state->{"phase"}="complete";
  $state->{"current_name"}="LG 3D LUT Auto Cal complete";
  $state->{"message"}=$state->{"upload_verified"} ? "3D LUT exported, uploaded, and verified" : "3D LUT exported";
- $state->{"message"}.=". Hybrid 3D LUT: ".$state->{"fine_tune"}{"summary"}
+ $state->{"message"}.=". Fine tune: ".$state->{"fine_tune"}{"summary"}
   if(!$fine_tune_only && ref($state->{"fine_tune"}) eq "HASH" && ($state->{"fine_tune"}{"summary"}||"") ne "");
  my $shadow_result=ref($state->{"hdr20_postcal_shadow"}) eq "HASH" ? $state->{"hdr20_postcal_shadow"} : {};
  if(($shadow_result->{"status"}||"") eq "best_effort") {

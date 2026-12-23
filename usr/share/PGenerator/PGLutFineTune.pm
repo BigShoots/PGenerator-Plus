@@ -13,6 +13,9 @@ package PGLutFineTune;
 #      gets. The change is interpolated along hue, saturation and level, which
 #      keeps every ramp of the LUT smooth.
 #
+# A row with a weight below 1 is corrected by that much less (0 leaves the
+# colour as it is).
+#
 # Greys are never changed: they belong to the greyscale calibration.
 
 use strict;
@@ -109,9 +112,46 @@ sub fit_drive_matrix {
  return \@p;
 }
 
+# Change in drive that brings one colour to its target. A colour the panel
+# cannot reach (a channel would go below off or above fully on) gets the
+# change that ends closest to the target instead, so aiming for it never makes
+# it worse.
+sub _needed_change {
+ my ($p,$inv,$row,$white)=@_;
+ my $need=matrix3_vector_multiply($inv,[ map { $row->{target}[$_]-$row->{measured}[$_] } (0..2) ]);
+ my $now=$row->{drive};
+ return $need if(!$white || !grep { $now->[$_]+$need->[$_] < -0.002 || $now->[$_]+$need->[$_] > 1.002 } (0..2));
+ my $error=sub {
+  my ($drive)=@_;
+  my $xyz=matrix3_vector_multiply($p,[ map { $drive->[$_]-$now->[$_] } (0..2) ]);
+  my $de=delta_e_2000_xyz([ map { my $v=$row->{measured}[$_]+$xyz->[$_]; $v > 1e-6 ? $v : 1e-6 } (0..2) ],$row->{target},$white);
+  return defined($de) ? $de : 1e9;
+ };
+ my @best=map { _clamp($_,0,1) } @{$now};
+ my $lowest=$error->(\@best);
+ my @start=map { _clamp($now->[$_]+$need->[$_],0,1) } (0..2);
+ my $e=$error->(\@start);
+ if($e < $lowest) { @best=@start; $lowest=$e; }
+ for(my $step=0.1;$step > 0.0004;$step/=2) {
+  my $moved=1;
+  my $turns=0;
+  while($moved && $turns++ < 40) {
+   $moved=0;
+   for my $c (0..2) { for my $sign (1,-1) {
+    my @try=@best;
+    $try[$c]=_clamp($try[$c]+$sign*$step,0,1);
+    next if($try[$c] == $best[$c]);
+    my $new=$error->(\@try);
+    if($new < $lowest-1e-6) { @best=@try; $lowest=$new; $moved=1; }
+   }}
+  }
+ }
+ return [ map { $best[$_]-$now->[$_] } (0..2) ];
+}
+
 # rows: {signal=>[0..1], drive=>[linear], measured=>XYZ, target=>XYZ}
 sub sdr_correction {
- my ($rows,$gain)=@_;
+ my ($rows,$gain,$white)=@_;
  my $p=fit_drive_matrix($rows) or return undef;
  my $inv=matrix3_inverse($p) or return undef;
  my @points;
@@ -120,9 +160,9 @@ sub sdr_correction {
   my $peak=0;
   foreach my $v (@{$row->{signal}}) { $peak=$v if($v > $peak); }
   next if(!$y || $y <= 0 || $peak <= 0);
-  my $need=matrix3_vector_multiply($inv,[ map { $row->{target}[$_]-$row->{measured}[$_] } (0..2) ]);
+  my $need=_needed_change($p,$inv,$row,$white);
   push @points,{ chroma=>[ map { $_/$peak } @{$row->{signal}} ], level=>$peak,
-   per_y=>[ map { $gain*$_/$y } @{$need} ] };
+   per_y=>[ map { $gain*($row->{weight}//1)*$_/$y } @{$need} ] };
  }
  return undef if(@points < 6);
  return {points=>\@points};
@@ -209,7 +249,7 @@ sub _curve_slopes {
 # rows: {level=>0.., peak=>brightest container channel in cd/m2, light=>[3],
 #        drive=>[linear], measured=>XYZ, target=>XYZ}
 sub hdr_correction {
- my ($rows,$to_target,$gain)=@_;
+ my ($rows,$to_target,$gain,$white)=@_;
  my $p=fit_drive_matrix($rows) or return undef;
  my $inv=matrix3_inverse($p) or return undef;
  my @levels;
@@ -217,9 +257,9 @@ sub hdr_correction {
   my $y=$row->{target}[1];
   next if(!$y || $y <= 0);
   my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
-  my $need=matrix3_vector_multiply($inv,[ map { $row->{target}[$_]-$row->{measured}[$_] } (0..2) ]);
+  my $need=_needed_change($p,$inv,$row,$white);
   my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
-  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[$sat,map { $gain*$_/$y } @{$need}];
+  push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},[$sat,map { $gain*($row->{weight}//1)*$_/$y } @{$need}];
  }
  @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
  return undef if(!@levels);

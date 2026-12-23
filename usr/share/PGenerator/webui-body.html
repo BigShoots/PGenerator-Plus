@@ -1180,7 +1180,7 @@ __PG_LOGO_DARK__
     </select>
     <div id="meterLg3dModalHdrBuilderRow" style="display:none;margin-bottom:10px">
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalHdrBuilder">3D LUT builder</label>
-     <select id="meterLg3dModalHdrBuilder" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"><option value="hybrid">Hybrid: matrix, then 42 colours (recommended)</option><option value="matrix">Matrix: 5 patches</option></select>
+     <select id="meterLg3dModalHdrBuilder" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"><option value="finetune">Matrix + Fine tune (recommended)</option><option value="matrix">Matrix only (5 patches)</option></select>
     </div>
     <div id="meterLg3dModalLatticeRow" style="display:none;margin-bottom:10px">
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px" for="meterLg3dModalLatticeSeries">Lattice series</label>
@@ -2356,9 +2356,9 @@ __PG_AUTOMATION_CARD__
 		    <label id="meterFullAutoCalHdrBuilderRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">3D LUT builder</span>
 		     <span class="fac-option-controls">
-		      <select id="meterFullAutoCalHdrBuilder"><option value="hybrid">Hybrid: matrix, then 42 colours (recommended)</option><option value="matrix">Matrix: 5 patches</option></select>
+		      <select id="meterFullAutoCalHdrBuilder"><option value="finetune">Matrix + Fine tune (recommended)</option><option value="matrix">Matrix only (5 patches)</option></select>
 		     </span>
-		     <span class="fac-option-hint">Hybrid uploads the matrix LUT, measures 42 colours through it on the TV and corrects each part of the LUT. This makes saturated colours much closer to their target brightness, and the matrix LUT stays if the correction does not measure better. Adds 10 to 20 minutes. Matrix is five readings and one correction shared by every colour.</span>
+		     <span class="fac-option-hint">Fine tune measures 42 colours through the matrix LUT on the TV and corrects each part of it, up to twice. This brings saturated colours much closer to their target brightness. A correction is kept only if the average error goes down and the highest does not go up. Adds 15 to 25 minutes.</span>
 		    </label>
 		    <label id="meterFullAutoCalProfilingRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">3D LUT profiling</span>
