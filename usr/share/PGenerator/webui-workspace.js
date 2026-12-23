@@ -23149,7 +23149,7 @@ function ccssPreviewRender(payload){
  if(compare) ccssPreviewDrawCurves(ctx,chart,compare,minNm,maxNm,ccssPreviewPeak(compare),[6,4]);
  ccssPreviewDrawCurves(ctx,chart,payload,minNm,maxNm,ccssPreviewPeak(payload));
 
- ctx.fillStyle='#aeb8cd';
+ ctx.fillStyle=pgThemeColor('--text2','#aeb8cd');
  ctx.font='12px sans-serif';
  ctx.textAlign='center';
  ctx.fillText('Wavelength (nm)',plotLeft+(plotWidth/2),ctx.h-8);
