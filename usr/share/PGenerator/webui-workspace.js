@@ -7219,7 +7219,7 @@ function meterFullAutoCalPromptDefaults(){
 	  ? ['Optional before report of the current HDR state.',
 	     'Reset clears the LG greyscale DDC state and the 3D LUT baseline.',
 	     'HDR greyscale AutoCal.',
-	     'HDR10 matrix 3D LUT AutoCal, with probe-gated upload to the TV.',
+	     'HDR10 3D LUT AutoCal with the builder chosen below, uploaded to the TV.',
 	     'Optional cleanup, after the 3D LUT.']
 	  : ['Optional before report of the current state.',
 	     'Reset clears the LG greyscale DDC state and the 3D LUT baseline.',
@@ -11723,7 +11723,9 @@ function meterLg3dModalProfileSourceChanged(){
  const hdrHybrid=meterLg3dHdrMatrixOnly()&&src==='matrix'&&!!hdrBuilder&&hdrBuilder.value!=='matrix';
  if(hdrBuilderRow) hdrBuilderRow.style.display=(meterLg3dHdrMatrixOnly()&&src==='matrix')?'':'none';
  const explain=document.getElementById('meterLg3dModalExplain');
- if(explain) explain.textContent=meterLg3dProfilingExplain(src);
+ if(explain) explain.textContent=hdrHybrid
+  ?'Hybrid. Starts from the matrix LUT (white, red, green, blue and black), uploads it and measures 42 colours through it on the TV: six hues at three brightness levels. It then corrects each part of the LUT, up to twice, and measures again. The matrix LUT stays if no correction measures better. Greys are not changed. Adds 10 to 20 minutes.'
+  :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
   try{

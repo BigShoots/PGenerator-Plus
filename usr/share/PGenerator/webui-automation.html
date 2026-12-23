@@ -112,7 +112,7 @@
  #automationCard .auto-fields>.field,#automationCard .auto-settings>.field{min-width:0}
  #automationCard .auto-editor-section>p{max-width:80ch;margin:8px 0 12px}
  #pgAutomationWorkflowOptions{margin-top:16px}
- #pgAutomationWorkflowOptions>.auto-muted,#pgAutomationShadowFixField>.auto-muted{margin:5px 0 14px;max-width:80ch}
+ #pgAutomationWorkflowOptions>.auto-muted,#pgAutomationShadowFixField>.auto-muted,#pgAutomationHdrBuilderField>.auto-muted{margin:5px 0 14px;max-width:80ch}
  #pgAutomationEditor .field>label{line-height:1.5}
  #pgAutomationEditor input[type=checkbox],#pgAutomationEditor input[type=radio]{accent-color:var(--accent)}
  #automationCard .auto-stage{display:block;padding:12px;border:1px solid var(--border);border-radius:7px}
@@ -317,7 +317,7 @@
     <p class="auto-muted">Stops the OLED's static-brightness limiter dimming long test patterns. Sent to 2020 and newer LG OLEDs only; the TV gives no readback, and both controls are switched back on when the run ends.</p>
     <label class="meter-toggle"><input id="pgAutomationDarkDetail" type="checkbox"> Dark Detail</label>
     <p class="auto-muted">Measures additional shadow patches between the standard greyscale points. Adds roughly 20 minutes.</p>
-    <div id="pgAutomationHdrBuilderField" class="field"><label for="pgAutomationHdrBuilder">3D LUT builder</label><select id="pgAutomationHdrBuilder"><option value="hybrid">Hybrid · matrix, then 42 colours (recommended)</option><option value="matrix">Matrix · 5 patches</option></select><p class="auto-muted">Hybrid measures 42 colours through the matrix LUT and corrects each part of it. The matrix LUT stays if the correction does not measure better. Adds 10 to 20 minutes.</p></div>
+    <div id="pgAutomationHdrBuilderField" class="field"><label for="pgAutomationHdrBuilder">3D LUT builder</label><select id="pgAutomationHdrBuilder" onchange="pgAutomationUpdateEditor()"><option value="hybrid">Hybrid · matrix, then 42 colours (recommended)</option><option value="matrix">Matrix · 5 patches</option></select><p class="auto-muted">Hybrid measures 42 colours through the matrix LUT and corrects each part of it. The matrix LUT stays if the correction does not measure better. Adds 10 to 20 minutes.</p></div>
     <div id="pgAutomationShadowFixField"><label class="meter-toggle"><input id="pgAutomationShadowFix" type="checkbox"> Tone Mapping Shadow Fix</label><p class="auto-muted">HDR10 only. Measures and trims the 5–30% shadow band after tone mapping. Adds roughly 20 minutes.</p></div>
     <div id="pgAutomationVolumeFields" class="auto-fields">
      <div class="field"><label for="pgAutomationMethod">3D LUT profiling</label><select id="pgAutomationMethod" onchange="pgAutomationUpdateEditor()"><option value="hybrid3">Hybrid 3³ · 63 patches</option><option value="hybrid5">Hybrid 5³ · 161 patches</option><option value="hybrid9">Hybrid 9³ · 765 patches</option><option value="matrix">Matrix · 5 patches</option><option value="skeleton">Skeleton · 45 patches</option><option value="lattice">Lattice (volume only)</option><option value="ramp">Ramp (legacy recipe)</option></select></div>
