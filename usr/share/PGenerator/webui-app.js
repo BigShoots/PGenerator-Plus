@@ -10534,7 +10534,7 @@ function meterReadingUsesColorDeltaForm(reading){
 function meterColorDeltaEForm(){
  const sel=document.getElementById('meterColorDeltaEForm');
  if(sel && sel.value) return sel.value;
- return 'deitp';
+ return 'de2000';
 }
 
 function meterGreyDeltaResult(reading,modeOrIncl,form,gwWeight){
@@ -14470,6 +14470,7 @@ function meterSaveColorPrefs(){
    rgb_noise_source: v('meterNoiseFloorMode'),
    de_form:       v('meterDeltaEForm'),
    color_de_form: v('meterColorDeltaEForm'),
+   color_de_form_v: METER_COLOR_DE_FORM_VERSION,
   color_incl_lum:cb('meterColorIncludeLumError'),
   color_sep_lum: cb('meterColorSeparateLumError'),
    sep_lum:       cb('meterSeparateLumError'),
@@ -14508,6 +14509,17 @@ function meterNormalizeSavedGreyDeltaEForm(form){
  return normalized;
 }
 
+// Colours are scored in ΔE2000 by default. Earlier builds defaulted to ΔE ITP
+// and saved that default as if it had been chosen, so a saved ITP without the
+// version marker moves to ΔE2000 once. ITP picked after that is kept.
+const METER_COLOR_DE_FORM_VERSION='2';
+function meterNormalizeSavedColorDeltaEForm(form,version){
+ const normalized=String(form==null?'':form).trim().toLowerCase();
+ if(!normalized || normalized==='auto') return 'de2000';
+ if(normalized==='deitp' && String(version==null?'':version)!==METER_COLOR_DE_FORM_VERSION) return 'de2000';
+ return normalized;
+}
+
 // Apply saved meter color-science selections to the DOM. Safe to call
 // before the inputs exist — each lookup is a no-op if the element is
 // missing. Server-provided config wins on first load; see meterApplyServerColorPrefs.
@@ -14528,7 +14540,7 @@ function meterLoadColorPrefs(){
   setVal('meterNoiseFloorMode', meterNormalizeSavedNoiseSource(p.rgb_noise_source,p.rgb_noise_mode));
   try{ meterUpdateNoiseFloorControlAvailability(); }catch(e2){}
   setVal('meterDeltaEForm',  meterNormalizeSavedGreyDeltaEForm(p.de_form));
-  setVal('meterColorDeltaEForm', p.color_de_form);
+  setVal('meterColorDeltaEForm', meterNormalizeSavedColorDeltaEForm(p.color_de_form,p.color_de_form_v));
   setChk('meterColorIncludeLumError', p.color_incl_lum);
   setChk('meterColorSeparateLumError', p.color_sep_lum);
   meterUpdateColorSeparateLumVisibility();

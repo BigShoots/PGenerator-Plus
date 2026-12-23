@@ -8864,7 +8864,8 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
    window._meterSnapshotReportTargetGamma=snap.target_gamma||reportControls.find(control=>control.el.id==='meterTargetGamma')?.value||null;
    reportValue('meterTargetGamut',snap.target_gamut);
    reportValue('meterDeltaEForm',snap.delta_e_formula);
-   reportValue('meterColorDeltaEForm',snap.delta_e_formula);
+   // delta_e_formula is the greyscale / 1D LUT formula. Colours are ΔE2000.
+   if(snap.delta_e_formula) reportValue('meterColorDeltaEForm','de2000');
    if(snap.target_white){
     reportValue('meterTargetWhiteX',snap.target_white.x);reportValue('meterTargetWhiteY',snap.target_white.y);
     const custom=document.getElementById('meterCustomD65Enabled');if(custom)custom.checked=true;
@@ -23795,6 +23796,7 @@ function saveMeterSettings(){
   rgb_formula:val('meterRgbBalanceFormula'),
   de_form:val('meterDeltaEForm'),
   color_de_form:val('meterColorDeltaEForm','de2000'),
+  color_de_form_v:METER_COLOR_DE_FORM_VERSION,
     color_incl_lum:chk('meterColorIncludeLumError'),
     color_sep_lum:chk('meterColorSeparateLumError'),
   target_gamma:val('meterTargetGamma'),
@@ -24020,7 +24022,7 @@ async function loadMeterSettings(attempt){
  setVal('meterRgbBalanceFormula', s.rgb_formula);
  try{ meterUpdateNoiseFloorControlAvailability(); }catch(e2){}
  setVal('meterDeltaEForm',  meterNormalizeSavedGreyDeltaEForm(s.de_form));
- setVal('meterColorDeltaEForm', s.color_de_form||'de2000');
+ setVal('meterColorDeltaEForm', meterNormalizeSavedColorDeltaEForm(s.color_de_form,s.color_de_form_v));
  setChk('meterColorIncludeLumError', s.color_incl_lum);
  setChk('meterColorSeparateLumError', s.color_sep_lum);
  meterUpdateColorSeparateLumVisibility();

@@ -3571,8 +3571,10 @@ sub _quality_stage {
         my $limits = ref($quality->{limits}) eq 'HASH' ? $quality->{limits} : {};
         foreach my $key (_series_selection($item, 'post')) {
             my $snapshot = PGAutomation::read_json_file(PGAutomation::item_dir($RUN_ID, $item_number) . "/post/$key.json") || {};
+            # The item formula is the greyscale / 1D LUT one. Colours use dE2000.
+            my $formula = $key =~ /\A(?:colors|saturations)-/ ? 'de2000' : $result->{formula};
             my ($average, $max, $count, $missing) = PGAutomation::quality_summary(
-                $snapshot, $result->{formula}, $item->{target_white});
+                $snapshot, $formula, $item->{target_white});
             my $limit = ref($limits->{$key}) eq 'HASH' ? $limits->{$key} : {};
             my $expected=ref($snapshot->{steps}) eq 'ARRAY' ? scalar(@{$snapshot->{steps}}) : 0;
             $missing++ if ($snapshot->{status}||'') ne 'complete' || !$expected || $count<$expected;
@@ -3580,6 +3582,7 @@ sub _quality_stage {
             my $miss = (defined($average) && defined($limit->{avg}) && $average > $limit->{avg})
                 || (defined($max) && defined($limit->{max}) && $max > $limit->{max});
             $result->{series}{$key} = {
+                formula => $formula,
                 average => $average,
                 maximum => $max,
                 readings => $count,

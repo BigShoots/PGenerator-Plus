@@ -8924,7 +8924,7 @@ sub webui_meter_settings_save (@) {
     refresh_rate ccss_file ccss_create_display_type measurement_meter_port profiling_meter_port custom_series_dirty
     low_light_enabled low_light_mode low_light_trigger
   grey_two_point_low grey_two_point_high
-  grey_ref_mode gray_world rgb_formula de_form color_de_form target_gamma
+  grey_ref_mode gray_world rgb_formula de_form color_de_form color_de_form_v target_gamma
   target_white_x target_white_y custom_d65_enabled white_point_mode awp_profile awp_observer awp_reference
   hdr_bt2390 hdr_diffuse_white hdr_diffuse_white_auto incl_lum sep_lum color_incl_lum color_sep_lum simulate_spectro
   dv_cal_patch_range
