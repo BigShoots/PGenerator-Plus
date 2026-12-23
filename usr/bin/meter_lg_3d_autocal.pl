@@ -4089,18 +4089,24 @@ sub post_check_steps {
 # fixed level so the reads stay clear of the panel's peak and its near-black.
 sub fine_tune_steps {
  my ($config)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
  my $range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||"1";
  my $max_bpc=$config->{"max_bpc"}||"";
  my $input_max=(!defined($max_bpc) || $max_bpc eq "" || int($max_bpc) >= 10) ? 1023 : 255;
- my $m=rgb_to_xyz_matrix_for_gamut(sanitize_target_gamut($config->{"target_gamut"},"sdr"));
+ my $container=$hdr ? "bt2020" : sanitize_target_gamut($config->{"target_gamut"},"sdr");
+ my $m=rgb_to_xyz_matrix_for_gamut($container);
  my $inv=matrix3_inverse($m) or die "Unable to resolve the fine tune colour targets\n";
+ my $primaries=rgb_to_xyz_matrix_for_gamut($hdr ? "p3d65" : $container);
  my ($wx,$wy)=autocal3d_target_white_xy();
  my $gamma=$config->{"target_gamma"}||"bt1886";
- my $context=autocal3d_target_context_for($gamma,"sdr");
- my $level=target_gamma_linear(0.75,$gamma,$context);
+ my $context=$hdr ? undef : autocal3d_target_context_for($gamma,"sdr");
+ my $level=$hdr ? pq_decode_normalized(0.5)*10000 : target_gamma_linear(0.75,$gamma,$context);
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
-  my @pct=map { 100*fine_tune_signal_for_linear($_,$gamma,$context) } @{$linear};
+  my @pct=map {
+   my $v=clamp($_,0,$hdr ? 10000 : 1);
+   $hdr ? 100*pq_encode_normalized($v) : 100*fine_tune_signal_for_linear($v,$gamma,$context);
+  } @{$linear};
   my @code=map { patch_code_for_percent($_,$range,$max_bpc) } @pct;
   my ($top)=sort { $b <=> $a } @pct;
   return { kind=>$kind, level=>$top, phase=>"fine_tune", name=>$name, ire=>int($top+0.5), stimulus=>$top,
@@ -4108,13 +4114,19 @@ sub fine_tune_steps {
    r=>$code[0], g=>$code[1], b=>$code[2], linear=>$linear,
    input_max=>$input_max, pattern_signal_range=>"$range", signal_range=>"$range" };
  };
- my @steps=($code_step->("White","white",[1,1,1]));
+ my @steps;
+ if($hdr) {
+  push @steps,$code_step->("Peak white","white",[10000,10000,10000]);
+  push @steps,$code_step->("Grey","grey",[$level,$level,$level]);
+ } else {
+  push @steps,$code_step->("White","white",[1,1,1]);
+ }
  my @colours=(["Red",1,0,0],["Green",0,1,0],["Blue",0,0,1],["Cyan",0,1,1],["Magenta",1,0,1],["Yellow",1,1,0]);
  foreach my $c (@colours) {
   my ($name,@on)=@{$c};
-  my $xyz=matrix3_vector_multiply($m,\@on);
+  my $xyz=matrix3_vector_multiply($primaries,\@on);
   my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-  foreach my $sat (50,75,100) {
+  foreach my $sat ($hdr ? (40,80) : (50,75,100)) {
    my $x=$wx+($xyz->[0]/$sum-$wx)*$sat/100;
    my $y=$wy+($xyz->[1]/$sum-$wy)*$sat/100;
    my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
@@ -4159,12 +4171,13 @@ sub fine_tune_choose_white {
 # Measure the set through the LUT now on the TV and score it.
 sub fine_tune_measure {
  my ($config,$state,$round,$label)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
  my @steps=fine_tune_steps($config);
  my $ft=$state->{"fine_tune"};
- my $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
+ my $m=rgb_to_xyz_matrix_for_gamut($hdr ? "bt2020" : $config->{"target_gamut"});
  my ($wx,$wy)=autocal3d_target_white_xy();
  my $unit=autocal_xy_to_xyz_unit($wx,$wy);
- my $white_y=0;
+ my ($white_y,$grey_y)=(0,0);
  my @rows;
  for(my $i=0;$i<@steps;$i++) {
   die "cancelled\n" if(cancelled());
@@ -4184,39 +4197,46 @@ sub fine_tune_measure {
   die "$error\n" if($error);
   my $xyz=reading_xyz($reading);
   die "The reading for ".$step->{"name"}." is not usable\n" if(!$xyz || ($xyz->[1]||0) <= 0);
-  if($step->{"kind"} eq "white") {
+  if($step->{"kind"} eq "white" || $step->{"kind"} eq "grey") {
    my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
    my ($x,$y)=($xyz->[0]/$sum,$xyz->[1]/$sum);
-   $white_y=$xyz->[1];
-   $config->{"low_light_expected_white_y"}=$white_y+0;
-   # The colours have to be aimed at the white this LUT was made for, which
-   # may not be the one selected on the page now. The white patch does not
-   # depend on it, so the colour patches can still be rebuilt here.
-   if(!$round && fine_tune_choose_white($config,$x,$y)) {
-    ($wx,$wy)=autocal3d_target_white_xy();
-    $unit=autocal_xy_to_xyz_unit($wx,$wy);
-    $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
-    @steps=fine_tune_steps($config);
+   if($step->{"kind"} eq "white") {
+    $white_y=$xyz->[1];
+    $config->{"low_light_expected_white_y"}=$white_y+0;
    }
-   $ft->{"white"}={ target_x=>$wx+0, target_y=>$wy+0, measured_x=>$x+0, measured_y=>$y+0 };
-   log_line(sprintf("fine tune white: target x %.4f y %.4f, measured x %.4f y %.4f",$wx,$wy,$x,$y));
-   # Colour errors are judged against the target white. When white is nowhere
-   # near it, the TV is not in the calibrated state this LUT needs.
-   die sprintf("%s measures x %.4f, y %.4f but the target white of this LUT is x %.4f, y %.4f. Restore the greyscale (1D LUT) calibration it was made with, then fine tune again.\n",
-    $step->{"name"},$x,$y,$wx,$wy)
-    if(abs($x-$wx) > 0.010 || abs($y-$wy) > 0.010);
+   $grey_y=$xyz->[1] if($step->{"kind"} eq "grey");
+   # Colour errors are judged against the target white. When the greys are
+   # nowhere near it, the TV is not in the calibrated state this LUT needs.
+   if($hdr ? $step->{"kind"} eq "grey" : 1) {
+    # The colours have to be aimed at the white this LUT was made for, which
+    # may not be the one selected on the page now. White and grey patches do
+    # not depend on it, so the colour patches can still be rebuilt here.
+    if(!$round && fine_tune_choose_white($config,$x,$y)) {
+     ($wx,$wy)=autocal3d_target_white_xy();
+     $unit=autocal_xy_to_xyz_unit($wx,$wy);
+     $m=rgb_to_xyz_matrix_for_gamut($hdr ? "bt2020" : $config->{"target_gamut"});
+     @steps=fine_tune_steps($config);
+    }
+    $ft->{"white"}={ target_x=>$wx+0, target_y=>$wy+0, measured_x=>$x+0, measured_y=>$y+0 };
+    log_line(sprintf("fine tune white: target x %.4f y %.4f, measured x %.4f y %.4f",$wx,$wy,$x,$y));
+    die sprintf("%s measures x %.4f, y %.4f but the target white of this LUT is x %.4f, y %.4f. Restore the greyscale (1D LUT) calibration it was made with, then fine tune again.\n",
+     $step->{"name"},$x,$y,$wx,$wy)
+     if(abs($x-$wx) > 0.010 || abs($y-$wy) > 0.010);
+   }
    next;
   }
-  # Targets follow the brightness white really has.
+  # Targets follow the brightness the greys really have, so a tone curve that
+  # sits slightly high or low is not mistaken for a colour error.
+  my $scale=$hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : $white_y;
   push @rows,{ name=>$step->{"name"}, measured=>[@{$xyz}],
    signal=>[ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ],
-   target=>[ map { $_*$white_y } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
+   target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];
  my $score=PGLutFineTune::score_readings(\@rows,$white);
  die "Unable to score the fine tune readings\n" if(!$score);
- log_line(sprintf("fine tune %s: average dE2000 %.3f, highest %.3f (white %.2f)",
-  $label,$score->{"mean"},$score->{"max"},$white_y));
+ log_line(sprintf("fine tune %s: average dE2000 %.3f, highest %.3f (white %.2f, grey %.2f)",
+  $label,$score->{"mean"},$score->{"max"},$white_y,$grey_y));
  log_line("fine tune read ".join(" ",$_->{"name"},"measured",map({sprintf("%.4f",$_)} @{$_->{"measured"}}),
   "target",map({sprintf("%.4f",$_)} @{$_->{"target"}}),sprintf("dE2000 %.3f",$_->{"delta_e_2000"}))) foreach(@rows);
  return { rows=>\@rows, score=>$score, white=>$white, white_y=>$white_y };
@@ -4228,6 +4248,13 @@ sub fine_tune_correct {
  my ($config,$lut,$measured,$gain)=@_;
  my $n=$lut->{"payload_size"};
  my $span=$lut->{"neutral_span"};
+ if($lut->{"matrix"}) {
+  my $next=PGLutFineTune::hdr_matrix_update($lut->{"matrix"},rgb_to_xyz_matrix_for_gamut("bt2020"),
+   $measured->{"rows"},$measured->{"white"},$gain) or return undef;
+  return { %{$lut}, matrix=>$next,
+   payload=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$n,"r_fastest",$lut->{"payload"},$span),
+   cube=>PGLutFineTune::matrix_lut_values($next,$lut->{"gexp"},$lut->{"cube_size"},"r_slowest",$lut->{"cube"},$span) };
+ }
  my $gexp=$lut->{"gexp"};
  foreach my $row (@{$measured->{"rows"}}) {
   $row->{"drive"}=[ map { $_**$gexp } @{PGLutFineTune::sample_lut($lut->{"payload"},$n,$row->{"signal"})} ];
@@ -4277,16 +4304,26 @@ sub fine_tune_upload {
 # LUT that was measured, which may be the original.
 sub run_fine_tune {
  my ($config,$state,$export,$cube_u16,$payload_u16,$cube_size,$payload_size)=@_;
+ my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
  my $max_rounds=2;
  my $good_enough=0.5;
- my $ft=$state->{"fine_tune"}={ standalone=>json_true(), stage=>"measure", round=>0, max_rounds=>$max_rounds,
+ my $standalone=$config->{"fine_tune_only"} ? 1 : 0;
+ my $original=$standalone ? "original LUT" : "first LUT";
+ my $ft=$state->{"fine_tune"}={ standalone=>json_bool($standalone), stage=>"measure", round=>0, max_rounds=>$max_rounds,
   source=>$config->{"fine_tune_source"}||"", scores=>[] };
  my $gamma=lc($config->{"target_gamma"}||"");
  my $lut={ payload=>$payload_u16, payload_size=>$payload_size, cube=>$cube_u16, cube_size=>$cube_size,
   neutral_span=>($config->{"fine_tune_neutral_guard"} ? 1 : 0),
   gexp=>(($gamma eq "2.2" || $gamma eq "srgb") ? 2.2 : 2.4) };
+ if($hdr) {
+  my $fit=PGLutFineTune::fit_gamut_matrix($payload_u16,$payload_size);
+  die "This HDR10 LUT is not a matrix LUT, so it cannot be fine tuned. Run a 3D LUT Auto Cal instead.\n" if(!$fit);
+  $lut->{"matrix"}=$fit->{"matrix"};
+  $lut->{"gexp"}=$fit->{"gexp"};
+  log_line(sprintf("fine tune: matrix read back from the saved LUT, gamma %s, fit error %.2f codes",$fit->{"gexp"},$fit->{"rms_codes"}));
+ }
  my $best={ lut=>$lut, export=>$export, round=>0 };
- $best->{"measured"}=fine_tune_measure($config,$state,0,"Measuring the saved LUT");
+ $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the new LUT");
  my $first=$best->{"measured"}{"score"};
  $ft->{"before"}=$first;
  push @{$ft->{"scores"}},{ round=>0, mean=>$first->{"mean"}, max=>$first->{"max"}, kept=>json_true() };
@@ -4340,8 +4377,10 @@ sub run_fine_tune {
  $LG_3D_HOLD_CANCEL=1 if($stopped);
  # Put the best measured LUT back when something else is on the TV.
  if($on_tv != $best->{"round"}) {
+  $ft->{"restoring"}=json_true();
   fine_tune_upload($config,$state,$best->{"export"}{"payload_path"},
-   $best->{"round"} ? "Putting back correction ".$best->{"round"} : "Putting back the original LUT");
+   $best->{"round"} ? "Putting back correction ".$best->{"round"} : "Putting back the $original");
+  $ft->{"restoring"}=json_false();
  }
  blank_display_for_solve($config,$state);
  my $final=$best->{"measured"}{"score"};
@@ -4355,13 +4394,13 @@ sub run_fine_tune {
  if($best->{"round"}) {
   fine_tune_note_export($best->{"export"},$config,$first,$final);
   $ft->{"result_id"}="3d:$1" if(($best->{"export"}{"payload_path"}||"") =~ m{([^/]+)\.bin$});
-  $summary="$numbers The new LUT is on the TV and saved in Calibration History. The original is still there too.";
+  $summary="$numbers The new LUT is on the TV and saved in Calibration History. The $original is still there too.";
  } elsif($stopped || $failure ne "") {
-  $summary=sprintf("The original LUT is on the TV (%.2f dE2000 on average).",$first->{"mean"});
+  $summary=sprintf("The $original is on the TV (%.2f dE2000 on average).",$first->{"mean"});
  } elsif($first->{"mean"} <= $good_enough) {
   $summary=sprintf("This LUT already measures %.2f dE2000 on average, so nothing was changed.",$first->{"mean"});
  } else {
-  $summary=sprintf("No correction measured better than the original (%.2f dE2000 on average), so the original LUT is on the TV.",$first->{"mean"});
+  $summary=sprintf("No correction measured better than the $original (%.2f dE2000 on average), so the $original is on the TV.",$first->{"mean"});
  }
  $summary="Fine tune stopped early. $summary" if($stopped);
  $summary="Fine tune stopped early: $failure. $summary" if($failure ne "");
@@ -4369,6 +4408,61 @@ sub run_fine_tune {
  $ft->{"stopped"}=json_bool($stopped || $failure ne "");
  $ft->{"summary"}=$summary;
  log_line("fine tune: $summary");
+ write_state($state);
+}
+
+# Tandem OLEDs (LG's four-layer panels) wash out partly saturated HDR colours
+# in a way five profile readings do not show. LG uses them in the 55 to 83
+# inch G5, G6, M5, M6 and W6 and in the 77 and 83 inch C6. The 48 and 97 inch
+# models and the smaller C6 have other panels.
+sub lg_tandem_oled {
+ my ($model)=@_;
+ return 0 if(uc($model||"") !~ /\AOLED(\d\d)([A-Z])(\d)/);
+ my ($size,$series,$generation)=($1,$2,$3);
+ return ($size == 77 || $size == 83) ? 1 : 0 if("$series$generation" eq "C6");
+ return 0 if($size !~ /\A(?:55|65|77|83)\z/);
+ return "$series$generation" =~ /\A(?:[GM][56]|W6)\z/ ? 1 : 0;
+}
+
+# HDR10 3D LUT Auto Cal on a tandem OLED ends with the fine tune, because the
+# matrix can only take that panel's colours into account once they have been
+# measured. hdr_matrix_tune in the request forces it on (1) or off (0).
+sub tandem_tune_wanted {
+ my ($config,$state)=@_;
+ return 0 if(lc($config->{"signal_mode"}||"") ne "hdr10" || $config->{"fixture_mode"} || $config->{"solve_only"});
+ return 0 if(!$state->{"upload_verified"} || !$state->{"terminal_commit_verified"});
+ my $forced=$config->{"hdr_matrix_tune"};
+ return $forced ? 1 : 0 if(defined($forced) && $forced ne "");
+ return lg_tandem_oled($config->{"display_model"});
+}
+
+# The calibration is already finished and on the TV here, so a fine tune that
+# cannot run is reported and leaves it as it is. Only a stop, or a TV left
+# without a known LUT, ends the run.
+sub run_tandem_tune {
+ my ($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_size)=@_;
+ log_line("HDR10 fine tune for tandem OLED: model ".($config->{"display_model"}||"unknown"));
+ $config->{"fine_tune_white"}=[autocal3d_target_white_xy()];
+ $config->{"fine_tune_neutral_guard"}=$model->{"neutral_neighborhood_identity_enabled"} ? 1 : 0;
+ $config->{"fine_tune_source"}=($export->{"payload_path"}||"") =~ m{([^/]+)\.bin$} ? "3d:$1" : "";
+ my $ok=eval { run_fine_tune($config,$state,$export,$cube_u16,$payload_u16,$cube_size,$payload_size); 1 };
+ my $error=$ok ? "" : ($@||"unknown error");
+ $error=~s/\s+$//;
+ my $ft=ref($state->{"fine_tune"}) eq "HASH" ? $state->{"fine_tune"} : ($state->{"fine_tune"}={});
+ # A stop is held back until the best LUT is on the TV again.
+ my $stopped=$LG_3D_HOLD_CANCEL || $error =~ /^cancelled$/i;
+ $LG_3D_HOLD_CANCEL=0;
+ if($error ne "" && ($ft->{"restoring"} || lg_calibration_end_retry_forbidden($state))) {
+  $state->{"upload_verified"}=json_false();
+  $state->{"terminal_commit_verified"}=json_false();
+  die "The TV did not take the 3D LUT back after the tandem OLED fine tune: $error\n";
+ }
+ die "cancelled\n" if($stopped);
+ return if($error eq "");
+ $ft->{"stage"}="done";
+ $ft->{"changed"}=json_false();
+ $ft->{"summary"}="The tandem OLED fine tune did not run: $error";
+ log_line("fine tune: ".$ft->{"summary"});
  write_state($state);
 }
 
@@ -7346,6 +7440,12 @@ eval {
   }
  }
 
+ if(!$fine_tune_only && !$shadow_fix_only && !$retry_upload_only && tandem_tune_wanted($config,$state)) {
+  # Measure with the picture settings the run is meant to end on.
+  PGAutomationProcessing::enforce($config,$state,$LG_3D_SETTINGS_EPOCH,\&api_json,\&log_line);
+  run_tandem_tune($config,$state,$export,$model,$cube_u16,$payload_u16,$cube_size,$payload_grid);
+ }
+
  # The final smoothing upload also exits CAL mode. Verify queued processing
  # before returning, so the next stage cannot inherit reset menu defaults.
  if (!$config->{fixture_mode}) {
@@ -7366,6 +7466,8 @@ eval {
  $state->{"phase"}="complete";
  $state->{"current_name"}="LG 3D LUT Auto Cal complete";
  $state->{"message"}=$state->{"upload_verified"} ? "3D LUT exported, uploaded, and verified" : "3D LUT exported";
+ $state->{"message"}.=". Tandem OLED fine tune: ".$state->{"fine_tune"}{"summary"}
+  if(!$fine_tune_only && ref($state->{"fine_tune"}) eq "HASH" && ($state->{"fine_tune"}{"summary"}||"") ne "");
  my $shadow_result=ref($state->{"hdr20_postcal_shadow"}) eq "HASH" ? $state->{"hdr20_postcal_shadow"} : {};
  if(($shadow_result->{"status"}||"") eq "best_effort") {
   my $best=defined($shadow_result->{"best_worst"}) ? 100*($shadow_result->{"best_worst"}+0) : 0;

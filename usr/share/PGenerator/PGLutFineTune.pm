@@ -5,20 +5,22 @@ package PGLutFineTune;
 # the LUT itself. Nothing from the original profiling run is needed, so any
 # saved LUT can be tuned.
 #
-# The change is worked out in linear drive light at each measured colour and
-# spread over the cube by distance. That needs a LUT with free values, so only
-# SDR LUTs can be tuned: in HDR10 an LG panel takes a plain 3x3 matrix, and
-# correcting that matrix as a whole did not measure better.
+# SDR: the change is worked out in linear drive light at each measured colour
+#      and spread over the cube by distance.
+# HDR10: LG panels take a plain 3x3 matrix, so the matrix is read back out of
+#      the LUT and corrected as a whole. The result is still a pure matrix.
 #
 # Greys are never changed: they belong to the greyscale calibration.
 
 use strict;
 use warnings;
 use Exporter qw(import);
-use PGMath qw(delta_e_2000_xyz matrix3_inverse matrix3_vector_multiply);
+use PGMath qw(delta_e_2000_xyz matrix3_inverse matrix3_multiply
+ matrix3_vector_multiply xyz_to_lab);
 
-our @EXPORT_OK=qw(fit_drive_matrix sdr_correction apply_sdr_correction
- sample_lut score_readings solve_linear);
+our @EXPORT_OK=qw(fit_gamut_matrix fit_drive_matrix sdr_correction
+ apply_sdr_correction hdr_matrix_update matrix_lut_values sample_lut
+ score_readings solve_linear);
 
 sub _clamp { my ($v,$lo,$hi)=@_; return $v < $lo ? $lo : ($v > $hi ? $hi : $v); }
 
@@ -172,5 +174,117 @@ sub apply_sdr_correction {
  return \@out;
 }
 
+# Read the 3x3 matrix back out of an HDR10 LUT. Returns undef unless the LUT
+# really is one white-preserving matrix in a plain power gamma.
+sub fit_gamut_matrix {
+ my ($u16,$n)=@_;
+ my $d=$n-1;
+ my $best;
+ foreach my $gexp (2.2,2.4) {
+  my @m;
+  my $ok=1;
+  for my $k (0..2) {
+   my @ata=map { [0,0,0] } (0..2);
+   my @atb=(0,0,0);
+   for(my $b=0;$b<$n;$b+=2) { for(my $g=0;$g<$n;$g+=2) { for(my $r=0;$r<$n;$r+=2) {
+    my $v=$u16->[_payload_index($n,$r,$g,$b)+$k]/4095;
+    next if($v < 0.05 || $v > 0.995);
+    my @x=map { ($_/$d)**$gexp } ($r,$g,$b);
+    my $y=$v**$gexp;
+    for my $i (0..2) { $ata[$i][$_]+=$x[$i]*$x[$_] for(0..2); $atb[$i]+=$x[$i]*$y; }
+   }}}
+   my $row=solve_linear(\@ata,\@atb);
+   if(!$row) { $ok=0; last; }
+   push @m,$row;
+  }
+  next if(!$ok);
+  my ($sum,$count)=(0,0);
+  my $again=matrix_lut_values(\@m,$gexp,$n,"r_fastest",$u16,0);
+  for(my $i=0;$i<@{$u16};$i+=7) { $sum+=($again->[$i]-$u16->[$i])**2; $count++; }
+  my $rms=sqrt($sum/$count);
+  $best={matrix=>\@m,gexp=>$gexp,rms_codes=>$rms} if(!$best || $rms < $best->{rms_codes});
+ }
+ return undef if(!$best || $best->{rms_codes} > 6);
+ foreach my $row (@{$best->{matrix}}) {
+  my $total=$row->[0]+$row->[1]+$row->[2];
+  return undef if(abs($total-1) > 0.02);
+  $_/=$total foreach(@{$row});
+ }
+ return $best;
+}
+
+# A matrix LUT. Greys (and their direct neighbours when the platform guards
+# them) keep the values of the LUT being tuned, or pass through unchanged.
+sub matrix_lut_values {
+ my ($m,$gexp,$n,$order,$source,$neutral_span)=@_;
+ my $d=$n-1;
+ my @lin=map { ($_/$d)**$gexp } (0..$d);
+ my @out;
+ $neutral_span||=0;
+ for my $a (0..$d) { for my $g (0..$d) { for my $c (0..$d) {
+  my ($r,$b)=($order eq "r_fastest") ? ($c,$a) : ($a,$c);
+  my ($hi,$lo)=($r,$r);
+  foreach my $v ($g,$b) { $hi=$v if($v > $hi); $lo=$v if($v < $lo); }
+  if($hi-$lo <= $neutral_span) {
+   if($source) { my $at=3*($c+$n*($g+$n*$a)); push @out,@{$source}[$at..$at+2]; }
+   else { push @out,map { int($_/$d*4095+0.5) } ($r,$g,$b); }
+   next;
+  }
+  foreach my $row (@{$m}) {
+   my $v=$row->[0]*$lin[$r]+$row->[1]*$lin[$g]+$row->[2]*$lin[$b];
+   push @out,int(_clamp($v,0,1)**(1/$gexp)*4095+0.5);
+  }
+ }}}
+ return \@out;
+}
+
+# One correction of the HDR10 matrix. Every row keeps its sum, so greys do not
+# move. Solved for the smallest colour error the eye would see (Lab, with
+# strong colours counting less), brightness counting for less than hue.
+# rows: {measured=>XYZ, target=>XYZ}; target_matrix is container RGB -> XYZ.
+sub hdr_matrix_update {
+ my ($m,$target_matrix,$rows,$white,$gain)=@_;
+ my $inv_m=matrix3_inverse($m) or return undef;
+ my $inv_t=matrix3_inverse($target_matrix) or return undef;
+ my $native=matrix3_multiply($target_matrix,$inv_m);
+ my @unknown=([0,1],[0,2],[1,0],[1,2],[2,0],[2,1]);
+ my @ata=map { [(0)x6] } (0..5);
+ my @atb=(0)x6;
+ foreach my $row (@{$rows}) {
+  my $t=$row->{target};
+  my $x=matrix3_vector_multiply($inv_t,$t);
+  my $lab_t=xyz_to_lab($t,$white);
+  my $lab_m=xyz_to_lab($row->{measured},$white);
+  return undef if(!$lab_t || !$lab_m || !$x);
+  my @scale=(0.3,(1/(1+0.045*sqrt($lab_t->[1]**2+$lab_t->[2]**2)))x2);
+  my @jac;
+  for my $c (0..2) {
+   my @near=@{$t};
+   my $step=($t->[$c] > 0 ? $t->[$c] : $t->[1])*0.001;
+   return undef if(!$step);
+   $near[$c]+=$step;
+   my $lab=xyz_to_lab(\@near,$white);
+   $jac[$_][$c]=$scale[$_]*($lab->[$_]-$lab_t->[$_])/$step for(0..2);
+  }
+  my $per_drive=matrix3_multiply(\@jac,$native);
+  for my $k (0..2) {
+   my @a=map { $per_drive->[$k][$_->[0]]*($x->[$_->[1]]-$x->[$_->[0]]) } @unknown;
+   my $e=$scale[$k]*($lab_t->[$k]-$lab_m->[$k]);
+   for my $i (0..5) { $ata[$i][$_]+=$a[$i]*$a[$_] for(0..5); $atb[$i]+=$a[$i]*$e; }
+  }
+ }
+ my $q=solve_linear(\@ata,\@atb) or return undef;
+ my $largest=0;
+ foreach my $v (@{$q}) { $largest=abs($v) if(abs($v) > $largest); }
+ # A real correction is a few percent. Hold back anything far larger.
+ my $scale=$gain*($largest > 0.3 ? 0.3/$largest : 1);
+ my @new=map { [ @{$_} ] } @{$m};
+ for my $i (0..5) {
+  my ($r,$c)=@{$unknown[$i]};
+  $new[$r][$c]+=$scale*$q->[$i];
+  $new[$r][$r]-=$scale*$q->[$i];
+ }
+ return \@new;
+}
 
 1;
