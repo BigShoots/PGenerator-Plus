@@ -12108,7 +12108,16 @@ sub webui_apply_config (@) {
   }
  }
  my $requested_mode_clock=0;
- if(defined $changes{"mode_idx"} && $changes{"mode_idx"} ne "" && $changes{"mode_idx"} ne "-1") {
+ # Auto (-1) is 1080p60. A blank index (the page had no mode list because the
+ # TV was off) is no selection and must not erase the saved one.
+ if(exists $changes{"mode_idx"}) {
+  $changes{"mode_idx"}=&pg_requested_mode_idx($changes{"mode_idx"});
+  if($changes{"mode_idx"} eq "") {
+   delete $changes{"mode_idx"};
+   if(defined $pgenerator_conf{"mode_idx"}) { $effective{"mode_idx"}=$pgenerator_conf{"mode_idx"}; } else { delete $effective{"mode_idx"}; }
+  }
+ }
+ if(defined $changes{"mode_idx"}) {
   if($changes{"mode_idx"} !~ /^\d+$/) {
    my $result='{"status":"error","message":"Invalid display mode index."}';
    return wantarray ? ($result,0) : $result;

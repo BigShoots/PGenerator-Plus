@@ -87,6 +87,17 @@ sub pg_default_mode_idx (@) {
  return "";
 }
 
+# The index to store for a requested one. Auto ("-1") is 1080p60, never the
+# TV's preferred mode. "" means keep the saved choice: nothing was selected, or
+# the display is off and lists no modes (the renderer start then picks it).
+sub pg_requested_mode_idx (@) {
+ my $idx=shift;
+ return "" if(!defined $idx || $idx eq "");
+ return $idx if($idx ne "-1");
+ my @modes=@_ ? @_ : &pg_mode_list();
+ return &pg_default_mode_idx(@modes);
+}
+
 # Record the timing behind a newly selected mode_idx.
 sub pg_remember_mode_res (@) {
  my $idx=shift;
@@ -1333,9 +1344,12 @@ sub pgenerator_cmd (@) {
     my $set_twin=&pg_mode_userdef_twins(scalar(`timeout 3 $modetest 2>/dev/null`))->{$set_idx};
     $set_idx=$set_twin if(defined $set_twin);
    }
-   &sudo("SET_PGENERATOR_CONF","mode_idx",$set_idx);
-   $pgenerator_conf{"mode_idx"}=$set_idx;
-   &pg_remember_mode_res($set_idx);
+   $set_idx=&pg_requested_mode_idx($set_idx);
+   if($set_idx ne "") {
+    &sudo("SET_PGENERATOR_CONF","mode_idx",$set_idx);
+    $pgenerator_conf{"mode_idx"}=$set_idx;
+    &pg_remember_mode_res($set_idx);
+   }
    unlink("$info_dir/GET_MODES_AVAILABLE.info");
    unlink("$info_dir/GET_MODE.info");
    unlink("$info_dir/GET_HDMI_INFO.info");
