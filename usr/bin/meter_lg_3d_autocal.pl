@@ -4142,7 +4142,24 @@ sub fine_tune_steps {
    push @steps,$code_step->("$name $sat%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
    $steps[-1]{"level_index"}=$l;
    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
+   $steps[-1]{"pale"}=1 if($sat <= 50 && $l < 2);
   }}
+ }
+ if($hdr) {
+  # The hues between the main ones, pale and dim like most real pictures.
+  my $half=0.5**2.2;
+  foreach my $c (["Orange",1,$half,0],["Yellow green",$half,1,0],["Blue green",0,1,$half],["Azure",0,$half,1],["Violet",$half,0,1],["Rose",1,0,$half]) {
+   my ($name,@on)=@{$c};
+   my $xyz=matrix3_vector_multiply($primaries,\@on);
+   my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
+   my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)/2,$wy+($xyz->[1]/$sum-$wy)/2);
+   my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
+   my ($top)=sort { $b <=> $a } @{$linear};
+   push @steps,$code_step->("$name 50% low","colour",[ map { my $v=$_/$top*$levels[0]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
+   $steps[-1]{"level_index"}=0;
+   $steps[-1]{"level_nits"}=$levels[0]{"nits"};
+   $steps[-1]{"pale"}=1;
+  }
  }
  return @steps;
 }
@@ -4246,12 +4263,19 @@ sub fine_tune_measure {
    # after the TV's tone curve, on a 2.2 power curve that ends at its white.
    signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
     : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
-   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"}) : ()),
+   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"},pale=>$step->{"pale"}?1:0) : ()),
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];
  my $score=PGLutFineTune::score_readings(\@rows,$white);
  die "Unable to score the fine tune readings\n" if(!$score);
+ # Pale colours are most of a real picture, so they are also judged apart.
+ my @pale=map { $_->{"delta_e_2000"} } grep { $_->{"pale"} } @rows;
+ if(@pale) {
+  $score->{"pale"}=0;
+  $score->{"pale"}+=$_/@pale foreach(@pale);
+  log_line(sprintf("fine tune %s: pale colours average dE2000 %.3f",$label,$score->{"pale"}));
+ }
  log_line(sprintf("fine tune %s: average dE2000 %.3f, highest %.3f (white %.2f, grey %.2f)",
   $label,$score->{"mean"},$score->{"max"},$white_y,$grey_y));
  log_line("fine tune read ".join(" ",$_->{"name"},"measured",map({sprintf("%.4f",$_)} @{$_->{"measured"}}),
@@ -4411,9 +4435,10 @@ sub run_fine_tune {
   my $gain=$score->{"mean"}-$new->{"mean"};
   # Two reads of the same colour differ by a few hundredths.
   my $higher=$new->{"max"} > $score->{"max"}+0.05 ? 1 : 0;
-  my $better=($gain > 0.02 && !$higher) ? 1 : 0;
+  my $paler=(defined($score->{"pale"}) && defined($new->{"pale"}) && $new->{"pale"} > $score->{"pale"}+0.05) ? 1 : 0;
+  my $better=($gain > 0.02 && !$higher && !$paler) ? 1 : 0;
   push @{$ft->{"scores"}},{ round=>$round, mean=>$new->{"mean"}, max=>$new->{"max"}, kept=>json_bool($better),
-   ($higher ? (higher_max=>json_true()) : ()) };
+   ($higher ? (higher_max=>json_true()) : ()), ($paler ? (worse_pale=>json_true()) : ()) };
   write_state($state);
   if(!$better) {
    fine_tune_discard($tried);
@@ -4422,7 +4447,7 @@ sub run_fine_tune {
    my %now=map { $_->{"name"} => $_->{"delta_e_2000"} } @{$tried->{"measured"}{"rows"}};
    my @worse=grep { defined($now{$_}) && $now{$_} > $was{$_}+0.1 } sort keys %was;
    last if(!@worse);
-   log_line(sprintf("fine tune: the highest error went from %.2f to %.2f, trying again without %s",$score->{"max"},$new->{"max"},join(", ",@worse)));
+   log_line(sprintf("fine tune: the highest error went from %.2f to %.2f%s, trying again without %s",$score->{"max"},$new->{"max"},($paler ? sprintf(" and the pale colours from %.2f to %.2f",$score->{"pale"},$new->{"pale"}) : ""),join(", ",@worse)));
    my %skip=map { $_=>1 } @worse;
    $_->{"weight"}=$skip{$_->{"name"}} ? 0 : 1 foreach(@{$best->{"measured"}{"rows"}});
    $held=1;
