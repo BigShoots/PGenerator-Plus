@@ -1170,9 +1170,10 @@ __PG_LOGO_DARK__
     <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:14px">Choose how the display is profiled before the 3D LUT is solved and uploaded. Greyscale / 1D should already be calibrated. Regardless of profiling method, the worker always generates and uploads a full <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> 12-bit payload for the active picture mode. Patch counts below are the profile measurements only.</div>
     <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalProfileSource">Profiling method</label>
     <select id="meterLg3dModalProfileSource" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box;margin-bottom:10px">
-     <option value="matrix">Matrix (5-point) — 5 patches, fastest</option>
+     <option value="finetune" selected>Matrix + Fine tune (recommended)</option>
+     <option value="matrix">Matrix only — 5 patches, fastest</option>
      <option value="skeleton">Skeleton (multi-level WRGB) — 45 patches</option>
-     <option value="hybrid3" selected>Hybrid 3&sup3; — 63 patches (recommended)</option>
+     <option value="hybrid3">Hybrid 3&sup3; — 63 patches</option>
      <option value="hybrid5">Hybrid 5&sup3; — 161 patches</option>
      <option value="hybrid9">Hybrid 9&sup3; — 765 patches</option>
      <option value="lattice">Lattice series — full N&sup3; volume only</option>
@@ -1182,6 +1183,7 @@ __PG_LOGO_DARK__
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalHdrBuilder">3D LUT builder</label>
      <select id="meterLg3dModalHdrBuilder" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"><option value="finetune">Matrix + Fine tune (recommended)</option><option value="matrix">Matrix only (5 patches)</option></select>
     </div>
+    <label id="meterLg3dModalFineTuneRow" title="Measures 18 colours and white through the new LUT on the TV and corrects what is still off, up to twice. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 3 to 10 minutes." style="display:none;align-items:center;gap:8px;font-size:.8rem;color:var(--text);cursor:pointer;margin-bottom:10px"><input type="checkbox" id="meterLg3dModalFineTune" onchange="meterLg3dModalProfileSourceChanged()" style="accent-color:var(--accent,#5b7fff)"> Fine tune the LUT after profiling</label>
     <div id="meterLg3dModalLatticeRow" style="display:none;margin-bottom:10px">
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px" for="meterLg3dModalLatticeSeries">Lattice series</label>
      <select id="meterLg3dModalLatticeSeries" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"></select>
@@ -2364,16 +2366,18 @@ __PG_AUTOMATION_CARD__
 		     <span class="fac-option-main">3D LUT profiling</span>
 		     <span class="fac-option-controls">
 		      <select id="meterFullAutoCalProfilingMethod" onchange="meterFullAutoCalProfilingMethodChanged()">
-		       <option value="matrix">Matrix (5 patches)</option>
+		       <option value="finetune" selected>Matrix + Fine tune (recommended)</option>
+		       <option value="matrix">Matrix only (5 patches)</option>
 		       <option value="skeleton">Skeleton WRGB (45 patches)</option>
-		       <option value="hybrid3" selected>Hybrid 3³ (63 patches)</option>
+		       <option value="hybrid3">Hybrid 3³ (63 patches)</option>
 		       <option value="hybrid5">Hybrid 5³ (161 patches)</option>
 		       <option value="hybrid9">Hybrid 9³ (765 patches)</option>
 		       <option value="lattice">Lattice series… (N³ only)</option>
 		      </select>
 		      <select id="meterFullAutoCalLatticeSeries" style="display:none"></select>
+		      <span id="meterFullAutoCalFineTuneWrap" title="Measures 18 colours and white through the new LUT on the TV and corrects what is still off, up to twice. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 3 to 10 minutes." style="display:none;align-items:center;gap:6px"><input type="checkbox" id="meterFullAutoCalFineTune"> Fine tune after profiling</span>
 		     </span>
-		     <span class="fac-option-hint">Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> upload.</span>
+		     <span class="fac-option-hint">Fine tune measures 18 colours through the new LUT and corrects what is still off. Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> upload.</span>
 		    </label>
 		   </div>
 	  </div>

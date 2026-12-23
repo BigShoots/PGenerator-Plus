@@ -4293,6 +4293,30 @@ sub fine_tune_correct {
   cube=>PGLutFineTune::apply_sdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",$corr,$gexp,$target_y,$span) };
 }
 
+# How far the colours moved compared with what the correction asked for. About
+# 100% means the TV uses the LUT the way the correction assumes. The number is
+# only logged: a round is kept or thrown away on its measured errors.
+sub fine_tune_log_response {
+ my ($before,$lut,$after,$round)=@_;
+ my $p=PGLutFineTune::fit_drive_matrix($before->{"rows"}) or return;
+ my %now=map { $_->{"name"} => $_->{"measured"} } @{$after->{"rows"}};
+ my ($got,$asked)=(0,0);
+ my @each;
+ foreach my $row (@{$before->{"rows"}}) {
+  my $m=$now{$row->{"name"}} or next;
+  my $y=$row->{"target"}[1] or next;
+  my $drive=PGLutFineTune::sample_lut($lut->{"payload"},$lut->{"payload_size"},$row->{"signal"});
+  my @change=map { $drive->[$_]**$lut->{"gexp"}-$row->{"drive"}[$_] } (0..2);
+  my $want=matrix3_vector_multiply($p,\@change);
+  my ($g,$a)=(0,0);
+  for my $c (0..2) { my $w=$want->[$c]/$y; $a+=$w*$w; $g+=$w*($m->[$c]-$row->{"measured"}[$c])/$y; }
+  $got+=$g; $asked+=$a;
+  push @each,sprintf("%s %.0f%%",$row->{"name"},100*$g/$a) if($a > 0.0004);
+ }
+ return if($asked <= 1e-6);
+ log_line(sprintf("fine tune correction %d: colours moved %.0f%% of what was asked%s",$round,100*$got/$asked,@each ? " (".join(", ",@each).")" : ""));
+}
+
 # Write one LUT to the TV and require it to be confirmed.
 sub fine_tune_upload {
  my ($config,$state,$path,$label)=@_;
@@ -4371,6 +4395,7 @@ sub run_fine_tune {
    $on_tv=$round;
    fine_tune_upload($config,$state,$tried->{"export"}{"payload_path"},"Loading correction $round on the TV");
    $tried->{"measured"}=fine_tune_measure($config,$state,$round,"Checking correction $round");
+   eval { fine_tune_log_response($best->{"measured"},$next,$tried->{"measured"},$round); };
    1;
   };
   my $error=$ok ? "" : ($@||"Fine tune failed");

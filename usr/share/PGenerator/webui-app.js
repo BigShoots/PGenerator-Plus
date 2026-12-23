@@ -20905,7 +20905,7 @@ function meterIs3dLutProfileChartContext(){
 // operator opens the 3D LUT AutoCal sub-tab or starts a run.
 function meterLg3dPrepareChartContext(opts){
  const o=opts||{};
- const method=String(o.method||'').toLowerCase();
+ let method=String(o.method||'').toLowerCase();
  let series=o.series||null;
  if(!series&&meterLg3dIsVolumeMethod(method)){
   if(method==='skeleton') series=meterCustomSeriesById(920);
@@ -20913,10 +20913,11 @@ function meterLg3dPrepareChartContext(opts){
   else series=meterLg3dSelectedLatticeSeries();
  }
  if(!series&&!method){
-  // Tab open / default preview: last modal source or Hybrid 3³.
-  const src=(typeof meterLg3dProfileSourceValue==='function')?meterLg3dProfileSourceValue():'hybrid3';
+  // Tab open / default preview: last modal source or Matrix + Fine tune.
+  const src=(typeof meterLg3dProfileSourceValue==='function')?meterLg3dProfileSourceValue():'finetune';
   const resolved=(typeof meterLg3dResolveProfilingChoice==='function')?meterLg3dResolveProfilingChoice(src,null):null;
-  series=(resolved&&resolved.series)||meterCustomSeriesById(923);
+  if(resolved&&resolved.method==='matrix') method='matrix';
+  else series=(resolved&&resolved.series)||meterCustomSeriesById(923);
  }
  meterSeriesTab='autocal';
  try{ meterSetAutoCalSeriesChoice('3d-lut'); }catch(e){}
