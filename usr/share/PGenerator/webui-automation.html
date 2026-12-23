@@ -397,7 +397,7 @@
    <details id="pgAutomationQualitySection"><summary>Post-Reading Quality Limits</summary>
     <label class="meter-toggle"><input id="pgAutomationQuality" type="checkbox"> Enable Quality Checks</label>
     <div class="field"><label for="pgAutomationQualityPolicy">Acceptance policy</label><select id="pgAutomationQualityPolicy"><option value="audit">Audit only — retain existing workflow</option><option value="enforce">Enforce before Apply to All Inputs</option></select></div>
-    <p class="auto-muted">Audit flags missed limits and continues. Enforce measures first and blocks Apply to All Inputs unless every selected sweep passes. Uses the ΔE formula selected above.</p>
+    <p class="auto-muted">Audit flags missed limits and continues. Enforce measures first and blocks Apply to All Inputs unless every selected sweep passes. Greyscale uses the ΔE formula selected above; ColorChecker and saturation use ΔE2000.</p>
     <table><thead><tr><th>Sweep</th><th>Average ΔE</th><th>Maximum ΔE</th></tr></thead><tbody>
      <tr><td>Greyscale</td><td><input id="pgAutomationQualityAvg" type="number" min="0" step=".1" value="2" aria-label="Greyscale average limit"></td><td><input id="pgAutomationQualityMax" type="number" min="0" step=".1" value="5" aria-label="Greyscale maximum limit"></td></tr>
      <tr><td>ColorChecker</td><td><input id="pgAutomationQualityColorsAvg" type="number" min="0" step=".1" value="2" aria-label="ColorChecker average limit"></td><td><input id="pgAutomationQualityColorsMax" type="number" min="0" step=".1" value="5" aria-label="ColorChecker maximum limit"></td></tr>
