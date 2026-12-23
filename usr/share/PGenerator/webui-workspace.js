@@ -5128,7 +5128,9 @@ function meterSyncStabilizationAvailability(){
  const available=!!meterDetected;
  if(checkbox){
   checkbox.disabled=!available;
-  checkbox.title=available?'':'Connect a meter to use the stabilization pattern';
+  // An empty title would hide the label's own tooltip while over the box.
+  if(available) checkbox.removeAttribute('title');
+  else checkbox.title='Connect a meter to use the stabilization pattern';
  }
  if(measurementOnly) measurementOnly.disabled=!available;
  if(gear) gear.disabled=!available;
