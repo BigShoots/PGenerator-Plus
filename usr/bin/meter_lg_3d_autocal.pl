@@ -1465,7 +1465,8 @@ sub model_from_readings {
   $wrgb_white_ratio=$white_y/$add_y;
  }
  my $volume_method=lc((ref($config) eq "HASH" && $config->{"method"}) ? $config->{"method"} : ($method||""));
- my $colour_uses_white=sdr_colour_reaches_white($signal_mode,$volume_method,$chromatic_white_y,$white_y);
+ my $colour_uses_white=sdr_colour_reaches_white($signal_mode,$volume_method,
+  ($wrgb_force eq "wrgb" || ($wrgb_force eq "" && $wrgb_white_ratio > 1.0001)) ? 1 : 0,$chromatic_white_y,$white_y);
  if($colour_uses_white) {
   $chromatic_white_y=$white_y;
   $wrgb_comp_source.="_sdr_white";
@@ -4248,13 +4249,14 @@ sub wrgb_chroma_luma_comp_enabled {
 # Lowering the colour targets to R+G+B, plus the mid-saturation dimming meant
 # for HDR peaks where white is far above R+G+B, only made SDR colours too dim.
 # The multi-level profile (hybrid/skeleton) measures the panel's real mixing,
-# so the solve aims at the true target there.
+# so the solve aims at the true target there. Other panel types are unchanged.
 sub sdr_colour_reaches_white {
- my ($signal_mode,$method,$cw,$wy)=@_;
+ my ($signal_mode,$method,$is_wrgb,$cw,$wy)=@_;
+ return 0 if(!$is_wrgb);
  return 0 if(lc($signal_mode||"") ne "sdr");
  return 0 if($method ne "hybrid" && $method ne "skeleton");
  return 0 if(!($wy > 0 && $cw > 0));
- return ($cw < $wy && $cw >= $wy*0.90) ? 1 : 0;
+ return ($cw >= $wy*0.90 && $cw <= $wy*1.10) ? 1 : 0;
 }
 
 sub wrgb_mid_sat_matrix_blend_enabled {
