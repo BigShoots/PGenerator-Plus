@@ -3511,6 +3511,8 @@ sub webui_lg_factory_calibration_reset (@) {
  return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Connect the LG TV before resetting calibration data." }) if($client_key eq "");
  my $picture_mode=$payload->{"picture_mode"}||$clients->{"calibration_picture_mode"}||"";
  my $signal_mode=lc($payload->{"signal_mode"}||"sdr");
+ # Confirmed on SDR picture modes only so far.
+ return &lg_encode_json({ status => "error", delivery_state => "not-sent", message => "Removing calibration data is available for SDR picture modes only. Switch the output to SDR first." }) if($signal_mode ne "sdr");
  my $stale_cleanup=&lg_clear_stale_calibration_mode_for_reset($clients,$ip,$client_key,$picture_mode,$signal_mode);
  return &lg_encode_json($stale_cleanup) if(ref($stale_cleanup) eq "HASH" && ($stale_cleanup->{"status"}||"") ne "ok");
  my $result=&lg_helper_run({

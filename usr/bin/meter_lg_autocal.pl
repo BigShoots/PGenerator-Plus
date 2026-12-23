@@ -18598,7 +18598,6 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
    my ($bok,$bmsg)=$upload_dpg->($current_dpg);
    return "SDR26 1D DPG identity baseline upload failed: ".$bmsg if(!$bok);
   }
-  log_flat_response_check($config,$state,\@ordered) if(!cancelled());
 
   # Headroom pre-curve is YCbCr-Limited-only. It seeds idx 940 (legal 100%)
   # and idx 1023 (109% peak) for the legal-expanded super-white model.
@@ -22526,47 +22525,6 @@ sub log_patch_screen_settings {
  return;
 }
 
-# Diagnostic only: read a few greys with the flat 1D curve loaded, before any
-# correction. It shows whether the TV changes the signal by itself. Nothing in
-# the calibration uses these readings.
-sub log_flat_response_check {
- my ($config,$state,$steps)=@_;
- local $@;
- eval {
-  my @wanted=(109,100,99,75,50,25,10);
-  my (@picked,%seen);
-  foreach my $want (@wanted) {
-   my ($best)=sort { abs(($a->{"ire"}+0)-$want) <=> abs(($b->{"ire"}+0)-$want) }
-    grep { ref($_) eq "HASH" && defined($_->{"ire"}) } @$steps;
-   next if(!$best || abs(($best->{"ire"}+0)-$want) > 0.6 || $seen{$best->{"ire"}+0}++);
-   push @picked,{%$best};
-  }
-  my ($top_y,$top_s);
-  foreach my $step (@picked) {
-   last if(cancelled());
-   $state->{"current_name"}=sprintf("TV response check %g%%",$step->{"ire"}+0);
-   $state->{"phase"}="reading";
-   $state->{"message"}="Reading the TV without corrections for the diagnostic log";
-   set_state_active_step($state,$step,ddc_target_for_step($step));
-   clear_state_step_measurements($state);
-   write_state($state);
-   my ($reading,$error)=read_step({%$config,read_attempts=>1},$step,$state);
-   if($error || ref($reading) ne "HASH") {
-    log_line(sprintf("Flat response check: %g%% code %s: no reading: %s",$step->{"ire"}+0,$step->{"r"}//"?",$error||"unknown"));
-    next;
-   }
-   my $y=luminance($reading);
-   my $stimulus=defined($step->{"target_stimulus"}) ? $step->{"target_stimulus"}+0 : $step->{"ire"}+0;
-   ($top_y,$top_s)=($y+0,$stimulus) if(!defined($top_y) && defined($y) && $y > 0);
-   my $gamma=(defined($top_y) && defined($y) && $y > 0 && $stimulus > 0 && $stimulus < $top_s-0.01)
-    ? sprintf("%.3f",log($y/$top_y)/log($stimulus/$top_s)) : "n/a";
-   log_line(sprintf("Flat response check: %g%% code %s | Y %.4f cd/m2 | x=%.4f y=%.4f | %.2f%% of top patch | gamma from top patch %s",
-    $step->{"ire"}+0,$step->{"r"}//"?",$y//0,$reading->{"x"}//0,$reading->{"y"}//0,$top_y ? 100*($y//0)/$top_y : 0,$gamma));
-  }
-  1;
- } or log_line("Flat response check stopped: ".substr("$@",0,200));
- return;
-}
 
 sub restore_factory_levels_for_autocal {
  my ($config,$state)=@_;

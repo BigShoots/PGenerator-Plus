@@ -4795,7 +4795,6 @@ sub lg_hdr_calman_reset_workflow (@) {
  # calibration defaults before the unity LUT resets below. A single
  # rejection is recorded in @steps but does not abort the workflow.
  &lg_log_stored_luts($session,"hdr_reset","before",$cal_mode);
- my $factory_clear=&lg_factory_clear_slots($session,$cal_mode,"hdr10",$connect_timeout + 6);
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -4871,7 +4870,6 @@ sub lg_hdr_calman_reset_workflow (@) {
   calibration_picture_mode => $cal_mode,
   %picture_mode_probe,
   hdr_calman_reset => &json_true(),
-  factory_clear => $factory_clear,
   bt2020_matrix_identity => &json_true(),
   bt2020_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
@@ -4943,7 +4941,6 @@ sub lg_dv_calman_reset_workflow (@) {
   });
  }
 
- my $factory_clear=&lg_factory_clear_slots($session,$cal_mode,"dv",$connect_timeout + 6);
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -5048,7 +5045,6 @@ sub lg_dv_calman_reset_workflow (@) {
   calibration_picture_mode => $cal_mode,
   %picture_mode_probe,
   dv_calman_reset => &json_true(),
-  factory_clear => $factory_clear,
   bt2020_matrix_identity => &json_true(),
   bt2020_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
@@ -5202,8 +5198,6 @@ sub lg_sdr_calman_reset_workflow (@) {
   return &json_error($start_message||"LG TV rejected SDR calibration reset start.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, steps => \@steps });
  }
  &lg_log_stored_luts($session,"sdr_reset","before",$cal_mode);
- # Remove what is stored first; the flat LUTs below are then the only data.
- my $factory_clear=&lg_factory_clear_slots($session,$cal_mode,"sdr",$connect_timeout + 6);
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5268,7 +5262,6 @@ foreach my $item (
   active_picture_mode => $active_picture_mode,
   calibration_picture_mode => $cal_mode,
   sdr_calman_reset => &json_true(),
-  factory_clear => $factory_clear,
   bt709_matrix_identity => &json_true(),
   bt709_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
