@@ -252,6 +252,44 @@ function pgAutomationStateBadge(status){
  badge.style.color=status==='complete'?'var(--green)':['starting','checking','running','stopping','completing'].includes(status)?'var(--accent)':['paused','interrupted','complete-with-warnings'].includes(status)?'var(--orange)':['failed','blocked'].includes(status)?'var(--red)':'var(--text2)';
 }
 function pgAutomationEscape(value){return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+// The status poll repaints whole blocks every 2 s. Writing the same markup again
+// closed folds the user had open, dropped keyboard focus to the page and lost a
+// click that straddled the repaint, so unchanged markup is left alone and
+// changed markup gets its folds, scroll positions and focus back.
+function pgAutomationKeepView(root,paint){
+ if(!root||typeof root.querySelectorAll!=='function'||typeof root.contains!=='function'){paint();return;}
+ const foldKey=el=>String(el.querySelector('summary')?.textContent||'').replace(/\d+/g,'#').trim();
+ const folds=new Map();
+ root.querySelectorAll('details').forEach(el=>{if(!el.dataset.sectionKey&&!el.dataset.chartKey)folds.set(foldKey(el),{open:el.open,tops:[...el.querySelectorAll('*')].filter(node=>node.scrollTop>0).map(node=>[node.className,node.scrollTop])});});
+ const focusable='button,a[href],summary,input,select,[tabindex]';
+ const name=el=>el.tagName+'|'+(el.id||el.dataset.jobIndex||el.getAttribute('onclick')||String(el.textContent||'').replace(/\d+/g,'#').trim());
+ const held=document.activeElement&&document.activeElement!==root&&root.contains(document.activeElement)?document.activeElement:null;
+ const heldName=held?name(held):'';
+ paint();
+ root.querySelectorAll('details').forEach(el=>{
+  if(el.dataset.sectionKey||el.dataset.chartKey)return;
+  const was=folds.get(foldKey(el));if(!was)return;
+  if(el.open!==was.open)el.open=was.open;
+  was.tops.forEach(([className,top])=>{const node=[...el.querySelectorAll('*')].find(node=>node.className===className);if(node)node.scrollTop=top;});
+ });
+ if(held&&!held.isConnected)[...root.querySelectorAll(focusable)].find(el=>name(el)===heldName)?.focus({preventScroll:true});
+}
+function pgAutomationPaint(root,html){
+ if(root._pgHtml===html&&root.firstChild)return;
+ pgAutomationKeepView(root,()=>{root.innerHTML=html;});
+ root._pgHtml=html;
+}
+// Worker messages name patches and steps the way the log does. The log keeps
+// them verbatim; the page says the same thing in the words it uses elsewhere.
+function pgAutomationWorkerText(text){
+ return String(text==null?'':text).replace(/\b(?:SDR26|HDR20|HDR10|HLG|Dolby Vision) 1D DPG(?: greyscale)?:?\s*/g,'').replace(/\bsdr26_(?=[\d.]+%)/g,'').replace(/^Auto Cal (?=[\d.]+%)/,'')
+  .replace(/^\(([^()]+)\)$/,(all,inner)=>inner.charAt(0).toUpperCase()+inner.slice(1)).replace(/\s*\|\s*/g,' · ').replace(/\bAttempt (\d+)\/(\d+)/g,'attempt $1 of $2')
+  .replace(/\bdE (?=[\d.])/g,'ΔE ').replace(/<=\s*([\d.]+)/g,'$1 or lower').replace(/\bcd\/m2\b/g,'cd/m²');
+}
+function pgAutomationOnScreen(el){
+ if(typeof document!=='undefined'&&document.hidden)return false;
+ return !el||typeof el.getClientRects!=='function'||el.getClientRects().length>0;
+}
 function pgAutomationClone(value){return value==null?value:JSON.parse(JSON.stringify(value));}
 function pgAutomationEl(id){return document.getElementById('pgAutomation'+id);}
 function pgAutomationLutLabel(){
@@ -994,8 +1032,8 @@ function pgAutomationFillRecipe(recipe){
 function pgAutomationOpenEditor(target,recipe,index){
  pgAutomation.editorTarget=target||'queue';pgAutomation.editingQueueIndex=index==null?null:index;
  pgAutomationFillRecipe(recipe);
- pgAutomationEl('EditorTitle').textContent=target==='recipe'?'Configure Saved Recipe':index==null?'Add Queue Item':'Configure Item '+(index+1);
- pgAutomationEl('EditorSave').textContent=target==='recipe'?'Save Recipe':index==null?'Add to Queue':'Save Item';
+ pgAutomationEl('EditorTitle').textContent=target==='recipe'?'Configure saved recipe':index==null?'Add job':'Configure job '+(index+1);
+ pgAutomationEl('EditorSave').textContent=target==='recipe'?'Save Recipe':index==null?'Add to Queue':'Save job';
  pgAutomationEl('SaveAsRecipeLabel').style.display=target==='recipe'?'none':'';
  pgAutomationEl('EditorError').textContent='';
  pgAutomationOpenDialog(pgAutomationEl('Editor'));
@@ -1150,6 +1188,7 @@ function pgAutomationRenderQueue(){
  pgAutomationEl('QueueContext').innerHTML=pgAutomation.editingRunId?'Editing pending items for '+pgAutomationEscape(pgAutomation.editingRunId)+'. Active and completed items are locked. <button class="btn btn-sm btn-secondary" id="pgAutomationStopEditingButton" type="button" style="margin:4px 0 8px" onclick="pgAutomationStopEditing()">Stop editing</button>':'';
  pgAutomationEl('SavePendingButton').style.display=pgAutomation.editingRunId?'':'none';
  pgAutomationEl('StartButton').style.display=pgAutomation.editingRunId?'none':'';
+ const hint=pgAutomationEl('ReorderHint');if(hint)hint.hidden=count<2;
  pgAutomationEl('QueueItems').innerHTML=pgAutomation.queue.items.length?pgAutomation.queue.items.map((item,i)=>{
   const locked=pgAutomationQueueLocked(i);
   return '<div class="auto-item" data-queue-index="'+i+'"><div><span class="auto-number">'+(i+1)+'</span>'+(locked?'':'<button type="button" class="auto-reorder" aria-label="Reorder job '+(i+1)+': '+pgAutomationEscape(item.name)+'" title="Drag to reorder; arrow keys move up or down" onpointerdown="pgAutomationDragStart(event,'+i+')" onkeydown="pgAutomationReorderKey(event,'+i+')">⠿</button>')+'</div><div><strong>'+pgAutomationEscape(item.name||'Job '+(i+1))+'</strong>'+pgAutomationDriftBadge(item)+pgAutomationJobSummary(item)+'<details class="auto-job-details"><summary>Settings and targets</summary>'+pgAutomationItemSummary(item)+'</details></div><div class="auto-actions">'+(locked?'<span class="auto-muted">'+pgAutomationEscape(item.status||'Locked')+'</span>':'<button class="btn btn-sm btn-secondary" onclick="pgAutomationQueueEdit('+i+')">Configure</button><details class="auto-menu"><summary aria-label="Actions for job '+(i+1)+'">More</summary><div class="auto-menu-panel"><button class="btn btn-sm btn-secondary" '+(i===0||pgAutomationQueueLocked(i-1)?'disabled ':'')+'onclick="pgAutomationQueueMove('+i+',-1)">Move up</button><button class="btn btn-sm btn-secondary" '+(i===pgAutomation.queue.items.length-1||pgAutomationQueueLocked(i+1)?'disabled ':'')+'onclick="pgAutomationQueueMove('+i+',1)">Move down</button><button class="btn btn-sm btn-secondary" onclick="pgAutomationQueueDuplicate('+i+')">Duplicate job</button><button class="btn btn-sm btn-secondary" onclick="pgAutomationQueueRemove('+i+')">Remove job</button></div></details>')+'</div></div>';
@@ -1282,7 +1321,7 @@ async function pgAutomationLoadQueue(){
   pgAutomationEl('SavedQueueSelect').value=pgAutomation.selectedQueue;pgAutomationQueueSelectionChanged();return;
  }
  pgAutomation.queue=pgAutomationClone(queue);pgAutomation.queue.name=pgAutomationQueueName(pgAutomation.queue.name);pgAutomation.editingRunId='';pgAutomation.firstPending=0;pgAutomation.selectedQueue=value;pgAutomation.loadedQueueSnapshot=JSON.stringify(pgAutomation.queue);pgAutomationSaveDraft();pgAutomationRenderQueue();pgAutomationQueueSelectionChanged();
- pgAutomationNotice('Queue loaded. Configure, reorder or remove items before starting.');
+ pgAutomationNotice('Queue loaded. Configure, reorder or remove jobs before starting.');
 }
 async function pgAutomationDeleteQueue(){
  const value=pgAutomationValue('SavedQueueSelect',''),queue=pgAutomation.queues.find(queue=>'saved:'+queue.id===value);
@@ -1576,21 +1615,22 @@ function pgAutomationRenderProgress(){
   // This box sits above the tab strip, so it is on screen from History and
   // Live Run too. Keep naming the Queue tab: "select Run queue" is not
   // actionable from a tab that does not show that button.
-  box.innerHTML='<strong>'+(run.preflight_only?'Last readiness check ':'Last batch ')+pgAutomationEscape(run.status.replace(/-/g,' '))+' · '+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Calibration queue')+'</strong><p class="auto-muted">'+(run.preflight_only?'This checked the queue only — no calibration was performed. Return to Queue and select Run queue to calibrate.':'No calibration is running. Jobs and results are saved in History.')+'</p>'
+  pgAutomationPaint(box,'<strong>'+(run.preflight_only?'Last readiness check ':'Last batch ')+pgAutomationEscape(run.status.replace(/-/g,' '))+' · '+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Calibration queue')+'</strong><p class="auto-muted">'+(run.preflight_only?'This checked the queue only — no calibration was performed. Return to Queue and select Run queue to calibrate.':'No calibration is running. Jobs and results are saved in History.')+'</p>'
    +(run.status==='failed'?pgAutomationFailureHtml(run):'')
    +(pgAutomation.statusError?'<p>'+pgAutomationEscape(pgAutomation.statusError)+'</p>':'')
    +pgAutomationRunWarningsHtml(run)
-   +'<button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationClearLastRun()">'+(run.preflight_only?'Clear last check':'Clear last batch')+'</button>';
+   +'<div class="auto-actions auto-actions-start">'+(run.preflight_only?'':'<button class="btn btn-sm btn-primary" type="button" onclick="pgAutomationOpenRun()">View results</button>')
+   +'<button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationClearLastRun()">'+(run.preflight_only?'Clear last check':'Clear last batch')+'</button></div>');
   return;
  }
- let title='',message='',issues=[],completed=0,total=0,error=false;
+ let title='',message='',issues=[],completed=0,total=0,error=false,finished=false;
  if(showRun){
   const items=run.items||[],index=run.active_item==null?-1:Number(run.active_item);total=items.length;
   completed=items.filter(item=>/^complete(?:-with-warnings)?$/.test(item.status)).length;
   title=(index>=0?'Job '+(index+1)+' of '+total+': '+(items[index]?.name||''):(run.queue_name||'Queue'))+' · '+run.status;
   const runnerEntries=(pgAutomation.current?.activity?.entries||[]).filter(entry=>entry.source==='Runner');const latest=runnerEntries[runnerEntries.length-1];
   message=(run.status==='running'?run.operation_progress?.message:null)||(run.active_stage==='queue-preflight'?latest?.message:null)||run.worker_status?.message||latest?.message||run.worker_status?.current_name||pgAutomationStageLabel(run.active_stage);
-  message=String(message).replace(/^Job \d+ \| /,'');
+  message=pgAutomationWorkerText(String(message).replace(/^Job \d+ \| /,''));
   if(run.active_stage==='queue-preflight'){
    title='Checking the whole queue'+(index>=0?' · Job '+(index+1)+' of '+total:'');
    const checked=run.preflight_result;
@@ -1613,7 +1653,8 @@ function pgAutomationRenderProgress(){
   total=pre.total_items||0;completed=(pre.items||[]).filter(item=>['checked','checked-limited'].includes(item.status)).length;
   title=pre.status==='checking'?'Checking '+(pre.active_item==null?'TV and meter':'job '+(Number(pre.active_item)+1)+' of '+total):pre.status==='ready'?'Last readiness check passed':pre.status==='started'?'Launching calibration runner':'Last readiness check did not pass';
   const elapsed=pgAutomationPreflightElapsed(pre);
-  message=(pre.queue_name?pre.queue_name+' · ':'')+(pre.message||'')+(elapsed!=null?' · '+elapsed+' s elapsed':'');
+  message=(pre.queue_name?pre.queue_name+' · ':'')+(pre.message||'')+(elapsed!=null?' · '+(['checking','started'].includes(pre.status)?elapsed+' s elapsed':'took '+elapsed+' s'):'');
+  finished=['ready','blocked','failed','interrupted'].includes(pre.status);
   issues=pre.issues||[];error=['blocked','failed','interrupted'].includes(pre.status)||issues.some(issue=>issue.level==='error');
  }else if(!pgAutomation.lastProblem&&!pgAutomation.statusError){box.style.display='none';return;}
  if(pgAutomation.statusError){error=true;issues=[{message:pgAutomation.statusError},...issues];}
@@ -1624,10 +1665,11 @@ function pgAutomationRenderProgress(){
  }
  box.style.display='';box.dataset.error=String(error);box.setAttribute('role',error?'alert':'status');
  const unique=[...new Set(issues.map(pgAutomationIssueText).filter(Boolean))];
- box.innerHTML='<strong>'+pgAutomationEscape(title||(error?'Automation needs attention':'Automation'))+'</strong><div class="auto-muted">'+pgAutomationEscape(message)+'</div>'
-  +((showRun||pre)?pgAutomationProgressMeters(showRun?run:null,pre)+pgAutomationReadoutsHtml(showRun?run:null,pre,completed,total,showRun):'')
+ pgAutomationPaint(box,'<strong>'+pgAutomationEscape(title||(error?'Automation needs attention':'Automation'))+'</strong><div class="auto-muted">'+pgAutomationEscape(message)+'</div>'
+  // A finished check has nothing left to time, so it shows its outcome only.
+  +(finished?(total&&!(completed<total&&pre.status==='ready')?'<p class="auto-muted">'+completed+' of '+total+' jobs checked</p>':''):(showRun||pre)?pgAutomationProgressMeters(showRun?run:null,pre)+pgAutomationReadoutsHtml(showRun?run:null,pre,completed,total,showRun):'')
   +(unique.length?'<details '+(error?'open':'')+'><summary>'+(error?'Problems requiring attention':'Warnings and manual checks')+' ('+unique.length+')</summary><div class="auto-issues">'+unique.map(text=>{const match=issues.find(issue=>pgAutomationIssueText(issue)===text);const level=match&&match.level==='warning'?pgAutomationCheckLevel({...match,ok:false}):'';return '<p class="auto-muted"'+(level?' data-level="'+level+'"':'')+'>'+pgAutomationEscape(text)+'</p>';}).join('')+'</div></details>':'')
-  +(!showRun&&pre?.id&&['ready','blocked','failed','interrupted'].includes(pre.status)?'<p class="auto-muted">This is a saved check result, not an active calibration lock. After correcting the issue, check again or dismiss this result. Dismissing does not bypass future safety checks.</p><button id="pgAutomationDismissReadiness" type="button" class="btn btn-sm btn-secondary" onclick="pgAutomationDismissReadiness(this)">Dismiss previous check</button>':'');
+  +(!showRun&&pre?.id&&['ready','blocked','failed','interrupted'].includes(pre.status)?'<p class="auto-muted">'+(error?'This is a saved result. Correct the problem, then check again. Dismissing it does not skip any later check.':'This is a saved result. Run queue checks every job again before it calibrates.')+'</p><button id="pgAutomationDismissReadiness" type="button" class="btn btn-sm btn-secondary" onclick="pgAutomationDismissReadiness(this)">Dismiss previous check</button>':''));
 }
 function pgAutomationBeginChecks(intent){
  const id='ui-'+Date.now()+'-'+Math.random().toString(36).slice(2,10);
@@ -1660,9 +1702,9 @@ function pgAutomationCheckLevel(check){
  return check.level==='warning'?'warning':'error';
 }
 function pgAutomationRenderReadiness(result,run){
- const box=pgAutomationEl('Readiness');if(!result){box.textContent='Readiness request failed';return;}
+ const box=pgAutomationEl('Readiness');if(!result){pgAutomationPaint(box,'Readiness request failed');return;}
  if(run&&!pgAutomationReadinessQueueMatches(run)){
-  box.innerHTML='<p class="auto-muted" data-readiness-other-queue>The last readiness result belongs to “'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'another queue')+'” ('+(run.items||[]).length+' job'+((run.items||[]).length===1?'':'s')+'). Check Readiness again for this queue.</p>';
+  pgAutomationPaint(box,'<p class="auto-muted" data-readiness-other-queue>The last readiness result belongs to “'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'another queue')+'” ('+(run.items||[]).length+' job'+((run.items||[]).length===1?'':'s')+'). Check Readiness again for this queue.</p>');
   return;
  }
  // The batch pass and a job's own pass can both report that job's manual
@@ -1687,10 +1729,10 @@ function pgAutomationRenderReadiness(result,run){
   return '<section class="auto-readiness-job"><h5>'+esc(title)+' <span class="auto-muted">'+(bad.length?describe(t):'passed')+(t.ok&&bad.length?' · '+t.ok+' passed':'')+'</span></h5>'
    +(bad.length?'<ul class="auto-readiness-problems">'+bad.map(line).join('')+'</ul>':'')+'</section>';
  };
- box.innerHTML='<p class="auto-muted">'+esc(result.message||'Readiness')+'</p>'
+ pgAutomationPaint(box,'<p class="auto-muted">'+esc(result.message||'Readiness')+'</p>'
   +(problems.length
    ?'<details class="auto-readiness-details"'+(errors?' open':'')+'><summary>'+esc(summary)+'</summary>'+[...groups.keys()].sort((a,b)=>a-b).map(group).join('')+'</details>'
-   :'<p class="auto-muted">'+checks.length+' checks passed.</p>');
+   :'<p class="auto-muted">'+checks.length+' checks passed.</p>'));
  // Readiness is a saved result. Rendering it must never replace the live
  // activity payload supplied by runs/current (including runner events).
  if(result.scope!=='queue')box.scrollIntoView({block:'nearest'});
@@ -1726,6 +1768,13 @@ async function pgAutomationStart(){
 function pgAutomationCurrentRun(){return pgAutomation.current?.run||null;}
 async function pgAutomationControl(action){
  const run=pgAutomationCurrentRun();if(!run)return;
+ // Stop ends a batch that can have hours behind it and cannot be resumed.
+ // Retrying a cleanup and stopping one that is already stopping need no question.
+ if(action==='stop'&&!run.cleanup_required&&run.status!=='stopping'){
+  const question=run.preflight_only||run.active_stage==='queue-preflight'?'Stop checking the queue? No calibration has started.':'Stop this batch? The current job ends unfinished and the batch cannot be resumed. Finished jobs keep their results. To continue later, use Pause After Stage.';
+  if(!await pgAutomationConfirm(question,run.preflight_only||run.active_stage==='queue-preflight'?'Stop check':'Stop batch'))return;
+  const now=pgAutomationCurrentRun();if(!now||now.id!==run.id||pgAutomationTerminal(now))return;
+ }
  try{const result=await pgAutomationRequest('runs/'+encodeURIComponent(run.id)+'/control/'+action,{},300000);if(result.ready===0){pgAutomationRenderReadiness(result);pgAutomationTab('queue');throw new Error(result.message);}if(result.run){pgAutomation.current={...pgAutomation.current,run:result.run};pgAutomationRenderLiveRun(result.run,pgAutomation.current.execution);}pgAutomationNotice(result.message);await pgAutomationPollLive();}catch(e){pgAutomationNotice(e.message,true);}
 }
 async function pgAutomationLoadActiveQueue(){
@@ -1797,39 +1846,51 @@ function pgAutomationRenderLiveRun(run,execution){
  const occupied=checking||run?.cleanup_required||['starting','running','paused','interrupted','stopping','completing'].includes(run?.status);
  pgAutomationEl('StartButton').disabled=!!(occupied||pgAutomation.busy);
  pgAutomationEl('ReadinessButton').disabled=!!(occupied||pgAutomation.pendingChecks);
- const reason=run?.cleanup_required?'Cleanup is still required. Open Live Run and use Retry cleanup.':checking?'Readiness checks are in progress.':occupied?'The previous batch is '+run.status+'. Open Live Run to resume it or Stop it before starting a new queue.':pgAutomation.busy?'A start request is in progress.':'';
+ const reason=run?.cleanup_required?'Cleanup is still required. Use Retry cleanup above.':checking?'Readiness checks are in progress.':occupied?(['paused','interrupted'].includes(run.status)?'The previous batch is '+run.status+'. Resume or stop it above before starting another queue.':'A batch is '+run.status+'. This queue can start when it ends.'):pgAutomation.busy?'A start request is in progress.':'';
  // A blocker reason wins while set; when it clears, fall back to the standing
  // explanation of what each action does rather than leaving the title empty.
  const actionTitle={StartButton:'Rechecks every job, then calibrates.',ReadinessButton:'Checks the queue only. Does not calibrate.'};
  for(const id of ['StartButton','ReadinessButton'])pgAutomationEl(id).title=reason||actionTitle[id];
  const blocker=pgAutomationEl('ActionBlocker');
- if(blocker){blocker.hidden=!reason;blocker.innerHTML=pgAutomationEscape(reason)+(occupied&&!checking?' <button type="button" class="btn btn-sm btn-secondary" onclick="pgAutomationTab(\'live\')">Open Live Run</button>':'');}
+ if(blocker){blocker.hidden=!reason;pgAutomationPaint(blocker,pgAutomationEscape(reason)+(occupied&&!checking?' <button type="button" class="btn btn-sm btn-secondary" onclick="pgAutomationTab(\'live\')">Open Live Run</button>':''));}
  pgAutomationEl('PauseButton').disabled=status!=='running'||run?.preflight_only||run?.active_stage==='queue-preflight';pgAutomationEl('ResumeButton').disabled=!!run?.preflight_only||!!run?.cleanup_required||!['paused','interrupted'].includes(status);
  pgAutomationEl('ResumeButton').title=run?.cleanup_required?'Retry cleanup before resuming.':'';
  pgAutomationEl('StopButton').disabled=!run?.cleanup_required&&!['starting','running','paused','interrupted','stopping','completing'].includes(status);
  pgAutomationEl('StopButton').textContent=run?.cleanup_required?'Retry cleanup':'Stop';
+ // The controls sit under the progress they act on, on every tab, and only
+ // while there is a batch to act on.
+ const actions=pgAutomationEl('RunActions'),active_run=!!run&&(PG_AUTOMATION_ACTIVE_STATUSES.includes(status)||!!run.cleanup_required);
+ if(actions)actions.style.display=active_run?'':'none';
+ const pending=pgAutomationEl('EditPendingButton');if(pending)pending.disabled=!active_run||!!run?.preflight_only||!!run?.cleanup_required;
  const live=pgAutomationEl('Live');
  // The run carries the verdict; the check list is in the saved preflight
  // status the same poll delivers for this run.
  if(run?.preflight_result){const pre=pgAutomation.current?.preflight;pgAutomationRenderReadiness({...run.preflight_result,checks:run.preflight_result.checks||(pre&&pre.run_id===run.id?pre.checks:null)||[]},run);}
- if(!run){live.innerHTML='<div class="auto-empty">'+(checking?'Checking the whole queue against the connected TV before calibration. Signal and picture modes are temporarily switched and restored.':pre&&['blocked','failed','interrupted'].includes(pre.status)?'Calibration has not started. Resolve the startup problems shown above, then retry.':'No active batch. Completed and stopped runs are in History.')+'</div>';pgAutomationEl('LiveDetail').innerHTML='';delete pgAutomation.jobViews.live;return;}
+ if(!run){live._pgHtml=null;live.innerHTML='<div class="auto-empty">'+(checking?'Checking the whole queue against the connected TV before calibration. Signal and picture modes are temporarily switched and restored.':pre&&['blocked','failed','interrupted'].includes(pre.status)?'Calibration has not started. Resolve the startup problems shown above, then retry.':'No active batch. Completed and stopped runs are in History.')+'</div>';pgAutomationEl('LiveDetail').innerHTML='';delete pgAutomation.jobViews.live;return;}
  const terminal=pgAutomationTerminal(run),active=run.active_item!=null?Number(run.active_item):-1,items=run.items||[],worker=terminal?{}:{...(run.worker_status||{}),message:(run.status==='running'?run.operation_progress?.message:null)||run.worker_status?.message};
  if(terminal){
-  live.innerHTML='<h3>'+(run.preflight_only?'Last readiness check · ':'Last batch · ')+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Batch')+'</h3><p class="auto-muted">'+pgAutomationEscape(status.replace(/-/g,' '))+' · Nothing is running. Results remain available below and in History.</p>'
+  pgAutomationPaintLive(live,run,'<h3>'+(run.preflight_only?'Last readiness check · ':'Last batch · ')+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Batch')+'</h3><p class="auto-muted">'+pgAutomationEscape(status.replace(/-/g,' '))+' · Nothing is running. Results remain available below and in History.</p>'
    +pgAutomationRunWarningsHtml(run)
    +pgAutomationBatchSummary(run)
-   +items.map((item,i)=>pgAutomationJobButton(item,i,'live',run.id,false)).join('');
-  if(pgAutomation.tab==='live')pgAutomationSyncLiveDetail(run);return;
+   +items.map((item,i)=>pgAutomationJobButton(item,i,'live',run.id,false)).join(''));
+  return;
  }
-  live.innerHTML='<h3>'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Batch')+' · '+pgAutomationEscape(status)+'</h3>'
+ pgAutomationPaintLive(live,run,'<h3>'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Batch')+' · '+pgAutomationEscape(status)+'</h3>'
   +'<p class="auto-muted">'+(active>=0?'Job '+(active+1)+' of '+items.length+' · ':'')+pgAutomationEscape(pgAutomationStageLabel(run.active_stage||'Between stages'))+'</p>'
-  +'<p>'+pgAutomationEscape(worker.current_name||worker.message||'')+(worker.total_steps?' · '+Number(worker.current_step||0)+' / '+Number(worker.total_steps):'')+'</p>'
+  +'<p>'+pgAutomationEscape(pgAutomationWorkerText(worker.current_name||worker.message||''))+(worker.total_steps?' · '+Number(worker.current_step||0)+' / '+Number(worker.total_steps):'')+'</p>'
   +pgAutomationFailureHtml(run)
   +(['starting','running','completing','stopping'].includes(status)&&run.heartbeat_age!=null&&run.heartbeat_age>60?'<p style="color:var(--orange)">No heartbeat for '+Number(run.heartbeat_age)+' s. If the runner has stopped, the next status check marks this run interrupted.</p>':'')
-  +'<p class="auto-muted">Saved checkpoint: '+pgAutomationEscape(run.checkpoint||'none')+' · Heartbeat '+pgAutomationEscape(run.heartbeat_age==null?'pending':run.heartbeat_age+'s ago')+'</p>'
+  +(run.checkpoint?'<p class="auto-muted">Last completed: '+pgAutomationEscape(pgAutomationStageLabel(run.checkpoint))+'</p>':'')
   +pgAutomationBatchSummary(run)
-  +items.map((item,i)=>pgAutomationJobButton(item,i,'live',run.id,i===active)).join('');
- if(pgAutomation.tab==='live')pgAutomationSyncLiveDetail(run);
+  +items.map((item,i)=>pgAutomationJobButton(item,i,'live',run.id,i===active)).join(''));
+}
+// The section index inside the job list is filled in after the list is written,
+// so focus and folds are put back only once both are in place.
+function pgAutomationPaintLive(live,run,html){
+ pgAutomationKeepView(live,()=>{
+  if(live._pgHtml!==html||!live.firstChild){live.innerHTML=html;live._pgHtml=html;}
+  if(pgAutomation.tab==='live')pgAutomationSyncLiveDetail(run);
+ });
 }
 // One slow or failed poll is a delay, not a lost connection: the appliance
 // answers slowly while a calibration worker has its CPU. "Connection lost"
@@ -1916,7 +1977,7 @@ async function pgAutomationPollLive(){
 // detail is fetched from the listing cache when the row is expanded.
 function pgAutomationHistorySummary(run,index){
  const title=pgAutomationHistoryTitle(run);
- return '<div class="auto-history-row" data-run-id="'+pgAutomationEscape(run.id)+'"><div><strong title="'+pgAutomationEscape(title)+'">'+pgAutomationEscape(title)+'</strong><small>'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Automation queue')+' · '+pgAutomationEscape(run.id||'')+'</small>'+(run.preflight_only?'<p class="auto-muted">Readiness check · no calibration performed</p>':'')+(run.status==='complete-with-warnings'?'<p class="auto-warning-note">Completed with warnings. Open the run for details.</p>':'')+(run.failure?'<p style="color:var(--red)">'+pgAutomationEscape(pgAutomationIssueText(run.failure))+'</p>':'')
+ return '<div class="auto-history-row'+(run.id&&run.id===pgAutomation.currentHistoryRunId?' auto-history-open':'')+'" data-run-id="'+pgAutomationEscape(run.id)+'"><div><strong title="'+pgAutomationEscape(title)+'">'+pgAutomationEscape(title)+'</strong><small>'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Automation queue')+' · '+pgAutomationEscape(run.id||'')+'</small>'+(run.preflight_only?'<p class="auto-muted">Readiness check · no calibration performed</p>':'')+(run.status==='complete-with-warnings'?'<p class="auto-warning-note">Completed with warnings. Open the run for details.</p>':'')+(run.failure?'<p style="color:var(--red)">'+pgAutomationEscape(pgAutomationIssueText(run.failure))+'</p>':'')
   +'<details class="auto-history-details" ontoggle="pgAutomationHistoryDetails(this,'+index+')"><summary>Job details</summary><div class="auto-history-jobs" aria-live="polite"></div></details>'
   +'</div><div class="auto-actions"><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationOpenHistory('+index+')">Open</button><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationDeleteRun('+index+')">Delete</button></div></div>';
 }
@@ -1991,7 +2052,8 @@ async function pgAutomationOpenHistory(index){
  const detail=document.getElementById('pgAutomationHistoryDetail');
  if(!detail)return;
  delete pgAutomation.jobViews.history;
- detail.innerHTML='<h3>'+pgAutomationEscape(pgAutomationQueueName(run.queue_name)||'Automation queue')+' · '+pgAutomationEscape((run.status||'').replace(/-/g,' '))+'</h3>'
+ pgAutomationRenderHistoryList();
+ detail.innerHTML='<div class="auto-queue-header"><h3 tabindex="-1">'+pgAutomationEscape([pgAutomationHistoryWhen(run),pgAutomationQueueName(run.queue_name)||'Automation queue',(run.status||'').replace(/-/g,' ')].filter(Boolean).join(' · '))+'</h3><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationCloseHistory()">Back to run list</button></div>'
   +pgAutomationRunWarningsHtml(run)
   +pgAutomationFailureHtml(run)
   +'<button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationRecoverQueue()">Copy this run to an editable queue</button><p class="auto-muted">Recovers the jobs saved on the Pi, including failed runs. Does not resume or start calibration.</p>'
@@ -2003,6 +2065,15 @@ async function pgAutomationOpenHistory(index){
  detail.style.scrollMarginTop='calc(var(--pg-header-height, 61px) + 12px)'; // clear the sticky header at any width
  detail.scrollIntoView({block:'start'});
  if(run.items?.length)pgAutomationSelectJob('history',run.id,0);
+}
+function pgAutomationCloseHistory(){
+ const id=pgAutomation.currentHistoryRunId;
+ pgAutomation.historyRequest=(pgAutomation.historyRequest||0)+1;
+ pgAutomation.currentHistoryRunId='';pgAutomation.historyActivity=null;delete pgAutomation.jobViews.history;
+ pgAutomationEl('HistoryDetail').innerHTML='';
+ pgAutomationRenderHistoryList();pgAutomationRenderActivity();
+ const row=[...pgAutomationEl('HistoryList').querySelectorAll('.auto-history-row')].find(el=>el.dataset.runId===id);
+ if(row){row.style.scrollMarginTop='calc(var(--pg-header-height, 61px) + 12px)';row.scrollIntoView({block:'nearest'});row.querySelector('.auto-actions .btn')?.focus({preventScroll:true});}
 }
 async function pgAutomationRecoverQueue(){
  const run=pgAutomation.historyActivity?.run;if(!Array.isArray(run?.items)||!run.items.length)return;
@@ -2048,7 +2119,7 @@ function pgAutomationJobButton(item,index,view,runId,active){
  const selected=pgAutomation.jobViews[view];
  const status=pgAutomationJobStatus(item,view==='live'?pgAutomation.current?.run?.status:null);
  const figure=pgAutomationJobFigure(item,runId,index);
- return '<div class="auto-job-row"><button type="button" class="auto-job-pick '+(active?'auto-run-current':'')+'" data-job-index="'+index+'" aria-pressed="'+!!(selected?.runId===runId&&selected.index===index)+'" '+(active?'aria-current="step"':'')+' onclick="pgAutomationSelectJob(\''+view+'\',\''+pgAutomationEscape(runId)+'\','+index+')"><span class="auto-job-line"><strong>'+(index+1)+'. '+pgAutomationEscape(item.name||'Job')+'</strong>'+(figure?'<span class="auto-job-figure">'+pgAutomationEscape(figure)+'</span>':'')+'</span><small>'+pgAutomationEscape(status)+(active?' · Current job':'')+'</small>'+(item.failure?'<small>'+pgAutomationEscape(pgAutomationIssueText(item.failure))+'</small>':'')+'</button><div class="auto-job-index" data-job-index-for="'+index+'"></div></div>';
+ return '<div class="auto-job-row"><button type="button" class="auto-job-pick '+(active?'auto-run-current':'')+'" data-job-index="'+index+'" aria-pressed="'+!!(selected?.runId===runId&&selected.index===index)+'" '+(active?'aria-current="step"':'')+' onclick="pgAutomationSelectJob(\''+view+'\',\''+pgAutomationEscape(runId)+'\','+index+')"><span class="auto-job-line"><strong>'+(index+1)+'. '+pgAutomationEscape(item.name||'Job')+'</strong>'+(figure?'<span class="auto-job-figure">'+pgAutomationEscape(figure)+'</span>':'')+'</span><small>'+pgAutomationEscape(String(status).replace(/-/g,' '))+(active?' · Current job':'')+'</small>'+(item.failure?'<small>'+pgAutomationEscape(pgAutomationIssueText(item.failure))+'</small>':'')+'</button><div class="auto-job-index" data-job-index-for="'+index+'"></div></div>';
 }
 function pgAutomationReducedMotion(){
  try{return window.matchMedia('(prefers-reduced-motion:reduce)').matches;}catch(e){return false;}
@@ -2072,7 +2143,7 @@ function pgAutomationIndexRow(view,key,name,figure,options){
  const opts=options||{};
  return '<li class="auto-index-row'+(opts.absent?' auto-index-absent':'')+(opts.chart?' auto-index-chart':'')+'" data-index-key="'+pgAutomationEscape(key)+'">'
   +(opts.absent
-   ?'<span class="auto-index-name">'+pgAutomationEscape(name)+'</span><span class="auto-index-figure">Not recorded</span>'
+   ?'<span class="auto-index-name">'+pgAutomationEscape(name)+'</span><span class="auto-index-figure">'+pgAutomationEscape(figure||'Not recorded')+'</span>'
    :'<button type="button" class="auto-index-link" onclick="pgAutomationJumpToSection(\''+view+'\',\''+pgAutomationEscape(opts.section||key)+'\''+(opts.chart?',\''+pgAutomationEscape(opts.chart)+'\'':'')+')">'
     +'<span class="auto-index-name">'+pgAutomationEscape(name)+'</span>'
     +(opts.flag?'<span class="auto-section-flag" aria-label="'+pgAutomationEscape(opts.flag)+'" title="'+pgAutomationEscape(opts.flag)+'">!</span>':'')
@@ -2107,8 +2178,10 @@ function pgAutomationRenderJobIndex(view,state){
     String(chart.querySelector('.report-chart-figure')?.textContent||''),{section:key,chart:chartKey}));
   });
  });
+ // A stage a live job has still to reach is ahead of it, not missing from it.
+ const ahead=['queued','running','paused'].includes(state.data?.item?.status||'')&&PG_AUTOMATION_ACTIVE_STATUSES.includes(state.data?.run_status||'');
  pgAutomationPlannedSections(state.data?.item||{},state).forEach(planned=>{
-  if(!present.has(planned.key))rows.push(pgAutomationIndexRow(view,planned.key,planned.name,'',{absent:true}));
+  if(!present.has(planned.key))rows.push(pgAutomationIndexRow(view,planned.key,planned.name,ahead?'Not run yet':'',{absent:true}));
  });
  const html=rows.length?'<ul class="auto-index" aria-label="Sections in this job">'+rows.join('')+'</ul>':'';
  if(state.indexHtml===html&&!!slot.firstChild===!!html)return;
@@ -2163,9 +2236,11 @@ function pgAutomationJobIncomplete(item,runStatus){
  return '';
 }
 function pgAutomationJobStatus(item,runStatus){return item.status==='running'&&['paused','interrupted','stopped','failed'].includes(runStatus)?runStatus:item.status||'queued';}
-function pgAutomationJobFailureHtml(item){
+function pgAutomationJobFailureHtml(item,index){
  if(!item?.failure)return '';
- if(item.failure.message)return pgAutomationFailureHtml({items:[item],failure:item.failure});
+ // Problems are named by position in the batch, so keep this job in its own.
+ const items=[];items[Number(index)||0]=item;
+ if(item.failure.message)return pgAutomationFailureHtml({items,failure:item.failure});
  const cancelled=item.status==='stopped'&&item.failure.status==='interrupted'&&!item.failure.message&&!item.failure.error_code;
  return '<p style="color:var('+(cancelled?'--text2':'--red')+')">'+(cancelled?'Stopped during ':'')+pgAutomationEscape(pgAutomationIssueText(item.failure))+'</p>';
 }
@@ -2220,8 +2295,8 @@ function pgAutomationSyncCalibrationView(run){
  const terminal=pgAutomationTerminal(run),esc=pgAutomationEscape;
  const stage=terminal?({stopped:'Run stopped',failed:'Run failed',complete:'Run complete','complete-with-warnings':'Run complete with warnings'}[run.status]||'Saved results'):pgAutomationStageLabel(run.active_stage||'Preparing job');
  const held=['paused','interrupted'].includes(run.status);
- const detail=[held?(run.status==='paused'?'Paused':'Interrupted'):null,stage,!terminal&&worker.current_name,!terminal&&worker.total_steps?(held?'Last patch ':'Patch ')+Number(worker.current_step||0)+' / '+worker.total_steps:null].filter(Boolean).join(' · ');
- const progress='<div class="auto-observer-eyebrow">'+(queueCheck?'Queue check':'Job '+(index+1)+' of '+(run.items?.length||0)+(terminal?' · Saved results':''))+'</div><h3 class="auto-observer-title">'+esc(queueCheck?'Checking the whole queue':(item?.name||'Preparing job'))+'</h3><p class="auto-observer-stage">'+esc(detail)+'</p>'+(!terminal&&worker.message?'<p class="auto-observer-activity">'+(held?'Last activity: ':'')+esc(worker.message)+'</p>':'');
+ const detail=[held?(run.status==='paused'?'Paused':'Interrupted'):null,stage,!terminal&&pgAutomationWorkerText(worker.current_name),!terminal&&worker.total_steps?(held?'Last patch ':'Patch ')+Number(worker.current_step||0)+' / '+worker.total_steps:null].filter(Boolean).join(' · ');
+ const progress='<div class="auto-observer-eyebrow">'+(queueCheck?'Queue check':'Job '+(index+1)+' of '+(run.items?.length||0)+(terminal?' · Saved results':''))+'</div><h3 class="auto-observer-title">'+esc(queueCheck?'Checking the whole queue':(item?.name||'Preparing job'))+'</h3><p class="auto-observer-stage">'+esc(detail)+'</p>'+(!terminal&&worker.message?'<p class="auto-observer-activity">'+(held?'Last activity: ':'')+esc(pgAutomationWorkerText(worker.message))+'</p>':'');
  const progressEl=pgAutomationEl('CalibrationProgress');if(progressEl.innerHTML!==progress)progressEl.innerHTML=progress;
  pgAutomationEl('CalibrationHelp').textContent=pgAutomation.statusError|| ({complete:'Saved results for this completed run.','complete-with-warnings':'Measurements saved. Review the warnings in Automation.',stopped:'Run stopped. Saved measurements may be partial.',failed:'Run failed. Any saved measurements may be partial.',paused:'Batch paused. Resume or stop the run in Automation.',interrupted:'Batch interrupted. Review the run in Automation before continuing.'}[run.status]||'Read-only view of the active batch. Manage the run in Automation.');
  pgAutomationEl('CalibrationRelease').style.display=occupied?'none':'';
@@ -2271,12 +2346,24 @@ function pgAutomationShowJob(view,runId,index,force=false){
  const cadence=(view==='calibration'||pgAutomationRunIsLive())?5000:30000;
  const run=pgAutomation.current?.run;
  if(run?.id===state.runId&&!pgAutomationTerminal(run)&&Number(run.active_item)===state.index)state.settled=false;
- if(!state.loading&&(force||!(state.settled&&state.data))&&(force||Date.now()-state.lastFetch>cadence))pgAutomationFetchJob(view,state);
+ if(!state.loading&&(force||!(state.settled&&state.data))&&(force||Date.now()-state.lastFetch>cadence)&&(force||pgAutomationOnScreen(target)))pgAutomationFetchJob(view,state,force);
 }
-async function pgAutomationFetchJob(view,state){
+// Every view of one job shares one request. Reading a job costs the appliance
+// 1.4 to 3 s, so views on their own timers join a request in flight and reuse a
+// reply under 5 s old. Only the user asking for something new skips the wait.
+const PG_AUTOMATION_JOB_REFRESH_MS=5000;
+function pgAutomationLoadJob(runId,index,force){
+ const key=runId+':'+index,held=pgAutomation.jobRequest;
+ if(held&&held.key===key&&(!held.done||(!force&&Date.now()-held.at<PG_AUTOMATION_JOB_REFRESH_MS)))return held.promise;
+ const request={key,at:Date.now(),done:false};
+ request.promise=Promise.resolve(fetchJSON('/api/automation/runs/'+encodeURIComponent(runId)+'/jobs/'+index,{_quiet:true,_timeoutMs:15000})).finally(()=>{request.done=true;});
+ pgAutomation.jobRequest=request;
+ return request.promise;
+}
+async function pgAutomationFetchJob(view,state,force){
  state.loading=true;state.lastFetch=Date.now();
  try{
-  const data=await fetchJSON('/api/automation/runs/'+encodeURIComponent(state.runId)+'/jobs/'+state.index,{_quiet:true,_timeoutMs:15000});
+  const data=await pgAutomationLoadJob(state.runId,state.index,force);
   // A response can arrive after the operator selects another job; never paint
   // the previous job's measurements into the newly selected view.
   if(pgAutomation.jobViews[view]!==state)return;
@@ -2290,7 +2377,7 @@ async function pgAutomationFetchJob(view,state){
    const snap=data.live?.snapshot,retry=snap?.measurement_retry;
    const timestamps=(snap?.readings||[]).filter(r=>!r.null_read).map(r=>Number(r.timestamp)).filter(t=>Number.isFinite(t)&&t>0);
    measurement.style.color=retry?'var(--orange)':'';
-   measurement.textContent=retry?'Retrying invalid measurement · '+(snap.message||retry.reason)+'. Graphs retain the last measurements.':snap?[snap.message,timestamps.length?'Last valid measurement '+new Date(Math.max(...timestamps)*1000).toLocaleTimeString():null].filter(Boolean).join(' · '):'';
+   measurement.textContent=retry?'Retrying invalid measurement · '+pgAutomationWorkerText(snap.message||retry.reason)+'. Graphs retain the last measurements.':snap?[pgAutomationWorkerText(snap.message),timestamps.length?'Last valid measurement '+new Date(Math.max(...timestamps)*1000).toLocaleTimeString():null].filter(Boolean).join(' · '):'';
   }
   target.querySelector('[data-job-error]').textContent='';
   const meta=target.querySelector('[data-job-meta]');
@@ -2300,7 +2387,7 @@ async function pgAutomationFetchJob(view,state){
  // interrupted and setup-only records carry a timestamp but measured nothing.
  const doneAt=names=>Math.max(0,...(item.checkpoints||[]).filter(c=>c&&c.status==='done'&&(!names||names.includes(c.name))).map(c=>Number(c.completed_at)||0));
  const saved=doneAt(['post-readings-done'])||doneAt(['pre-readings-done','greyscale-done','volume-done']);
- meta.innerHTML=(view==='calibration'?'':'<h3>'+pgAutomationEscape(item.name||'Job '+(state.index+1))+'</h3><p class="auto-muted">'+pgAutomationEscape(pgAutomationJobStatus(item,data.run_status))+(saved?' · Results saved '+new Date(saved*1000).toLocaleTimeString():' · Results updated '+new Date(data.fetched_at*1000).toLocaleTimeString())+'</p>')+pgAutomationJobFailureHtml(item);
+ meta.innerHTML=(view==='calibration'?'':'<h3>'+pgAutomationEscape(item.name||'Job '+(state.index+1))+'</h3><p class="auto-muted">'+pgAutomationEscape(String(pgAutomationJobStatus(item,data.run_status)).replace(/-/g,' '))+(saved?' · Results saved '+new Date(saved*1000).toLocaleTimeString():' · Results updated '+new Date(data.fetched_at*1000).toLocaleTimeString())+'</p>')+pgAutomationJobFailureHtml(item,state.index);
   state.settled=['complete','complete-with-warnings','failed','stopped'].includes(data.run_status||'')&&!['running','queued','paused'].includes(item.status||'');
   const manualChecks=[...new Set([...(item.manual_checks||[]),...(data.readiness_issues||[]).map(issue=>issue.message).filter(Boolean)])];
   const checkTotals=pgAutomationCheckTotals(data.checks||[]);
@@ -2544,7 +2631,11 @@ function pgAutomationSection(key,name,figure,body,options){
 }
 // Chart cards arrive as flat divs from the shared report builder, which the
 // downloadable report needs to stay flat. Fold them here, in the panel only.
-function pgAutomationFoldCharts(root){
+// The charts that say how a result turned out open on their own; the rest wait
+// to be asked for. The Live Run tab leaves the running stage's folded, because
+// the live charts above it already show them.
+const PG_AUTOMATION_HEADLINE_CHARTS=['rgb-balance','delta-e','color-delta-e'];
+function pgAutomationFoldCharts(root,headline){
  if(!root)return;
  let untitled=0;
  root.querySelectorAll('.report-chart-card,.report-table-card').forEach(card=>{
@@ -2568,7 +2659,11 @@ function pgAutomationFoldCharts(root){
   body.className='auto-chart-body';
   while(card.firstChild)body.append(card.firstChild);
   details.append(summary,body);
-  if(key&&pgAutomationFoldOpen('chart:'+key,false))details.open=true;
+  if(key&&pgAutomationFoldOpen('chart:'+key,!!headline&&PG_AUTOMATION_HEADLINE_CHARTS.includes(key))){
+   // Opened by default is not a choice the user made, so it is not remembered.
+   if(!pgAutomationFoldOpen('chart:'+key,false))details.dataset.foldDefault='1';
+   details.open=true;
+  }
   card.replaceWith(details);
  });
 }
@@ -2631,7 +2726,8 @@ function pgAutomationWatchFolds(target,view){
   const el=event.target;
   if(!el||!el.matches||!el.matches('details.auto-section,details.auto-chart'))return;
   const key=el.dataset.sectionKey?el.dataset.sectionKey:el.dataset.chartKey?'chart:'+el.dataset.chartKey:'';
-  if(el.dataset.foldTransient!=='1')pgAutomationSetFold(key,el.open);
+  const byDefault=el.open&&el.dataset.foldDefault==='1';delete el.dataset.foldDefault;
+  if(!byDefault&&el.dataset.foldTransient!=='1')pgAutomationSetFold(key,el.open);
   const view=target.dataset.jobView;
   if(el.open&&el.classList.contains('auto-section'))pgAutomationRenderSectionCharts(view,el);
   const state=pgAutomation.jobViews[view];
@@ -2697,6 +2793,7 @@ function pgAutomationCalibrationSnapshots(data){
  const hasLive=live&&pgAutomationGraphSnapshot(live,data.item).readings?.length;
  return [...saved.filter(s=>!(hasLive&&s.phase===live.phase&&s.key===live.key)),...(hasLive?[live]:[])];
 }
+const PG_AUTOMATION_NARROW_CHART=480;
 async function pgAutomationRenderJobGraphs(view,state){
  if(!state.data)return;
  if(pgAutomation.reportBusy){pgAutomation.pendingJobGraphs=pgAutomation.pendingJobGraphs||{};pgAutomation.pendingJobGraphs[view]=state;return;}
@@ -2728,9 +2825,12 @@ async function pgAutomationRenderJobGraphs(view,state){
  // padding. The shared canvas renderer handles display pixel density/zoom.
  // Measure the panel, not the section body: a folded section has no width.
  const host=pgAutomationJobTarget(view);
- const renderWidth=Math.max(1100,Math.ceil(target.offsetWidth||(host?host.offsetWidth:0)||0)+80);
+ // A phone gets charts drawn for a phone: 1,100 px of axis labels scaled into
+ // 300 px could not be read.
+ const hostWidth=Math.ceil(target.offsetWidth||(host?host.offsetWidth:0)||0);
+ const renderWidth=hostWidth&&hostWidth<600?Math.max(PG_AUTOMATION_NARROW_CHART,hostWidth):Math.max(1100,hostWidth+80);
  state.renderWidth=renderWidth;
- const scale=[renderWidth,window.devicePixelRatio||1,typeof pgDesktopZoom==='number'?pgDesktopZoom:1];
+ const scale=[renderWidth,window.devicePixelRatio||1,typeof pgDesktopZoom==='number'?pgDesktopZoom:1,document.documentElement?.dataset?.theme||''];
  const signature=JSON.stringify([entries,...scale]);
  if(signature===state.graphSignature){pgAutomationPaintVerdict(view,state);return;}
  // Only the running stage's measurements can move mid-run, and rebuilding the
@@ -2820,6 +2920,20 @@ function pgAutomationDrainReports(){
   if(section&&section.open)pgAutomationRenderSectionCharts(pending.view,section);
  });
 }
+// The caller holds pgAutomation.reportBusy: there is one set of calibration
+// canvases, so only one report can be drawn at a time.
+async function pgAutomationDrawOffscreen(entry,width,onSeries,bodyClass){
+ const style=document.body.style,previousWidth=style.getPropertyValue('--automation-report-width');
+ try{
+  style.setProperty('--automation-report-width',width+'px');
+  document.body.classList.add('pg-automation-report-render');if(bodyClass)document.body.classList.add(bodyClass);
+  return await meterFullAutoCalBuildSnapshotReportSections([entry],{onSeries:(_entry,value)=>onSeries?.(value)});
+ }finally{
+  document.body.classList.remove('pg-automation-report-render');if(bodyClass)document.body.classList.remove(bodyClass);
+  if(previousWidth)style.setProperty('--automation-report-width',previousWidth);
+  else style.removeProperty('--automation-report-width');
+ }
+}
 // Draw one stage's charts. Each call drives the real calibration canvases
 // off-screen through the shared report mutex, so it must stay one at a time.
 async function pgAutomationRenderSectionCharts(view,sectionEl){
@@ -2837,20 +2951,17 @@ async function pgAutomationRenderSectionCharts(view,sectionEl){
  const body=sectionEl.querySelector('.auto-section-body');
  if(!body)return;
  const data=state.data;
- const previousWidth=document.body.style.getPropertyValue('--automation-report-width');
  try{
   sectionEl.dataset.chartsBusy='1';
   pgAutomation.reportBusy=true;
-  document.body.style.setProperty('--automation-report-width',(state.renderWidth||1100)+'px');
-  document.body.classList.add('pg-automation-report-render');
   let series=null;
-  const html=await meterFullAutoCalBuildSnapshotReportSections([entry],{onSeries:(_entry,value)=>{series=value;}});
+  const html=await pgAutomationDrawOffscreen(entry,state.renderWidth||1100,value=>{series=value;});
   if(pgAutomation.jobViews[view]===state&&state.data===data&&sectionEl.isConnected){
    const template=document.createElement('template');template.innerHTML=html;
    const rendered=template.content.querySelector('.report-section');
    const parts=rendered?pgAutomationReportSectionParts(rendered):null;
    body.innerHTML=parts?parts.html:html;
-   if(rendered)pgAutomationFoldCharts(body);
+   if(rendered)pgAutomationFoldCharts(body,entry.isLive?view!=='live':entry.phase!=='pre');
    if(entry.isLive){
     // The shared renderer has already restored the manual series. Use only
     // the snapshot captured while this chart's saved context was installed.
@@ -2868,9 +2979,7 @@ async function pgAutomationRenderSectionCharts(view,sectionEl){
  }
  finally{
   delete sectionEl.dataset.chartsBusy;
-  document.body.classList.remove('pg-automation-report-render');pgAutomation.reportBusy=false;
-  if(previousWidth)document.body.style.setProperty('--automation-report-width',previousWidth);
-  else document.body.style.removeProperty('--automation-report-width');
+  pgAutomation.reportBusy=false;
   pgAutomationDrainReports();
  }
 }
@@ -2887,6 +2996,14 @@ if(typeof window!=='undefined')window.addEventListener('resize',event=>{
   });
  },200);
 });
+if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+ // Chart images carry the colours they were drawn in.
+ document.addEventListener('pgen:themechange',()=>{
+  Object.entries(pgAutomation.jobViews||{}).forEach(([view,state])=>pgAutomationRenderJobGraphs(view,state));
+ });
+ // Job details are not read for a hidden page; catch up when it is shown.
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&pgAutomation.loaded)pgAutomationPollLive();});
+}
 
 function pgAutomationHistoryItemHtml(item,index){
  const apply=item&&item['apply-all'];
@@ -2899,7 +3016,7 @@ function pgAutomationHistoryItemHtml(item,index){
  if(quality&&quality.warnings&&quality.warnings.length)details.push('Quality limits: '+quality.warnings.length+' miss'+(quality.warnings.length===1?'':'es'));
  const base=item&&item.item_number!=null?item.item_number:index;
  const qualityRows=quality?.enabled?Object.entries(quality.series||{}).map(([key,result])=>'<tr><td>'+pgAutomationEscape(pgAutomationSeriesLabel(key))+'</td><td>'+(result.average==null?'Unavailable':Number(result.average).toFixed(2))+'</td><td>'+(result.maximum==null?'Unavailable':Number(result.maximum).toFixed(2))+'</td><td>'+(result.passed==null?'Unverified':result.passed?'Pass':'Limit missed')+'</td></tr>').join(''):'';
- return '<div style="padding:12px 0;border-top:1px solid var(--border)"><strong>Item '+(index+1)+': '+pgAutomationEscape(item&&item.name||item&&item.picture_mode||'')+'</strong>'+pgAutomationItemSummary(item)+'<p style="color:var(--text2)">'+details.join(' · ')+'</p>'+pgAutomationJobFailureHtml(item)+(qualityRows?'<table><thead><tr><th>Sweep</th><th>Average ΔE</th><th>Maximum ΔE</th><th>Quality</th></tr></thead><tbody>'+qualityRows+'</tbody></table>':'')+'<div class="btn-row" style="margin-top:8px"><a class="btn btn-sm btn-secondary" href="/api/automation/runs/'+encodeURIComponent(pgAutomation.currentHistoryRunId||'')+'/artifact/items/'+base+'/settings-checks.ndjson" target="_blank" rel="noopener">Settings Checks</a></div></div>';
+ return '<div style="padding:12px 0;border-top:1px solid var(--border)"><strong>Item '+(index+1)+': '+pgAutomationEscape(item&&item.name||item&&item.picture_mode||'')+'</strong>'+pgAutomationItemSummary(item)+'<p style="color:var(--text2)">'+details.join(' · ')+'</p>'+pgAutomationJobFailureHtml(item,index)+(qualityRows?'<table><thead><tr><th>Sweep</th><th>Average ΔE</th><th>Maximum ΔE</th><th>Quality</th></tr></thead><tbody>'+qualityRows+'</tbody></table>':'')+'<div class="btn-row" style="margin-top:8px"><a class="btn btn-sm btn-secondary" href="/api/automation/runs/'+encodeURIComponent(pgAutomation.currentHistoryRunId||'')+'/artifact/items/'+base+'/settings-checks.ndjson" target="_blank" rel="noopener">Settings Checks</a></div></div>';
 }
 
 async function pgAutomationBuildHistoryReport(run){

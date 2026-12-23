@@ -16,6 +16,12 @@
  #automationCard .auto-progress progress{width:100%;height:10px;margin:8px 0;accent-color:var(--accent)}
  #automationCard .auto-progress-label{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;margin-top:10px;font-size:.8rem}
  #automationCard .auto-progress progress.auto-progress-overall{height:4px;margin-top:5px;opacity:.7}
+ /* The browser's own bar is all border at 4 px and showed no fill at all. */
+ #automationCard .auto-progress progress.auto-progress-overall{-webkit-appearance:none;appearance:none;border:0;border-radius:2px;background:var(--border);overflow:hidden}
+ #automationCard .auto-progress-overall::-webkit-progress-bar{background:var(--border)}
+ #automationCard .auto-progress-overall::-webkit-progress-value{background:var(--accent)}
+ #automationCard .auto-progress-overall::-moz-progress-bar{background:var(--accent)}
+ #automationCard .auto-finish-policy{margin:12px 0}
  /* Time readouts: fixed slots that never appear or disappear during a run,
     whole-minute clocks and rounded estimates. Built to be left on screen. */
  #automationCard .auto-readouts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;margin-top:16px;padding-top:12px;border-top:1px solid var(--border)}
@@ -178,12 +184,17 @@
  #pgAutomationHistoryReport .report-chart-title,#pgAutomationHistoryReport .report-table-title{margin:14px 0 8px;font-weight:600}
  #pgAutomationHistoryReport .report-table-wrap{overflow-x:auto}
  #pgAutomationHistoryReport img{max-width:100%}
+ #automationCard .auto-actions-start{justify-content:flex-start;margin-top:10px}
+ #automationCard .auto-run-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+ #automationCard .auto-history-open{border-left:3px solid var(--accent);padding-left:10px;background:var(--surface-inset)}
+ #automationCard #pgAutomationHistoryDetail h3:focus{outline:none}
  @media(max-width:600px){#automationCard .auto-item{grid-template-columns:28px 1fr}#automationCard .auto-actions{grid-column:2;justify-content:flex-start}#automationCard .auto-tabs{flex-wrap:wrap}}
  </style>
  <h2><span class="drag-handle">&#9776;</span>Automation <span id="pgAutomationState" class="auto-state-badge" role="status">Idle</span></h2>
- <p class="auto-muted">Configure each TV setup, then run the batch in order. Every item keeps its own results.</p>
+ <p class="auto-muted">Configure each TV setup, then run the batch in order. Every job keeps its own results.</p>
  <div id="pgAutomationNotice" role="status" style="display:none;padding:10px;border:1px solid var(--border);border-radius:6px;white-space:pre-wrap"></div>
  <div id="pgAutomationProgress" class="auto-progress" role="status" aria-live="polite" style="display:none"></div>
+ <div id="pgAutomationRunActions" class="auto-run-controls" role="group" aria-label="Batch controls" style="display:none"><button class="btn btn-sm btn-secondary" id="pgAutomationPauseButton" type="button" onclick="pgAutomationControl('pause')">Pause After Stage</button><button class="btn btn-sm btn-primary" id="pgAutomationResumeButton" type="button" onclick="pgAutomationControl('resume')">Resume</button><button class="btn btn-sm btn-danger" id="pgAutomationStopButton" type="button" onclick="pgAutomationControl('stop')">Stop</button><button class="btn btn-sm btn-secondary" id="pgAutomationEditPendingButton" type="button" onclick="pgAutomationLoadActiveQueue()">Edit pending jobs</button></div>
  <details id="pgAutomationActivity" ontoggle="if(this.open&&pgAutomation.logFollow)pgAutomationLogLatest()">
   <summary>Activity log <span id="pgAutomationLogCount" class="auto-muted"></span></summary>
   <div class="auto-toolbar"><span id="pgAutomationLogContext" class="auto-muted">Startup checks and batch output</span><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationLogLatest()">Jump to latest</button><span id="pgAutomationLogFollowing" class="auto-muted">Following latest</span></div>
@@ -203,7 +214,6 @@
    <!-- Delete sits beside the picker it acts on; buried in Queue options it went unfound. -->
    <button class="btn btn-sm btn-secondary" id="pgAutomationDeleteQueueButton" type="button" onclick="pgAutomationDeleteQueue()">Delete queue</button>
   </div>
-  <div class="field"><label for="pgAutomationFinishPolicy">When the batch finishes</label><select id="pgAutomationFinishPolicy" onchange="pgAutomationFinishPolicyChanged()"><option value="restore-original">Restore original signal and picture mode where readable</option><option value="keep-last">Leave the final calibrated mode selected</option></select><small>Temporary protection settings are restored in both cases. An unreadable original picture mode is never guessed.</small></div>
   <div class="auto-toolbar auto-run-actions">
    <button class="btn btn-sm btn-primary" id="pgAutomationStartButton" type="button" title="Rechecks every job, then calibrates." onclick="pgAutomationStart()">Run queue</button>
    <button class="btn btn-sm btn-secondary" id="pgAutomationReadinessButton" type="button" title="Checks the queue only. Does not calibrate." onclick="pgAutomationReadiness()">Check Readiness</button>
@@ -211,7 +221,8 @@
   </div>
   <div id="pgAutomationActionBlocker" class="auto-muted" role="status" hidden></div>
   <div id="pgAutomationReadiness" aria-live="polite"></div>
-  <p class="auto-muted"><strong>Run queue</strong> is the only action that calibrates; it rechecks each job in its selected signal and mode first, so a separate check is not required beforehand. <strong>Check Readiness</strong> validates every job and restores any context it can independently read, then stops without calibrating. On older TVs without mode readback, it checks compatibility without probing modes and reports limited verification.</p>
+  <p class="auto-muted"><strong>Run queue</strong> checks every job, then calibrates. <strong>Check Readiness</strong> runs the same checks and stops. A TV that cannot report its picture mode gets a limited check.</p>
+  <div class="field auto-finish-policy"><label for="pgAutomationFinishPolicy">When the batch finishes</label><select id="pgAutomationFinishPolicy" onchange="pgAutomationFinishPolicyChanged()"><option value="restore-original">Restore original signal and picture mode where readable</option><option value="keep-last">Leave the final calibrated mode selected</option></select><small class="auto-muted">Temporary protection settings are restored in both cases.</small></div>
   <div class="auto-queue-header">
    <div><h3 id="pgAutomationJobsHeading">Jobs</h3><span id="pgAutomationQueueSaveState" class="auto-muted" aria-live="polite"></span></div>
    <div class="auto-actions">
@@ -224,7 +235,7 @@
    </div>
   </div>
   <div id="pgAutomationQueueContext" class="auto-muted"></div>
-  <p class="auto-muted">Drag a job's ⠿ handle to reorder it, or use More → Move up / Move down.</p>
+  <p id="pgAutomationReorderHint" class="auto-muted">Drag a job's ⠿ handle to reorder it, or use More → Move up / Move down.</p>
   <div id="pgAutomationReorderStatus" class="auto-muted" role="status"></div>
   <div id="pgAutomationQueueItems"></div>
   <div class="auto-toolbar">
@@ -234,7 +245,7 @@
     <button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationQueueAdd()">Add job</button>
    </div></details>
   </div>
-  <p class="auto-muted">Later items in the same picture mode replace its settings and calibration. Earlier results stay in history.</p>
+  <p class="auto-muted">Later jobs in the same picture mode replace its settings and calibration. Earlier results stay in history.</p>
  </div>
  <dialog id="pgAutomationQueueDialog" aria-labelledby="pgAutomationQueueDialogTitle" oncancel="if(pgAutomationEl('QueueDialogSave').disabled)event.preventDefault()">
   <form onsubmit="event.preventDefault();pgAutomationSubmitQueueName()">
@@ -246,14 +257,14 @@
   </form>
  </dialog>
  <div id="pgAutomationTabRecipes" role="tabpanel" aria-labelledby="pgAutomationRecipesTab" style="display:none">
-  <div class="auto-toolbar"><button class="btn btn-sm btn-primary" type="button" onclick="pgAutomationNewRecipe('recipe')">+ New Recipe</button><span class="auto-muted">Editing a recipe does not change items already in a queue.</span></div>
+  <div class="auto-toolbar"><button class="btn btn-sm btn-primary" type="button" onclick="pgAutomationNewRecipe('recipe')">+ New Recipe</button><span class="auto-muted">Editing a recipe does not change jobs already in a queue.</span></div>
   <div id="pgAutomationRecipeList"></div>
  </div>
  <dialog id="pgAutomationEditor" aria-labelledby="pgAutomationEditorTitle" oncancel="pgAutomationCancelEditor()">
-  <div class="auto-section-title"><h3 id="pgAutomationEditorTitle">Add Queue Item</h3><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationCancelEditor()" aria-label="Close item editor">Close</button></div>
+  <div class="auto-section-title"><h3 id="pgAutomationEditorTitle">Add job</h3><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationCancelEditor()" aria-label="Close job editor">Close</button></div>
   <div id="pgAutomationEditorError" role="alert" style="color:var(--red);white-space:pre-wrap"></div>
   <div class="auto-editor-section auto-fields">
-   <div class="field"><label for="pgAutomationRecipeName">Item name</label><input id="pgAutomationRecipeName" maxlength="120"></div>
+   <div class="field"><label for="pgAutomationRecipeName">Job name</label><input id="pgAutomationRecipeName" maxlength="120"></div>
    <div class="field"><label for="pgAutomationSignal">Signal format</label><select id="pgAutomationSignal" onchange="pgAutomationModesChanged();pgAutomationSignalDefaults()"><option value="sdr">SDR</option><option value="hdr10">HDR10</option><option value="hlg">HLG</option><option value="dv">Dolby Vision</option></select></div>
    <div class="field"><label for="pgAutomationPictureMode">Picture mode</label><select id="pgAutomationPictureMode" aria-describedby="pgAutomationModeEligibility" onchange="pgAutomationModeChanged()"></select><span id="pgAutomationModeEligibility" class="auto-muted" role="status"></span></div>
   </div>
@@ -268,7 +279,7 @@
    <h3>Workflow</h3>
    <p id="pgAutomationWorkflowHelp" class="auto-muted"></p>
    <div class="auto-fields">
-    <label class="auto-stage"><strong><input id="pgAutomationPre" type="checkbox" onchange="pgAutomationUpdateEditor()">Before Readings</strong><span class="auto-muted">Measure the existing calibration with this item's settings.</span></label>
+    <label class="auto-stage"><strong><input id="pgAutomationPre" type="checkbox" onchange="pgAutomationUpdateEditor()">Before Readings</strong><span class="auto-muted">Measure the existing calibration with this job's settings.</span></label>
     <div class="auto-stage"><label><strong><input id="pgAutomationCal" type="checkbox" onchange="pgAutomationUpdateEditor()">AutoCal</strong></label><span class="auto-muted">Greyscale, then a 3D LUT or Dolby Vision panel profile.</span><label class="meter-toggle" style="margin-top:10px"><input id="pgAutomationApplyAll" type="checkbox">Apply to All Inputs</label></div>
     <label class="auto-stage"><strong><input id="pgAutomationPost" type="checkbox" onchange="pgAutomationUpdateEditor()">After Readings</strong><span class="auto-muted">Measure the final result and check quality limits.</span></label>
    </div>
@@ -293,8 +304,8 @@
   </div>
   <div class="auto-editor-section auto-step" id="pgAutomationOutputSection">
    <h3>Display Use Case</h3>
-   <div class="field"><label for="pgAutomationUseCase">How will this display be used?</label><select id="pgAutomationUseCase" onchange="pgAutomationUseCaseChanged()"><option value="keep">Keep this item's output settings</option><option value="pc">PC Monitor · RGB Full, 10-bit</option><option value="tv">TV / Movies · YCbCr 4:4:4 Limited, 10-bit</option><option value="console">Game Console · RGB Full, 10-bit</option></select></div>
-   <p class="auto-muted">Captured per item and applied when it runs. TV / Movies retains SDR super-white headroom.</p>
+   <div class="field"><label for="pgAutomationUseCase">How will this display be used?</label><select id="pgAutomationUseCase" onchange="pgAutomationUseCaseChanged()"><option value="keep">Keep this job's output settings</option><option value="pc">PC Monitor · RGB Full, 10-bit</option><option value="tv">TV / Movies · YCbCr 4:4:4 Limited, 10-bit</option><option value="console">Game Console · RGB Full, 10-bit</option></select></div>
+   <p class="auto-muted">Captured per job and applied when it runs. TV / Movies retains SDR super-white headroom.</p>
   </div>
   <div class="auto-editor-section auto-step">
    <h3>Display Type and Meter Profile</h3>
@@ -323,7 +334,7 @@
   </div>
   <div class="auto-editor-section auto-step">
    <h3 id="pgAutomationPanelHeading">TV Settings and 100% White Luminance</h3>
-   <p class="auto-muted">Pin the controls this item should enforce. Values are checked before readings and reapplied after calibration resets. Energy saving and AI picture are disabled where supported unless pinned otherwise.</p>
+   <p class="auto-muted">Pin the controls this job should enforce. Values are checked before readings and reapplied after calibration resets. Energy saving and AI picture are disabled where supported unless pinned otherwise.</p>
    <p class="auto-muted">New jobs start with reference defaults for this picture mode, filtered by your TV’s compatibility matrix. Settings that cannot be controlled safely are listed as manual checks. Use TV Settings copies current readable values instead. Support is checked again before calibration.</p>
    <div class="auto-toolbar"><button class="btn btn-sm btn-secondary" id="pgAutomationKeysButton" type="button" onclick="pgAutomationLoadSupportedKeys()">Use TV Settings</button><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationResetPictureDefaults()">Restore Reference Defaults</button><span id="pgAutomationSettingsStatus" class="auto-muted"></span></div>
    <details><summary>Picture Controls — Defaults and Overrides</summary><div class="auto-toolbar"><button class="btn btn-sm btn-secondary" id="pgAutomationSelectAllSettings" type="button" onclick="pgAutomationSelectSettings(true)">Select All</button><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationSelectSettings(false)">Clear Selection</button><span class="auto-muted">Only ticked controls are applied. Select All uses configured values, not blank controls. Panel light follows the policy below.</span></div><div id="pgAutomationSettingsEditor" class="auto-settings"></div></details>
@@ -359,7 +370,7 @@
     <div class="field"><label for="pgAutomationBitDepth">Bit depth</label><select id="pgAutomationBitDepth"><option value="10">10 bit</option><option value="8">8 bit</option></select></div>
     <div class="field" id="pgAutomationCubeSizeField"><label for="pgAutomationCubeSize">Export cube size (TV upload stays <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span>)</label><select id="pgAutomationCubeSize"><option value="17">17³</option><option value="33">33³</option></select></div>
     <div id="pgAutomationResidualsField"><label class="meter-toggle"><input id="pgAutomationResiduals" type="checkbox"> Per-Node Corrections</label><p class="auto-muted">Enabled by default for measured-volume profiling, matching the wizard.</p></div>
-   </div><p class="auto-muted">Meter settings are copied into this item, so later changes in the guided workflow will not alter the batch.</p></details>
+   </div><p class="auto-muted">Meter settings are copied into this job, so later changes in the guided workflow will not alter the batch.</p></details>
    <details id="pgAutomationQualitySection"><summary>Post-Reading Quality Limits</summary>
     <label class="meter-toggle"><input id="pgAutomationQuality" type="checkbox"> Enable Quality Checks</label>
     <div class="field"><label for="pgAutomationQualityPolicy">Acceptance policy</label><select id="pgAutomationQualityPolicy"><option value="audit">Audit only — retain existing workflow</option><option value="enforce">Enforce before Apply to All Inputs</option></select></div>
@@ -374,7 +385,6 @@
   <div class="auto-toolbar auto-editor-actions"><button class="btn btn-primary" id="pgAutomationEditorSave" type="button" onclick="pgAutomationSaveRecipe()">Add to Queue</button><label id="pgAutomationSaveAsRecipeLabel" class="meter-toggle"><input id="pgAutomationSaveAsRecipe" type="checkbox"> Also Save as a Recipe</label><button class="btn btn-secondary" type="button" onclick="pgAutomationCancelEditor()">Cancel</button></div>
  </dialog>
  <div id="pgAutomationTabLive" role="tabpanel" aria-labelledby="pgAutomationLiveTab" style="display:none">
-  <div class="auto-toolbar"><button class="btn btn-sm btn-secondary" id="pgAutomationPauseButton" type="button" onclick="pgAutomationControl('pause')">Pause After Stage</button><button class="btn btn-sm btn-primary" id="pgAutomationResumeButton" type="button" onclick="pgAutomationControl('resume')">Resume</button><button class="btn btn-sm btn-danger" id="pgAutomationStopButton" type="button" onclick="pgAutomationControl('stop')">Stop</button><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationLoadActiveQueue()">Edit Pending Items</button></div>
   <div class="auto-job-layout"><div id="pgAutomationLive"></div><aside id="pgAutomationLiveDetail" class="auto-job-detail" aria-label="Selected job details"></aside></div>
  </div>
  <div id="pgAutomationTabHistory" role="tabpanel" aria-labelledby="pgAutomationHistoryTab" style="display:none"><div class="auto-toolbar"><button class="btn btn-sm btn-secondary" type="button" onclick="pgAutomationRefresh()">Refresh History</button></div><div id="pgAutomationHistoryList"></div><div id="pgAutomationHistoryDetail" style="margin-top:16px"></div></div>
