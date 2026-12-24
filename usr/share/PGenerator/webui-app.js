@@ -6979,7 +6979,7 @@ function meterWhitePointModeChanged(quiet){
 }
 
 // White point choice on the Auto Cal "What will this display be used for?"
-// step. It starts on D65 every run and is applied when the step is continued,
+// step. It starts on the page's white point and is applied when the step is continued,
 // so cancelling the wizard leaves the Calibration page as it was. Alternative,
 // Measured and Custom have their own options on the step, started from that page.
 let meterAutoCalUseCaseAwpRequest=0;
@@ -7060,7 +7060,8 @@ function meterAutoCalUseCaseWhitePointReset(){
  // The DCI white belongs to that target, so there is nothing to choose.
  const applies=meterTargetGamutUsesD65(meterActiveGamutKey());
  if(block) block.style.display=applies?'':'none';
- if(sel) sel.value='d65';
+ const pageMode=String((document.getElementById('meterWhitePointMode')||{}).value||'d65');
+ if(sel) sel.value=Array.from(sel.options||[]).some(opt=>opt.value===pageMode)?pageMode:'d65';
  // The detail controls start from what the Calibration page has, so a display
  // or x / y already set there does not have to be entered again.
  [['meterAutoCalUseCaseAwpProfile','meterAwpProfile'],['meterAutoCalUseCaseAwpObserver','meterAwpObserver'],['meterAutoCalUseCaseAwpReference','meterAwpReference']].forEach(pair=>{
