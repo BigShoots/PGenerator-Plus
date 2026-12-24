@@ -4391,6 +4391,27 @@ sub fine_tune_log_response {
  log_line(sprintf("fine tune correction %d: colours moved %.0f%% of what was asked%s",$round,100*$got/$asked,@each ? " (".join(", ",@each).")" : ""));
 }
 
+# A run that starts from the generator's idle screen changes the HDMI signal
+# with its first pattern, and for a few seconds the TV answers a request for
+# calibration mode with a driver error. Nothing has been written at that point,
+# so ask again. Any other failure is returned as it is.
+our $CAL_START_WAIT_S=5;
+sub upload_3d_lut_when_ready {
+ my ($state,$request)=@_;
+ my $response;
+ foreach my $attempt (1..3) {
+  $response=api_json("POST","/api/lg/3d-lut/upload",$request,240);
+  last if($attempt == 3 || ref($response) ne "HASH" || $request->{"calibration_mode_active"});
+  last if(!$response->{"cal_start_explicit_rejection"} || ($response->{"message"}||"") !~ /driver error/i);
+  log_line("3D LUT upload: the TV is not ready for calibration mode yet, trying again in ".$CAL_START_WAIT_S." s");
+  $state->{"message"}="Waiting for the TV to settle on the signal";
+  write_state($state);
+  select(undef,undef,undef,$CAL_START_WAIT_S);
+  die "cancelled\n" if(cancelled());
+ }
+ return $response;
+}
+
 # Write one LUT to the TV and require it to be confirmed.
 sub fine_tune_upload {
  my ($config,$state,$path,$label)=@_;
@@ -7425,7 +7446,7 @@ eval {
    $state->{"upload_supported"}=json_true();
    log_line("3D LUT upload request start: payload=".($export->{"payload_path"}||"").", upload=".($probe->{"upload_command"}||"").", get=".($probe->{"get_command"}||"").", full_workflow=".($full_workflow_upload?1:0).", hold_for_hdr_tone_map=".($hold_for_hdr_tone_map?1:0));
    write_state($state);
-   my $upload=api_json("POST","/api/lg/3d-lut/upload",$state->{"upload_request"},240);
+   my $upload=upload_3d_lut_when_ready($state,$state->{"upload_request"});
    $state->{"upload"}=$upload;
    preserve_unconfirmed_lg_calibration_session($state,$upload,"3D LUT write");
    $state->{"upload_completed_at"}=int(time()*1000);
