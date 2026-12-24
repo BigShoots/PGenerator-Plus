@@ -833,7 +833,7 @@ __PG_LOGO_DARK__
     </div>
     <div id="meterToneMapPanel" style="display:none;margin:0 0 10px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15;max-width:520px">
      <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">HDR tone-map upload uses a short 100% white flash for peak luminance (white is turned off before upload) so the panel does not heat-soak, then writes the tone map to the TV (same path as Full AutoCal).</div>
-     <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">Shadow Fix is the tone curve stage a Full Auto Cal runs after its 3D LUT upload. Here it runs on its own for a picture mode that is already calibrated: it reloads that calibration, measures the 5 to 65% greys, trims the tone curve and saves it. Allow 20 to 30 minutes.</div>
+     <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">Shadow Fix is the tone curve stage a Full Auto Cal runs after its 3D LUT upload. Here it runs on its own for a picture mode that is already calibrated: it reloads that calibration, measures the 5 to 65% greys, corrects the tone curve and saves it. Allow about 5 to 10 minutes.</div>
      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:8px">
       <div style="font-size:.7rem;color:var(--text2);text-transform:uppercase;letter-spacing:.06em">100% white luminance</div>
       <div style="font-size:1.35rem;font-weight:700;color:var(--text)"><span id="meterToneMapLiveY">--</span> <span style="font-size:.78rem;font-weight:500;color:var(--text2)">cd/m&sup2;</span></div>
@@ -2354,7 +2354,7 @@ __PG_AUTOMATION_CARD__
 		      <input type="checkbox" id="meterFullAutoCalShadowFixEnabled">
 		      Tone Mapping Shadow Fix
 		     </span>
-		     <span class="fac-option-hint">HDR only. Probes this panel&#39;s shadow sampling zones, then measures and trims the 5&ndash;30% DPG shadow band to remove PQ re&#8209;apply lift. Adds roughly 20 minutes to the run.</span>
+		     <span class="fac-option-hint">HDR10 only. Measures the greys from 5% up to the highlight roll&#8209;off with the TV&#39;s tone mapping on, and corrects the brightness error it adds. Adds about 5 minutes to the run.</span>
 		    </label>
 		    <label id="meterFullAutoCalHdrBuilderRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">3D LUT builder</span>
