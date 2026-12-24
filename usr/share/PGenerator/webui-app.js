@@ -21626,7 +21626,7 @@ function meterToneMapShadowFixPeak(pictureMode){
 function meterToneMapShadowFixConfirmText(pictureMode){
  return 'Run the Tone Mapping Shadow Fix on '+(pictureMode||'the current picture mode')+'?\n\n'
   +'It reloads the 3D LUT and tone curve saved by the last calibration of this picture mode, measures the 5 to 65% greys, trims the tone curve and saves the result to the TV.\n\n'
-  +'It takes roughly 20 to 30 minutes. Keep the meter on the screen.';
+  +'It takes about 5 to 10 minutes. Keep the meter on the screen.';
 }
 async function meterStartToneMapShadowFix(){
  if(meterBlockAutoCalForSimulation()) return;
