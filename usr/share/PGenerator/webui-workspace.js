@@ -11759,13 +11759,13 @@ function meterLg3dModalProfileSourceChanged(){
  const sdrFineTune=!meterLg3dHdrMatrixOnly()&&meterLg3dFineTuneAfter(src,!!(tuneBox&&tuneBox.checked));
  const explain=document.getElementById('meterLg3dModalExplain');
  if(explain) explain.textContent=hdrFineTune
-  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 48 colours through it on the TV: six hues at three brightness levels, and the pale hues between them. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 15 to 30 minutes.'
+  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 50 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 15 to 30 minutes.'
   :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 50 through the matrix LUT, repeated after each correction':sdrFineTune?', then 37 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 52 through the matrix LUT, repeated after each correction':sdrFineTune?', then 37 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;

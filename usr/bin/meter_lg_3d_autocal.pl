@@ -4164,6 +4164,21 @@ sub fine_tune_steps {
    $steps[-1]{"pale"}=1;
   }
  }
+ if($hdr) {
+  # Golden yellow, where gold, wood and sunlight lie. It needs clearly less red
+  # than the orange and yellow around it suggest.
+  my $xyz=matrix3_vector_multiply($primaries,[1,0.78**2.2,0]);
+  my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
+  my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*0.85,$wy+($xyz->[1]/$sum-$wy)*0.85);
+  my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
+  my ($top)=sort { $b <=> $a } @{$linear};
+  for my $l (0,1) {
+   push @steps,$code_step->("Golden yellow 85%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
+   $steps[-1]{"level_index"}=$l;
+   $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
+   $steps[-1]{"accent"}=1;
+  }
+ }
  return @steps;
 }
 
@@ -4267,7 +4282,7 @@ sub fine_tune_measure {
    signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
     : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
    ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"}) : ()),
-   pale=>$step->{"pale"} ? 1 : 0,
+   pale=>$step->{"pale"} ? 1 : 0, ($step->{"accent"} ? (accent=>1) : ()),
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];

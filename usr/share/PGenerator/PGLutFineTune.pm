@@ -270,12 +270,13 @@ sub _between_hue { my ($primary,$secondary)=@_; return (($secondary-$primary) % 
 #        drive=>[linear], measured=>XYZ, target=>XYZ}
 # The main hues are measured at every level. An in-between hue is measured at
 # one level; how far it is from the average of its two neighbours there is
-# used at every level.
+# used at every level. A row marked "accent" is a single colour between those
+# (golden yellow), whose own difference from all of that is added around it.
 sub hdr_correction {
  my ($rows,$to_target,$gain,$white)=@_;
  my $p=fit_drive_matrix($rows) or return undef;
  my $inv=matrix3_inverse($p) or return undef;
- my (@levels,@between);
+ my (@levels,@between,@accent);
  foreach my $row (@{$rows}) {
   my $y=$row->{target}[1];
   next if(!$y || $y <= 0);
@@ -285,6 +286,7 @@ sub hdr_correction {
   my $weight=$gain*($row->{weight}//1)*_hdr_error_weight($row,$white);
   my $point=[_hdr_saturation_scale($sat),map { $weight*$_/$y } @{$need}];
   my $signal=$between > 0 ? $between**(1/2.2) : 0;
+  if($row->{accent}) { push @accent,{primary=>$primary,secondary=>$secondary,at=>$signal,log=>log($row->{peak}),point=>$point}; next; }
   if($signal > 0.25 && $signal < 0.75) { $between[_between_hue($primary,$secondary)]={level=>$level,point=>$point}; next; }
   push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},$point;
  }
@@ -308,7 +310,52 @@ sub hdr_correction {
   my @c=_hue_change($b->{level}{hues}[($h+1) % 6],$sat);
   $between[$h]={sat=>$sat,change=>[ map { $change[$_]-($a[$_]+$c[$_])/2 } (0..2) ]};
  }
- return {levels=>\@levels,to_target=>$to_target,between=>\@between};
+ my $corr={levels=>\@levels,to_target=>$to_target,between=>\@between};
+ my @own;
+ foreach my $a (sort { $a->{log} <=> $b->{log} } @accent) {
+  my ($sat,@change)=@{$a->{point}};
+  my @rest=_colour_change($corr,$a->{primary},$a->{secondary},$a->{at},$sat,$a->{log});
+  push @own,{%{$a},sat=>$sat,change=>[ map { $change[$_]-$rest[$_] } (0..2) ]};
+ }
+ $corr->{accent}=\@own if(@own);
+ return $corr;
+}
+
+# Change per unit of target luminance for a colour: its place between two
+# neighbouring hues in signal steps, its scaled saturation and its level.
+sub _colour_change {
+ my ($corr,$primary,$secondary,$between,$sat,$log)=@_;
+ my $levels=$corr->{levels};
+ my $i=0; $i++ while($i < $#{$levels} && $log > $levels->[$i+1]{log});
+ my $next=$i < $#{$levels} ? $i+1 : $i;
+ my $t=$next > $i ? _clamp(($log-$levels->[$i]{log})/($levels->[$next]{log}-$levels->[$i]{log}),0,1) : 0;
+ my @change=(0,0,0);
+ foreach my $part ([$i,1-$t],[$next,$t]) {
+  next if($part->[1] <= 0);
+  my $hues=$levels->[$part->[0]]{hues};
+  my @p=_hue_change($hues->[$primary],$sat);
+  my @s=_hue_change($hues->[$secondary],$sat);
+  $change[$_]+=$part->[1]*((1-$between)*$p[$_]+$between*$s[$_]) for(0..2);
+ }
+ my $own=$corr->{between} ? $corr->{between}[_between_hue($primary,$secondary)] : undef;
+ if($own) {
+  # Full effect at the in-between hue, none at the main hues beside it.
+  my $w=($between < 0.5 ? 2*$between : 2*(1-$between))*($sat < $own->{sat} ? $sat/$own->{sat} : 1);
+  $change[$_]+=$w*$own->{change}[$_] for(0..2);
+ }
+ my @near=grep { $_->{primary} == $primary && $_->{secondary} == $secondary } @{$corr->{accent}||[]};
+ if(@near && $between > 0.5 && $between < 1) {
+  # Fades out toward the measured hues on either side and toward the pale
+  # colours, which have patches of their own.
+  my $a=$near[0];
+  my $w=$between < $a->{at} ? ($between-0.5)/($a->{at}-0.5) : (1-$between)/(1-$a->{at});
+  $w*=_clamp(($sat/$a->{sat}-0.35)/0.65,0,1);
+  my $k=0; $k++ while($k < $#near && $log > $near[$k+1]{log});
+  my $m=$k < $#near ? $k+1 : $k;
+  my $f=$m > $k ? _clamp(($log-$near[$k]{log})/($near[$m]{log}-$near[$k]{log}),0,1) : 0;
+  $change[$_]+=$w*((1-$f)*$near[$k]{change}[$_]+$f*$near[$m]{change}[$_]) for(0..2);
+ }
+ return @change;
 }
 
 sub _hue_change {
@@ -332,7 +379,6 @@ sub apply_hdr_correction {
  my @out=@{$u16};
  my $d=$n-1;
  my @light=map { ($_/$d)**$gexp*$white_y } (0..$d);
- my $levels=$corr->{levels};
  $neutral_span||=0;
  for my $a (0..$d) { for my $g (0..$d) { for my $c (0..$d) {
   my ($r,$b)=($order eq "r_fastest") ? ($c,$a) : ($a,$c);
@@ -346,24 +392,7 @@ sub apply_hdr_correction {
   $sat=_hdr_saturation_scale($sat);
   # Even steps between hues are even steps in signal, not in light.
   $between=$between**(1/$gexp);
-  my $own=$corr->{between} ? $corr->{between}[_between_hue($primary,$secondary)] : undef;
-  my $log=log($light[$hi]);
-  my $i=0; $i++ while($i < $#{$levels} && $log > $levels->[$i+1]{log});
-  my $next=$i < $#{$levels} ? $i+1 : $i;
-  my $t=$next > $i ? _clamp(($log-$levels->[$i]{log})/($levels->[$next]{log}-$levels->[$i]{log}),0,1) : 0;
-  my @change=(0,0,0);
-  foreach my $part ([$i,1-$t],[$next,$t]) {
-   next if($part->[1] <= 0);
-   my $hues=$levels->[$part->[0]]{hues};
-   my @p=_hue_change($hues->[$primary],$sat);
-   my @s=_hue_change($hues->[$secondary],$sat);
-   $change[$_]+=$part->[1]*((1-$between)*$p[$_]+$between*$s[$_]) for(0..2);
-  }
-  if($own) {
-   # Full effect at the in-between hue, none at the main hues beside it.
-   my $w=($between < 0.5 ? 2*$between : 2*(1-$between))*($sat < $own->{sat} ? $sat/$own->{sat} : 1);
-   $change[$_]+=$w*$own->{change}[$_] for(0..2);
-  }
+  my @change=_colour_change($corr,$primary,$secondary,$between,$sat,log($light[$hi]));
   my $y=$y_row->[0]*$l[0]+$y_row->[1]*$l[1]+$y_row->[2]*$l[2];
   my @lin=map { ($u16->[$at+$_]/4095)**$gexp } (0..2);
   # A colour the panel cannot reach keeps its hue: all three channels stop
