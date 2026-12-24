@@ -17,14 +17,17 @@ package PGLutFineTune;
 # A row with a weight below 1 is corrected by that much less (0 leaves the
 # colour as it is).
 #
-# Greys are never changed: they belong to the greyscale calibration.
+# Greys are never changed: they belong to the greyscale calibration. Some TVs
+# mix the points right next to grey into the greys themselves. There the changes
+# of the three points around each grey add up to nothing, so the greys stay put
+# while pale colours, which lie between those points at low light, still move.
 
 use strict;
 use warnings;
 use Exporter qw(import);
 use PGMath qw(delta_e_2000_xyz matrix3_inverse matrix3_vector_multiply);
 
-our @EXPORT_OK=qw(fit_drive_matrix sdr_correction apply_sdr_correction
+our @EXPORT_OK=qw(fit_drive_matrix fit_response row_response balance_grey_neighbours sdr_correction apply_sdr_correction
  hdr_correction apply_hdr_correction hdr_colour_position sample_lut
  score_readings solve_linear);
 
@@ -114,6 +117,30 @@ sub fit_drive_matrix {
  return \@p;
 }
 
+# The response at each brightness level. A panel gives less colour light per unit
+# of drive the brighter it gets, so one response for all levels asks for too
+# much at the dim end and too little at the bright end. Used when every level has
+# enough colours of its own, otherwise all rows share one.
+sub fit_response {
+ my ($rows)=@_;
+ my $all=fit_drive_matrix($rows) or return undef;
+ my %group;
+ foreach my $row (@{$rows}) {
+  return {all=>$all} if(!defined($row->{level}));
+  push @{$group{$row->{level}}},$row;
+ }
+ my %level;
+ foreach my $l (keys %group) {
+  return {all=>$all} if(@{$group{$l}} < 12);
+  $level{$l}=fit_drive_matrix($group{$l}) or return {all=>$all};
+ }
+ return {all=>$all,level=>\%level};
+}
+sub row_response {
+ my ($fit,$row)=@_;
+ return ($fit->{level} && defined($row->{level}) && $fit->{level}{$row->{level}}) || $fit->{all};
+}
+
 # Change in drive that brings one colour to its target. A colour the panel
 # cannot reach (a channel would go below off or above fully on) gets the
 # change that ends closest to the target instead, so aiming for it never makes
@@ -157,14 +184,15 @@ sub _needed_change {
 # colour has dim neighbours of its own to follow.
 sub sdr_correction {
  my ($rows,$gain,$white,$level_weight)=@_;
- my $p=fit_drive_matrix($rows) or return undef;
- my $inv=matrix3_inverse($p) or return undef;
+ my $fit=fit_response($rows) or return undef;
  my @points;
  foreach my $row (@{$rows}) {
   my $y=$row->{target}[1];
   my $peak=0;
   foreach my $v (@{$row->{signal}}) { $peak=$v if($v > $peak); }
   next if(!$y || $y <= 0 || $peak <= 0);
+  my $p=row_response($fit,$row);
+  my $inv=matrix3_inverse($p) or return undef;
   my $need=_needed_change($p,$inv,$row,$white);
   push @points,{ chroma=>[ map { $_/$peak } @{$row->{signal}} ], level=>$peak,
    per_y=>[ map { $gain*($row->{weight}//1)*$_/$y } @{$need} ] };
@@ -207,7 +235,7 @@ sub apply_sdr_correction {
   my ($r,$b)=($order eq "r_fastest") ? ($c,$a) : ($a,$c);
   my ($hi,$lo)=($r,$r);
   foreach my $v ($g,$b) { $hi=$v if($v > $hi); $lo=$v if($v < $lo); }
-  next if($hi-$lo <= $neutral_span);
+  next if($hi == $lo || ($neutral_span && $lo == 0 && $hi == 1));
   my $at=3*($c+$n*($g+$n*$a));
   my @s=($r/$d,$g/$d,$b/$d);
   my @lin=map { ($u16->[$at+$_]/4095)**$gexp } (0..2);
@@ -218,6 +246,7 @@ sub apply_sdr_correction {
    $out[$at+$k]=int(_clamp($lin[$k]+$delta->[$k],0,1)**(1/$gexp)*4095+0.5);
   }
  }}}
+ balance_grey_neighbours(\@out,$n,$order) if($neutral_span);
  return \@out;
 }
 
@@ -279,13 +308,14 @@ sub _between_hue { my ($primary,$secondary)=@_; return (($secondary-$primary) % 
 # (golden yellow), whose own difference from all of that is added around it.
 sub hdr_correction {
  my ($rows,$to_target,$gain,$white)=@_;
- my $p=fit_drive_matrix($rows) or return undef;
- my $inv=matrix3_inverse($p) or return undef;
+ my $fit=fit_response($rows) or return undef;
  my (@levels,@between,@accent);
  foreach my $row (@{$rows}) {
   my $y=$row->{target}[1];
   next if(!$y || $y <= 0);
   my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
+  my $p=row_response($fit,$row);
+  my $inv=matrix3_inverse($p) or return undef;
   my $need=_needed_change($p,$inv,$row,$white);
   my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
   my $weight=$gain*($row->{weight}//1)*_hdr_error_weight($row,$white);
@@ -298,24 +328,21 @@ sub hdr_correction {
  @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
  return undef if(!@levels);
  foreach my $level (@levels) {
-  foreach my $hue (@{$level->{hues}}) {
-   return undef if(!@{$hue});
-   my @at=([0,0,0,0],sort { $a->[0] <=> $b->[0] } @{$hue});
-   for my $i (1..$#at) { return undef if($at[$i][0]-$at[$i-1][0] < 0.001); }
-   my @x=map { $_->[0] } @at;
-   my @curves;
-   for my $c (1..3) { my @y=map { $_->[$c] } @at; push @curves,{y=>\@y,m=>_curve_slopes(\@x,\@y)}; }
-   $hue={x=>\@x,curves=>\@curves};
-  }
+  foreach my $hue (@{$level->{hues}}) { $hue=_saturation_curve($hue) or return undef; }
  }
  foreach my $h (0..5) {
   next if(!$between[$h]);
-  my @own;
-  foreach my $b (sort { $a->{level}{log} <=> $b->{level}{log} } @{$between[$h]}) {
+  my %at;
+  foreach my $b (@{$between[$h]}) {
    my ($sat,@change)=@{$b->{point}};
    my @p=_hue_change($b->{level}{hues}[$h],$sat);
    my @s=_hue_change($b->{level}{hues}[($h+1) % 6],$sat);
-   push @own,{log=>$b->{level}{log},sat=>$sat,change=>[ map { $change[$_]-($p[$_]+$s[$_])/2 } (0..2) ]};
+   push @{$at{$b->{level}{log}}},[$sat,map { $change[$_]-($p[$_]+$s[$_])/2 } (0..2)];
+  }
+  my @own;
+  foreach my $log (sort { $a <=> $b } keys %at) {
+   my $curve=_saturation_curve($at{$log}) or return undef;
+   push @own,{log=>$log,curve=>$curve};
   }
   $between[$h]=\@own;
  }
@@ -328,6 +355,37 @@ sub hdr_correction {
  }
  $corr->{accent}=\@own if(@own);
  return $corr;
+}
+
+# Curve from grey through [scaled saturation, change r, g, b] points.
+sub _saturation_curve {
+ my ($points)=@_;
+ return undef if(!@{$points});
+ my @at=([0,0,0,0],sort { $a->[0] <=> $b->[0] } @{$points});
+ for my $i (1..$#at) { return undef if($at[$i][0]-$at[$i-1][0] < 0.001); }
+ my @x=map { $_->[0] } @at;
+ my @curves;
+ for my $c (1..3) { my @y=map { $_->[$c] } @at; push @curves,{y=>\@y,m=>_curve_slopes(\@x,\@y)}; }
+ return {x=>\@x,curves=>\@curves};
+}
+
+# Keep greys where they are on a TV that mixes the points next to grey into
+# them. Around the grey at step k lie three points with one channel a step up
+# and three with two. For each three, the average difference from an
+# untouched LUT is taken out, which leaves every mix of them on the grey line.
+sub balance_grey_neighbours {
+ my ($u16,$n,$order)=@_;
+ my $d=$n-1;
+ my $at=sub { my ($r,$g,$b)=@_; return $order eq "r_fastest" ? 3*($r+$n*($g+$n*$b)) : 3*($b+$n*($g+$n*$r)); };
+ for my $k (1..$d-1) { foreach my $set ([[1,0,0],[0,1,0],[0,0,1]],[[0,1,1],[1,0,1],[1,1,0]]) {
+  my @node=map { [ $at->(map { $k+$_ } @{$_}),$_ ] } @{$set};
+  for my $c (0..2) {
+   my $mean=0;
+   $mean+=($u16->[$_->[0]+$c]-($k+$_->[1][$c])/$d*4095)/3 foreach(@node);
+   $u16->[$_->[0]+$c]=int(_clamp($u16->[$_->[0]+$c]-$mean,0,4095)+0.5) foreach(@node);
+  }
+ }}
+ return $u16;
 }
 
 # The one or two entries, sorted by level, around a level and their shares.
@@ -361,7 +419,8 @@ sub _colour_change {
   my $w=$between < 0.5 ? 2*$between : 2*(1-$between);
   foreach my $part (_level_parts($own,$log)) {
    my ($entry,$share)=@{$part};
-   $change[$_]+=$w*$share*($sat < $entry->{sat} ? $sat/$entry->{sat} : 1)*$entry->{change}[$_] for(0..2);
+   my @more=_hue_change($entry->{curve},$sat);
+   $change[$_]+=$w*$share*$more[$_] for(0..2);
   }
  }
  my @near=grep { $_->{primary} == $primary && $_->{secondary} == $secondary } @{$corr->{accent}||[]};
@@ -404,7 +463,7 @@ sub apply_hdr_correction {
   my ($r,$b)=($order eq "r_fastest") ? ($c,$a) : ($a,$c);
   my ($hi,$lo)=($r,$r);
   foreach my $v ($g,$b) { $hi=$v if($v > $hi); $lo=$v if($v < $lo); }
-  next if($hi-$lo <= $neutral_span);
+  next if($hi == $lo || ($neutral_span && $lo == 0 && $hi == 1));
   my $at=3*($c+$n*($g+$n*$a));
   my @l=($light[$r],$light[$g],$light[$b]);
   my ($primary,$secondary,$between,$sat)=hdr_colour_position(\@l,$corr->{to_target});
@@ -427,6 +486,7 @@ sub apply_hdr_correction {
   $room=0 if($room < 0);
   $out[$at+$_]=int(_clamp($lin[$_]+$room*$change[$_],0,1)**(1/$gexp)*4095+0.5) for(0..2);
  }}}
+ balance_grey_neighbours(\@out,$n,$order) if($neutral_span);
  return \@out;
 }
 

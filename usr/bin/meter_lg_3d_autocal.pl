@@ -141,7 +141,7 @@ sub describe_and_exit {
   ramp_profile_patch_count => 65,
   ramp_drift => "start/end WRGB anchors with time-interpolated 3x3 correction",
   model => "per-luminance-level additive XYZ contributions",
-  neutral_axis => "exact diagonal identity after current 1D greyscale path; adjacent neutral-neighborhood identity on legacy LG generations",
+  neutral_axis => "exact diagonal identity after current 1D greyscale path; grey-balanced neighbours on legacy LG generations",
   inverse => "per-level native matrix inverse, channel EOTF lookup, clamp, peak normalize",
  });
  exit 0;
@@ -1896,7 +1896,10 @@ sub fm_target_for_node {
 sub node_output_pct {
  my ($model,$r,$g,$b,$size,$prepared)=@_;
  my $neutral=neutral_identity_output($model,$r,$g,$b,$size);
- return $neutral if($neutral);
+ if($neutral) {
+  my $balanced=grey_neighbour_output($model,$r,$g,$b,$size,$prepared);
+  return $balanced || $neutral;
+ }
  my $fm=$model->{"forward_model"};
  if(ref($fm) eq "HASH") {
   my $target=fm_target_for_node($model,$r,$g,$b,$size,$prepared);
@@ -1963,6 +1966,31 @@ sub _generate_lut_cube_serial {
  return (\@u16,\@nodes);
 }
 
+
+# A point one step beside grey on a TV that mixes those points into the greys.
+# It used to be left alone, but at low light it covers most pale colours, which
+# then missed the gamut correction altogether. Its solved value is used with the
+# average change of its group of three taken out, so the greys do not move (see
+# PGLutFineTune::balance_grey_neighbours). Undef for grey and next to black.
+sub grey_neighbour_output {
+ my ($model,$r,$g,$b,$size,$prepared)=@_;
+ return undef if(ref($model) ne "HASH" || !$model->{"neutral_neighborhood_identity_enabled"});
+ my $k=$r;
+ foreach my $v ($g,$b) { $k=$v if($v < $k); }
+ my @up=map { $_-$k } ($r,$g,$b);
+ my $count=$up[0]+$up[1]+$up[2];
+ return undef if($k < 1 || $count < 1 || $count > 2);
+ my $free={ %{$model}, neutral_neighborhood_identity_enabled=>0 };
+ my $den=$size-1;
+ my (@mean,$own);
+ foreach my $odd (0..2) {
+  my @p=map { $k+(($_ == $odd) == ($count == 1) ? 1 : 0) } (0..2);
+  my $out=node_output_pct($free,@p,$size,$prepared);
+  $mean[$_]+=($out->[$_]-100*$p[$_]/$den)/3 for(0..2);
+  $own=$out if($p[0] == $r && $p[1] == $g && $p[2] == $b);
+ }
+ return [ map { $own->[$_]-$mean[$_] } (0..2) ];
+}
 
 sub neutral_identity_output {
  my ($model,$r,$g,$b,$size)=@_;
@@ -3352,7 +3380,7 @@ sub export_lut {
   target_white => ($imported_lut ? undef : [ map { sprintf("%.4f",$_)+0 } autocal3d_target_white_xy() ]),
   neutral_axis_source => $model->{"neutral_axis_source"},
   neutral_axis_protection => $model->{"neutral_neighborhood_identity_enabled"}
-   ? "exact diagonal and adjacent neutral-neighborhood identity"
+   ? "exact diagonal identity, neighbours balanced so greys stay put"
    : "exact diagonal identity",
   neutral_neighborhood_identity_enabled => json_bool($model->{"neutral_neighborhood_identity_enabled"}),
   lg_generation => (ref($config->{"lg_generation"}) eq "HASH") ? $config->{"lg_generation"} : undef,
@@ -4121,7 +4149,7 @@ sub fine_tune_steps {
   # stops a little above half of the white this one reaches.
   @levels=({ nits=>pq_decode_normalized(0.25)*10000, name=>" dim", sat=>[50,100], between=>[50] },
    { nits=>pq_decode_normalized(0.38)*10000, name=>" low", sat=>[50,100], golden=>1 },
-   { nits=>$middle, name=>"", sat=>[25,50,75,100], between=>[50], golden=>1 });
+   { nits=>$middle, name=>"", sat=>[25,50,75,100], between=>[50,100], golden=>1 });
   my $top=pq_decode_normalized(0.75)*10000;
   $bright=$top if($bright > $top);
  } elsif($thorough) {
@@ -4130,7 +4158,7 @@ sub fine_tune_steps {
  } elsif($hdr) {
   $levels[$_]{"golden"}=1 foreach(0,1);
  }
- push @levels,{ nits=>$bright, name=>" bright", sat=>[50,100], ($thorough ? (between=>[50],golden=>1) : ()) } if($hdr && $bright > 1.5*$middle);
+ push @levels,{ nits=>$bright, name=>" bright", sat=>[50,100], ($thorough ? (between=>[50,100],golden=>1) : ()) } if($hdr && $bright > 1.5*$middle);
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
   my @pct=map {
@@ -4316,7 +4344,7 @@ sub fine_tune_measure {
    # after the TV's tone curve, on a 2.2 power curve that ends at its white.
    signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
     : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
-   ($hdr ? (light=>$step->{"linear"},level=>$step->{"level_index"},peak=>$step->{"level_nits"}) : ()),
+   level=>$step->{"level_index"}, ($hdr ? (light=>$step->{"linear"},peak=>$step->{"level_nits"}) : ()),
    pale=>$step->{"pale"} ? 1 : 0, ($step->{"accent"} ? (accent=>1) : ()),
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
@@ -4378,12 +4406,12 @@ sub fine_tune_correct {
 # it moved in a way the LUT did not predict.
 sub fine_tune_unmoved {
  my ($measured,$lut)=@_;
- my $p=PGLutFineTune::fit_drive_matrix($measured->{"rows"}) or return {};
+ my $fit=PGLutFineTune::fit_response($measured->{"rows"}) or return {};
  my %keep;
  foreach my $row (@{$measured->{"rows"}}) {
   next if(defined($row->{"weight"}) && $row->{"weight"} == 0);
   my $drive=PGLutFineTune::sample_lut($lut->{"payload"},$lut->{"payload_size"},$row->{"signal"});
-  my $move=matrix3_vector_multiply($p,[ map { $drive->[$_]**$lut->{"gexp"}-$row->{"drive"}[$_] } (0..2) ]);
+  my $move=matrix3_vector_multiply(PGLutFineTune::row_response($fit,$row),[ map { $drive->[$_]**$lut->{"gexp"}-$row->{"drive"}[$_] } (0..2) ]);
   my $de=delta_e_2000_xyz([ map { my $v=$row->{"measured"}[$_]+$move->[$_]; $v > 1e-6 ? $v : 1e-6 } (0..2) ],$row->{"measured"},$measured->{"white"});
   $keep{$row->{"name"}}=$row if(defined($de) && $de < 0.1);
  }
@@ -4395,7 +4423,7 @@ sub fine_tune_unmoved {
 # only logged: a round is kept or thrown away on its measured errors.
 sub fine_tune_log_response {
  my ($before,$lut,$after,$round)=@_;
- my $p=PGLutFineTune::fit_drive_matrix($before->{"rows"}) or return;
+ my $fit=PGLutFineTune::fit_response($before->{"rows"}) or return;
  my %now=map { $_->{"name"} => $_->{"measured"} } grep { !$_->{"carried"} } @{$after->{"rows"}};
  my ($got,$asked)=(0,0);
  my @each;
@@ -4404,7 +4432,7 @@ sub fine_tune_log_response {
   my $y=$row->{"target"}[1] or next;
   my $drive=PGLutFineTune::sample_lut($lut->{"payload"},$lut->{"payload_size"},$row->{"signal"});
   my @change=map { $drive->[$_]**$lut->{"gexp"}-$row->{"drive"}[$_] } (0..2);
-  my $want=matrix3_vector_multiply($p,\@change);
+  my $want=matrix3_vector_multiply(PGLutFineTune::row_response($fit,$row),\@change);
   my ($g,$a)=(0,0);
   for my $c (0..2) { my $w=$want->[$c]/$y; $a+=$w*$w; $g+=$w*($m->[$c]-$row->{"measured"}[$c])/$y; }
   $got+=$g; $asked+=$a;
@@ -4812,7 +4840,7 @@ sub neutral_axis_source_label {
   return "greyscale included in 3D cube (export / complete-LUT mode)";
  }
  return $adjacent
-  ? "exact diagonal identity plus adjacent neutral-neighborhood identity after current 1D greyscale path"
+  ? "exact diagonal identity plus grey-balanced neighbours after current 1D greyscale path"
   : "exact diagonal identity after current 1D greyscale path";
 }
 

@@ -8310,7 +8310,7 @@ const METER_CAL_LEVEL_HINTS={
  hdr10:{
   fast:'Greyscale, then a matrix 3D LUT from 5 patches. The shortest run.',
   standard:'The same as Fast plus the Tone Mapping Shadow Fix, which corrects the brightness error the TV\u2019s tone mapping adds. About 5 minutes longer.',
-  thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 81 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
+  thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 93 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About an hour longer than Standard.'},
  dv:{
   standard:'Greyscale and the Dolby Vision profile.',
   thorough:'The same as Standard with Dark Detail. About 20 minutes longer.'},
@@ -11653,7 +11653,7 @@ function meterRunLutParts(status,workflow){
  if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:32});
  if(step==='fine-tune'||s.fine_tune_after||(workflow==='full'&&(hdr?/^(?:finetune|thorough)$/.test(cfg.hdrLutBuilder||''):!!cfg.fineTuneAfter))){
   const thorough=s.fine_tune_thorough||(workflow==='full'&&(hdr?cfg.hdrLutBuilder==='thorough':!!cfg.fineTuneThorough));
-  parts.push({key:'fine-tune',reads:thorough?(hdr?166:194):(hdr?104:74)});
+  parts.push({key:'fine-tune',reads:thorough?(hdr?190:194):(hdr?104:74)});
  }
  return parts;
 }
@@ -12126,7 +12126,7 @@ function meterLg3dModalProfileSourceChanged(){
  const explain=document.getElementById('meterLg3dModalExplain');
  const hdrThorough=hdrFineTune&&hdrBuilder.value==='thorough';
  if(explain) explain.textContent=hdrThorough
-  ?'Matrix + Thorough fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 81 colours through it on the TV: the main hues at 25%, 38% and 50% stimulus and at a bright level the TV can show, the hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 20 to 30 minutes.'
+  ?'Matrix + Thorough fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 93 colours through it on the TV: the main hues at 25%, 38% and 50% stimulus and at a bright level the TV can show, the hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 35 minutes.'
   :hdrFineTune
   ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 50 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.'
   :meterLg3dProfilingExplain(src);
@@ -12134,7 +12134,7 @@ function meterLg3dModalProfileSourceChanged(){
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   const hdrReads=hdrThorough?83:52,sdrReads=src==='thorough'?97:37;
+   const hdrReads=hdrThorough?95:52,sdrReads=src==='thorough'?97:37;
    if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune||sdrFineTune?', then '+(hdrFineTune?hdrReads:sdrReads)+' through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
