@@ -4214,8 +4214,11 @@ sub fine_tune_choose_white {
 }
 
 # Measure the set through the LUT now on the TV and score it.
+# $keep holds rows by name that this LUT cannot have moved. They are carried
+# over with their last reading; white and grey are always read.
 sub fine_tune_measure {
- my ($config,$state,$round,$label)=@_;
+ my ($config,$state,$round,$label,$keep)=@_;
+ $keep={} if(ref($keep) ne "HASH");
  my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
  my @steps=fine_tune_steps($config);
  my $ft=$state->{"fine_tune"};
@@ -4224,18 +4227,27 @@ sub fine_tune_measure {
  my $unit=autocal_xy_to_xyz_unit($wx,$wy);
  my ($white_y,$grey_y)=(0,0);
  my @rows;
+ my $count=0;
  for(my $i=0;$i<@steps;$i++) {
   die "cancelled\n" if(cancelled());
   my $step=$steps[$i];
+  if($step->{"kind"} eq "colour" && $keep->{$step->{"name"}}) {
+   my $row={ %{$keep->{$step->{"name"}}}, carried=>1 };
+   delete $row->{"weight"};
+   push @rows,$row;
+   next;
+  }
+  my $total=scalar(grep { $_->{"kind"} ne "colour" || !$keep->{$_->{"name"}} } @steps);
+  $count++;
   $state->{"phase"}="fine_tune_measure";
-  $state->{"current_step"}=$i+1;
-  $state->{"total_steps"}=scalar(@steps);
+  $state->{"current_step"}=$count;
+  $state->{"total_steps"}=$total;
   $state->{"current_name"}="Fine tune: $label";
-  $state->{"message"}="$label ".($i+1)."/".scalar(@steps)." - ".$step->{"name"};
+  $state->{"message"}="$label $count/$total - ".$step->{"name"};
   $ft->{"stage"}=$round ? "check" : "measure";
   $ft->{"round"}=$round;
-  $ft->{"current"}=$i+1;
-  $ft->{"total"}=scalar(@steps);
+  $ft->{"current"}=$count;
+  $ft->{"total"}=$total;
   $ft->{"patch"}=$step->{"name"};
   write_state($state);
   my ($reading,$error)=read_step($config,$step,$state);
@@ -4286,6 +4298,7 @@ sub fine_tune_measure {
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
  }
  my $white=[ map { $_*$white_y } @{$unit} ];
+ $_->{"white"}||=$white foreach(@rows);
  my $score=PGLutFineTune::score_readings(\@rows,$white);
  die "Unable to score the fine tune readings\n" if(!$score);
  # Pale colours are most of a real picture, so they are also judged apart.
@@ -4298,7 +4311,7 @@ sub fine_tune_measure {
  log_line(sprintf("fine tune %s: average dE2000 %.3f, highest %.3f (white %.2f, grey %.2f)",
   $label,$score->{"mean"},$score->{"max"},$white_y,$grey_y));
  log_line("fine tune read ".join(" ",$_->{"name"},"measured",map({sprintf("%.4f",$_)} @{$_->{"measured"}}),
-  "target",map({sprintf("%.4f",$_)} @{$_->{"target"}}),sprintf("dE2000 %.3f",$_->{"delta_e_2000"}))) foreach(@rows);
+  "target",map({sprintf("%.4f",$_)} @{$_->{"target"}}),sprintf("dE2000 %.3f",$_->{"delta_e_2000"}))) foreach(grep { !$_->{"carried"} } @rows);
  return { rows=>\@rows, score=>$score, white=>$white, white_y=>$white_y, scale=>($hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : 1) };
 }
 
@@ -4336,13 +4349,31 @@ sub fine_tune_correct {
   cube=>PGLutFineTune::apply_sdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",$corr,$gexp,$target_y,$span) };
 }
 
+# Rows the new LUT leaves where they are, by name: their LUT output changes by
+# less than the meter can tell apart. Reading them again would only add noise.
+# A colour left out because the last correction made it worse is always read:
+# it moved in a way the LUT did not predict.
+sub fine_tune_unmoved {
+ my ($measured,$lut)=@_;
+ my $p=PGLutFineTune::fit_drive_matrix($measured->{"rows"}) or return {};
+ my %keep;
+ foreach my $row (@{$measured->{"rows"}}) {
+  next if(defined($row->{"weight"}) && $row->{"weight"} == 0);
+  my $drive=PGLutFineTune::sample_lut($lut->{"payload"},$lut->{"payload_size"},$row->{"signal"});
+  my $move=matrix3_vector_multiply($p,[ map { $drive->[$_]**$lut->{"gexp"}-$row->{"drive"}[$_] } (0..2) ]);
+  my $de=delta_e_2000_xyz([ map { my $v=$row->{"measured"}[$_]+$move->[$_]; $v > 1e-6 ? $v : 1e-6 } (0..2) ],$row->{"measured"},$measured->{"white"});
+  $keep{$row->{"name"}}=$row if(defined($de) && $de < 0.1);
+ }
+ return \%keep;
+}
+
 # How far the colours moved compared with what the correction asked for. About
 # 100% means the TV uses the LUT the way the correction assumes. The number is
 # only logged: a round is kept or thrown away on its measured errors.
 sub fine_tune_log_response {
  my ($before,$lut,$after,$round)=@_;
  my $p=PGLutFineTune::fit_drive_matrix($before->{"rows"}) or return;
- my %now=map { $_->{"name"} => $_->{"measured"} } @{$after->{"rows"}};
+ my %now=map { $_->{"name"} => $_->{"measured"} } grep { !$_->{"carried"} } @{$after->{"rows"}};
  my ($got,$asked)=(0,0);
  my @each;
  foreach my $row (@{$before->{"rows"}}) {
@@ -4437,7 +4468,10 @@ sub run_fine_tune {
    $tried={ lut=>$next, round=>$round, export=>export_lut($next->{"cube"},$next->{"payload"},$model,$config,$cube_size) };
    $on_tv=$round;
    fine_tune_upload($config,$state,$tried->{"export"}{"payload_path"},"Loading correction $round on the TV");
-   $tried->{"measured"}=fine_tune_measure($config,$state,$round,"Checking correction $round");
+   my $keep=fine_tune_unmoved($best->{"measured"},$next);
+   my $colours=scalar(@{$best->{"measured"}{"rows"}});
+   log_line(sprintf("fine tune correction %d: moves %d of %d colours, reading those",$round,$colours-scalar(keys %{$keep}),$colours));
+   $tried->{"measured"}=fine_tune_measure($config,$state,$round,"Checking correction $round",$keep);
    eval { fine_tune_log_response($best->{"measured"},$next,$tried->{"measured"},$round); };
    1;
   };

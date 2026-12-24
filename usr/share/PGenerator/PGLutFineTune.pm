@@ -72,12 +72,13 @@ sub sample_lut {
  return \@o;
 }
 
-# Average Delta E 2000 of measured colours against their targets.
+# Average Delta E 2000 of measured colours against their targets. A row read
+# in an earlier round is judged against the white of that round.
 sub score_readings {
  my ($rows,$white)=@_;
  my ($sum,$n,$max)=(0,0,0);
  foreach my $row (@{$rows}) {
-  my $de=delta_e_2000_xyz($row->{measured},$row->{target},$white);
+  my $de=delta_e_2000_xyz($row->{measured},$row->{target},$row->{white}||$white);
   return undef if(!defined($de));
   $row->{delta_e_2000}=$de;
   $sum+=$de; $n++;
