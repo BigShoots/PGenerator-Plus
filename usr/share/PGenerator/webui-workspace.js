@@ -11389,8 +11389,8 @@ async function meterStopAutoCal(){
 }
 
 // --- Tone Mapping Shadow Fix -------------------------------------------------
-// After an HDR 3D LUT upload the worker measures and trims the 5-30% greys for
-// roughly 20 minutes. No chart moves during it, so the run card names the stage
+// After an HDR 3D LUT upload the worker measures and corrects the greys for
+// several minutes. No chart moves during it, so the run card names the stage
 // and shows each grey's measured level against target, from the
 // shadow_fix_progress record on the status summary.
 // True for a shadow fix started from the Tone Map tab, outside a Full Auto Cal.
@@ -11430,6 +11430,11 @@ function meterShadowFixStageText(progress){
  const stage=String(p.stage||'');
  const steps=Number(p.probe_steps)||0;
  const maxPasses=Number(p.max_passes)||0;
+ if(p.method==='tone'&&stage==='trim'){
+  const n=Number(p.pass)||1,greys=Array.isArray(p.anchors)?p.anchors:[],read=Object.keys((p.lifts||{})[n]||{}).length;
+  return n<=1?'Measuring the greys through the tone mapping'+(greys.length?', '+Math.min(read+1,greys.length)+' of '+greys.length:'')
+   :'Correcting the greys, pass '+(n-1)+(maxPasses>1?' of up to '+(maxPasses-1):'');
+ }
  if(stage==='prepare') return 'Loading the calibrated tone curve';
  if(stage==='probe') return 'Finding which part of the curve sets each dark grey'+(steps?', check '+Math.max(1,Math.min(Number(p.probe_step)||1,steps))+' of '+steps:'');
  if(stage==='correct') return 'Correcting the dark greys, pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
@@ -11446,7 +11451,7 @@ function meterShadowFixCells(progress){
  const p=progress||{};
  const anchors=Array.isArray(p.anchors)?p.anchors.map(Number).filter(v=>isFinite(v)):[];
  if(!anchors.length) return [];
- const tol=Number(p.tol)>0?Number(p.tol):0.05;
+ const tolAll=Number(p.tol)>0?Number(p.tol):0.05;
  const target=Number(p.target_lift)>0?Number(p.target_lift):1;
  const stage=String(p.stage||'');
  const pass=Number(p.pass)||0;
@@ -11465,14 +11470,16 @@ function meterShadowFixCells(progress){
    cell.state=resolved.has(ire)?'ok':'';
    return cell;
   }
+  const own=Number((p.tols||{})[ire]),tol=own>0?own:tolAll;
   let lift=liftAt(pass,ire), from=pass;
   if(lift==null){for(let n=pass-1;n>=1&&lift==null;n--){lift=liftAt(n,ire);from=n;}}
   if(lift==null){cell.detail=pass?'reading in pass '+pass:'';return cell;}
   // A 1% tolerance needs a decimal: 98% and 99% would both read as a miss or both as a hit.
-  cell.value=(tol<0.02?(lift/target*100).toFixed(1):Math.round(lift/target*100))+'% of target';
+  cell.value=(tolAll<0.02?(lift/target*100).toFixed(1):Math.round(lift/target*100))+'% of target';
   cell.state=Math.abs(lift-target)<=tol?'ok':'off';
-  if(from!==pass){cell.state='prev';cell.detail='from pass '+from;}
-  else cell.detail=cell.state==='ok'?'on target':'being trimmed';
+  // This fix reads a grey again only when it is off or beside one that moved.
+  if(from!==pass&&!(p.method==='tone'&&cell.state==='ok')){cell.state='prev';cell.detail='from pass '+from;}
+  else cell.detail=cell.state==='ok'?'on target':'being corrected';
   return cell;
  });
 }
@@ -11486,7 +11493,7 @@ const METER_RUN_STEPS={
  'first-greyscale':{label:'Greyscale',note:'Adjusts each grey until its colour and brightness land on target.'},
  'touchup-greyscale':{label:'Touch-up',note:'Goes over the greys once more with the 3D LUT loaded.'},
  '3d-lut':{label:'3D LUT',note:'Measures the colours of the panel, builds the 3D LUT and loads it on the TV.'},
- 'shadow-fix':{label:'Shadow fix',note:'Trims the HDR tone curve until the dark greys and mid-tones land on target. Dark patches read slowly, so this takes roughly 20 minutes, and the charts do not change while it runs.'},
+ 'shadow-fix':{label:'Tone mapping',note:"Corrects the brightness error the TV's HDR tone mapping adds, from 5% grey up to where its highlight roll-off starts. Takes about 5 minutes. The charts do not change while it runs."},
  'fine-tune':{label:'Fine tune',note:'Measures colours through the LUT and corrects what is still off, up to twice. The LUT that measures best stays on the TV.'},
  'dv-profile':{label:'Dolby Vision profile',note:'Measures the panel and loads its Dolby Vision profile on the TV.'},
  'post-3d-polish':{label:'Polish',note:'Corrects the greys that moved once the calibration was saved.'},
@@ -11508,7 +11515,7 @@ function meterRunLutParts(status,workflow){
  const hdr=String(s.signal_mode||cfg.signalMode||'').toLowerCase()==='hdr10';
  const step=meterRunLutStep(s);
  const parts=[{key:'3d-lut',reads:15+Math.max(0,(Number(s.profile_total)||0)-5)}];
- if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:95});
+ if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:32});
  if(step==='fine-tune'||s.fine_tune_after||(workflow==='full'&&(hdr?cfg.hdrLutBuilder==='finetune':!!cfg.fineTuneAfter))) parts.push({key:'fine-tune',reads:hdr?104:74});
  return parts;
 }
@@ -11540,7 +11547,9 @@ function meterRunLutFraction(status,workflow){
   within=at[phase]!=null?at[phase]:0.75*ratio(s.current_step,s.total_steps);
  }else if(step==='shadow-fix'){
   const p=s.shadow_fix_progress||{},pass=Math.max(0,(Number(p.pass)||1)-1);
-  within=p.stage==='probe'?0.3*ratio((Number(p.probe_step)||1)-1,p.probe_steps)
+  const greys=(p.anchors||[]).length,read=Object.keys((p.lifts||{})[Number(p.pass)||1]||{}).length;
+  within=p.method==='tone'&&p.stage==='trim'?(pass<1?0.45*ratio(read,greys):0.45+0.5*ratio(pass-1+Math.min(1,ratio(read,greys)),Math.max(1,(Number(p.max_passes)||2)-1)))
+   :p.stage==='probe'?0.3*ratio((Number(p.probe_step)||1)-1,p.probe_steps)
    :p.stage==='correct'?0.3+0.5*ratio(pass,p.max_passes)
    :p.stage==='trim'?0.8+0.15*ratio(pass,p.max_passes)
    :p.stage==='finish'?0.97:0;

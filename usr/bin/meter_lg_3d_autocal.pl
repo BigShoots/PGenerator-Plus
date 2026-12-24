@@ -4600,6 +4600,16 @@ sub hdr20_postcal_standalone_summary {
   $out.=sprintf(" (worst grey %.1f%% from target)",100*abs($shadow->{"best_worst"}+0));
  }
  my $trim=ref($shadow->{"trim"}) eq "HASH" ? $shadow->{"trim"} : {};
+ if(($shadow->{"method"}||"") eq "tone" && ($trim->{"method"}||"") eq "tone") {
+  my @before=map { abs($_-1) } values %{$trim->{"lifts_before"}||{}};
+  my @after=map { abs($_-1) } values %{$trim->{"lifts_after"}||{}};
+  return "The greys were already on target, so nothing was changed." if($status eq "self_gated");
+  return "No grey measured better, so the tone curve was left as it was." if($status eq "reverted" || !@before || !@after);
+  my $mean=sub { my $sum=0; $sum+=$_ foreach(@_); return 100*$sum/@_; };
+  return sprintf("Average brightness error of the 5 to %d%% greys went from %.1f%% to %.1f%%, the highest from %.1f%% to %.1f%%.",
+   (sort { $b <=> $a } keys %{$trim->{"lifts_after"}})[0],$mean->(@before),$mean->(@after),
+   100*($trim->{"worst_before"}||0),100*($trim->{"worst_after"}||0));
+ }
  my $trim_status=$trim->{"status"}||"";
  if($trim_status eq "converged" || $trim_status eq "best_effort") {
   $out.=sprintf(". Mid-tones trimmed from %.1f%% to %.1f%% off target",100*abs(($trim->{"worst_before"}||0)+0),100*abs(($trim->{"worst_after"}||0)+0));
@@ -5278,15 +5288,16 @@ sub hdr20_postcal_grey_step {
 # the value the input holds at index u. Between nodes the index map is
 # linear; it is the identity at and below three quarters of the first node,
 # and at the top entry. Nodes that would make the map fold back are dropped,
-# so a rising curve stays rising. Returns a NEW array.
+# so a rising curve stays rising. With $scale_below the part under the first
+# node moves in proportion with it instead. Returns a NEW array.
 sub hdr20_postcal_trim_warp {
- my ($dpg,$nodes)=@_;
+ my ($dpg,$nodes,$scale_below)=@_;
  return undef if(ref($dpg) ne "ARRAY" || scalar(@{$dpg}) != 3072 || ref($nodes) ne "ARRAY");
  my @sorted=sort { $a->[0] <=> $b->[0] }
   grep { ref($_) eq "ARRAY" && defined($_->[0]) && defined($_->[1])
    && $_->[0]+0 > 1 && $_->[0]+0 < 1022 && $_->[1]+0 > 1 && $_->[1]+0 < 1022 } @{$nodes};
  return [ @{$dpg} ] if(!scalar(@sorted));
- my $lo=int(0.75*$sorted[0]->[0]);
+ my $lo=$scale_below ? 0 : int(0.75*$sorted[0]->[0]);
  my @map=([$lo,$lo]);
  foreach my $node (@sorted) {
   next if($node->[0]+0 < $map[-1]->[0]+2 || $node->[1]+0 <= $map[-1]->[1]);
@@ -5491,6 +5502,204 @@ sub hdr20_postcal_run_trim {
   $info->{"status"}=($best_worst <= $tol) ? "converged" : "best_effort";
  }
  return ($best_dpg,$info);
+}
+
+# --- Tone mapping fix ----------------------------------------------------
+# When calibration mode ends the TV puts its HDR tone mapping back on, and the
+# greys the greyscale stage left on target no longer are: near black they can
+# come out far too bright and the mid-tones a few percent dark. This measures
+# every grey from 5% up to the TV's roll-off on the finished calibration and
+# moves the tone curve until they are on target, up or down.
+#
+# Each grey's place on the curve follows from its own reading, as in the trim
+# above, so nothing has to be searched for. On the C2 run of 23 December 2026
+# that place fell inside all six brackets the zone probe measured, and it
+# predicted the 10% and 15% readings of every pass within 0.7%.
+
+# How far off a grey may stay. The meter repeats to about 1.5% at 5% grey.
+sub hdr20_postcal_tone_tol {
+ my ($ire,$tol)=@_;
+ $tol=0.01 if(!defined($tol) || $tol+0 <= 0);
+ return $tol*($ire <= 7 ? 3 : $ire <= 12 ? 2 : $ire <= 17 ? 1.5 : 1);
+}
+
+# How strongly light follows the curve before a grey's own response is known.
+# It was calibrated to 2.2, but measured moves answered with 2.3 to 3.4, and
+# 5% with about 3.5 because the panel is close to its cut-off there.
+sub hdr20_postcal_tone_exponent {
+ my ($ire)=@_;
+ return $ire <= 7 ? 3.0 : 2.5;
+}
+
+# Next curve index for a grey sampled at $j. The exponent moves from the
+# expected one to the measured one as the move grows past what noise can hide.
+sub hdr20_postcal_tone_next_index {
+ my ($ire,$j,$u_prev,$y_first,$y_prev,$target)=@_;
+ my $g=hdr20_postcal_tone_exponent($ire);
+ my $moved=log($u_prev/$j);
+ if(abs($moved) > 0.002 && $y_first > 0 && $y_prev > 0) {
+  my $own=log($y_prev/$y_first)/$moved;
+  $own=1.5 if($own < 1.5);
+  $own=5 if($own > 5);
+  my $trust=abs($moved)/($ire <= 7 ? 0.04 : 0.02);
+  $trust=1 if($trust > 1);
+  $g+=($own-$g)*$trust;
+ }
+ my $limit=$ire <= 30 ? 0.20 : 0.08;
+ my $u=$u_prev*($target/$y_prev)**(1/$g);
+ $u=$j*(1+$limit) if($u > $j*(1+$limit));
+ $u=$j*(1-$limit) if($u < $j*(1-$limit));
+ return $u;
+}
+
+# Returns ($dpg_out,$info). $info->{status}:
+#   within_tolerance  nothing to correct
+#   converged / best_effort  corrected; the curve holds the best measured
+#                     position of every grey
+#   reverted          no grey measured better, $dpg_out is the curve passed in
+#   unresponsive      a grey did not answer as the curve predicts
+#   failed            the starting curve could not be bound or read
+# Dies only on cancel.
+sub hdr20_postcal_run_tone_fix {
+ my (%arg)=@_;
+ my ($config,$state,$dpg,$peak)=($arg{"config"},$arg{"state"},$arg{"dpg"},$arg{"peak"});
+ my $info={ status=>"failed", method=>"tone", passes=>0, reads=>0, anchors=>[], note=>"" };
+ return ($dpg,$info) if(!defined($peak) || $peak+0 <= 0 || ref($dpg) ne "ARRAY" || scalar(@{$dpg}) != 3072);
+ my $tol=$config->{"lg_autocal_hdr20_postcal_trim_tol"};
+ my $max_passes=int($config->{"lg_autocal_hdr20_postcal_tone_max_passes"}||4);
+ $max_passes=6 if($max_passes > 6);
+ my $lift_goal=$arg{"target_lift"}||1;
+ my $settle_ms=$arg{"settle_ms"}||3500;
+ my $list=$config->{"lg_autocal_hdr20_postcal_tone_anchors"}||"5,10,15,20,25,30,35,40,45,50,55,60,65";
+ my $ceiling=hdr20_postcal_trim_ceiling_nits($peak,$config->{"max_luma"});
+ my (@ires,%step,%target,%tol);
+ foreach my $ire (sort { $a <=> $b } grep { /^\d+(?:\.\d+)?$/ && $_ >= 4 && $_ <= 95 } split(/\s*,\s*/,$list)) {
+  next if($step{$ire});
+  my $s=hdr20_postcal_grey_step($arg{"probe_step"},$ire,"HDR20 post-cal ".$ire."% grey");
+  my $nits=hdr20_postcal_target5_for_step($s,$peak);
+  next if($nits <= 0 || $nits > 0.95*$ceiling);
+  $step{$ire}=$s; $target{$ire}=$nits*$lift_goal; $tol{$ire}=hdr20_postcal_tone_tol($ire,$tol);
+  push @ires,$ire;
+ }
+ if(!@ires) { $info->{"note"}="no grey below the roll-off"; return ($dpg,$info); }
+ $info->{"tolerance"}=$tol{$ires[-1]};
+
+ # The run ends by smoothing the low end of the curve. Every curve is smoothed
+ # before it is measured here, so what is measured is what stays on the TV.
+ my $smooth=sub { my ($curve)=smooth_dpg_low_end($_[0]); return hdr20_postcal_monotone_clamp($curve); };
+ my $start=$smooth->($dpg);
+ my %lifts;
+ my $publish=sub {
+  my ($pass)=@_;
+  shadow_fix_progress($state,stage=>"trim",method=>"tone",steps_total=>1,anchors=>[ map { $_+0 } @ires ],
+   tol=>$tol{$ires[-1]}+0,tols=>{ map { $_=>$tol{$_}+0 } @ires },target_lift=>$lift_goal+0,
+   pass=>$pass+0,max_passes=>$max_passes+1,lifts=>{ %lifts });
+  write_state($state);
+ };
+ my $load=sub {
+  my ($curve)=@_;
+  my (undef,$bound,$message)=$arg{"bind"}->($curve);
+  if(!$bound) { $info->{"note"}.="bind not real (".($message||"")."); "; return 0; }
+  select(undef,undef,undef,$settle_ms/1000);
+  return 1;
+ };
+ my $read=sub {
+  my ($ire)=@_;
+  die "cancelled\n" if(cancelled());
+  my ($reading,$error)=read_step($config,$step{$ire},$state);
+  die "cancelled\n" if(($error||"") eq "cancelled" || cancelled());
+  $info->{"reads"}++;
+  my $xyz=($error || !$reading) ? undef : reading_xyz($reading);
+  my $y=ref($xyz) eq "ARRAY" ? ($xyz->[1]||0)+0 : 0;
+  $info->{"note"}.=$ire."% read failed; " if($y <= 0);
+  return $y > 0 ? $y : undef;
+ };
+ my $lift=sub { my ($ire,$y)=@_; return sprintf("%.4f",$y/$target{$ire}*$lift_goal)+0; };
+
+ $state->{"phase"}="postcal_shadow";
+ $state->{"current_name"}="HDR10 tone mapping fix";
+ $state->{"message"}="Measuring ".scalar(@ires)." greys with the TV's tone mapping on";
+ $publish->(1);
+ return ($dpg,$info) if(!$load->($start));
+ my (%first,%last,%at,%u,%error,%best_u,%best_error,%moved);
+ foreach my $ire (@ires) {
+  my $y=$read->($ire);
+  next if(!defined($y));
+  $first{$ire}=$last{$ire}=$y;
+  $at{$ire}=$u{$ire}=$best_u{$ire}=hdr20_postcal_trim_index($y,$peak);
+  $error{$ire}=$best_error{$ire}=abs($y/$target{$ire}-1);
+  $lifts{1}{$ire}=$lift->($ire,$y);
+  $publish->(1);
+ }
+ my @ok=grep { defined($first{$_}) } @ires;
+ return ($dpg,$info) if(scalar(@ok) < 0.75*scalar(@ires));
+ $info->{"anchors"}=[ map { $_+0 } @ok ];
+ $info->{"lifts_before"}={ %{$lifts{1}} };
+ # Judged in multiples of each grey's own tolerance.
+ my $worst=sub { my ($e)=@_; my ($w)=sort { $b <=> $a } map { $e->{$_} } @ok; return $w; };
+ my $all_in=sub { my ($e)=@_; return !grep { $e->{$_} > $tol{$_} } @ok; };
+ $info->{"worst_before"}=$worst->(\%error);
+ log_line("HDR10 tone mapping fix: start ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{1}{$_}) } @ok));
+ my $curve=sub { my ($to)=@_; return $smooth->(hdr20_postcal_trim_warp($start,[ map { [$at{$_},$to->{$_}] } @ok ],1)); };
+ # A grey this far out is not a tone mapping error.
+ my @fixable=grep { $best_error{$_} <= ($_ <= 30 ? 0.60 : 0.20) } @ok;
+
+ for(my $pass=1;$pass<=$max_passes;$pass++) {
+  my @todo=grep { $error{$_} > $tol{$_} } @fixable;
+  last if(!@todo);
+  # Small errors get their first move too, so the curve does not bend around
+  # them, but moves under 1% are not worth a reading.
+  my @nudge=$pass == 1 ? grep { $error{$_} > $tol{$_}/2 && $error{$_} <= $tol{$_} } @fixable : ();
+  foreach my $ire (@todo,@nudge) {
+   $u{$ire}=hdr20_postcal_tone_next_index($ire,$at{$ire},$u{$ire},$first{$ire},$last{$ire},$target{$ire});
+  }
+  $best_u{$_}=$u{$_} foreach(@nudge);
+  # A dark grey that was on target can be pulled along when the curve beside
+  # it moves a lot, so it is read again too.
+  my %listed=map { $_=>1 } @todo;
+  my @beside;
+  for(my $i=0;$pass == 1 && $i<@ok;$i++) {
+   next if($listed{$ok[$i]} || $ok[$i] > 30);
+   push @beside,$ok[$i] if(grep { $_ >= 0 && $_ < @ok && abs($u{$ok[$_]}/$at{$ok[$_]}-1) > 0.02 } ($i-1,$i+1));
+  }
+  @todo=sort { $a <=> $b } (@todo,@beside);
+  $state->{"message"}="Loading the corrected tone curve and reading ".scalar(@todo)." greys again";
+  $publish->($pass+1);
+  last if(!$load->($curve->(\%u)));
+  $info->{"passes"}=$pass;
+  my @stuck;
+  foreach my $ire (@todo) {
+   my $y=$read->($ire);
+   next if(!defined($y));
+   $last{$ire}=$y;
+   $error{$ire}=abs($y/$target{$ire}-1);
+   $lifts{$pass+1}{$ire}=$lift->($ire,$y);
+   $publish->($pass+1);
+   # Beside a grey that moved, only this reading says where it is now.
+   if($error{$ire} < $best_error{$ire} || grep { $_ == $ire } @beside) { $best_error{$ire}=$error{$ire}; $best_u{$ire}=$u{$ire}; }
+   next if($moved{$ire}++);
+   # The first move is judged once: less than a quarter of the expected
+   # answer to a move the meter cannot miss means the place is wrong.
+   my $expected=2.2*log($u{$ire}/$at{$ire});
+   push @stuck,$ire if(abs($expected) > 3*$tol{$ire} && log($y/$first{$ire})/$expected < 0.25);
+  }
+  log_line("HDR10 tone mapping fix: pass $pass ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{$pass+1}{$_}) } grep { defined($lifts{$pass+1}{$_}) } @todo));
+  if(@stuck) {
+   $info->{"status"}="unresponsive";
+   $info->{"note"}.=join("/",@stuck)."% did not follow the curve; ";
+   return ($dpg,$info);
+  }
+ }
+
+ $info->{"worst_after"}=$worst->(\%best_error);
+ $info->{"lifts_after"}={ map { my $ire=$_; my ($p)=grep { defined($lifts{$_}{$ire}) && abs(abs($lifts{$_}{$ire}/$lift_goal-1)-$best_error{$ire}) < 0.0002 } sort { $b <=> $a } keys %lifts; $ire=>$lifts{$p||1}{$ire} } @ok };
+ my $changed=grep { abs($best_u{$_}-$at{$_}) > 1e-6 } @ok;
+ if(!$changed) {
+  $info->{"status"}=$all_in->(\%best_error) ? "within_tolerance" : "reverted";
+  return ($dpg,$info);
+ }
+ $info->{"status"}=$all_in->(\%best_error) ? "converged" : "best_effort";
+ return ($curve->(\%best_u),$info);
 }
 
 # The main HDR20 post-cal shadow correction subroutine. Runs early in the
@@ -5856,7 +6065,8 @@ sub run_hdr20_postcal_shadow_correction {
   shadow_fix_progress($state,stage=>"prepare",anchors=>[@anchor_ire],tol=>$tol+0,target_lift=>$target_lift+0,
    max_passes=>$max_passes+0,pass=>0,lifts=>{},steps_total=>($trim_planned+0 ? 3 : 2));
   write_state($state);
-  my ($bind_resp,$bound,$bind_msg)=$bind_dpg->($dpg_base);
+  my $tone_first=lc($config->{"lg_autocal_hdr20_postcal_method"}||"tone") ne "probe" ? 1 : 0;
+  my ($bind_resp,$bound,$bind_msg)=$tone_first ? (undef,1,"") : $bind_dpg->($dpg_base);
   if(!$bound) {
    # Bind failed: record note; corrected stays at base; skip correction
    # but still re-establish below.
@@ -5867,6 +6077,46 @@ sub run_hdr20_postcal_shadow_correction {
   my $settle_ms=$config->{"postcal_shadow_settle_ms"};
   $settle_ms=3500 if(!defined($settle_ms) || $settle_ms+0 < 100);
   $settle_ms=$settle_ms+0;
+
+  if(lc($config->{"lg_autocal_hdr20_postcal_method"}||"tone") ne "probe") {
+   my ($fixed,$fix)=hdr20_postcal_run_tone_fix(config=>$config,state=>$state,dpg=>$dpg_base,peak=>$peak,
+    target_lift=>$target_lift,probe_step=>$step,bind=>$bind_dpg,settle_ms=>$settle_ms);
+   $status->{"method"}="tone";
+   $status->{"trim"}=$fix;
+   $state->{"hdr20_postcal_trim"}=$fix;
+   log_line("HDR10 tone mapping fix: ".$fix->{"status"}." after ".$fix->{"reads"}." readings"
+    .(defined($fix->{"worst_after"}) ? sprintf(", worst grey %.1f%% -> %.1f%% off",100*$fix->{"worst_before"},100*$fix->{"worst_after"}) : "")
+    .($fix->{"note"} ne "" ? " (".$fix->{"note"}.")" : ""));
+   my %result=(within_tolerance=>"self_gated",converged=>"converged",best_effort=>"best_effort",reverted=>"reverted");
+   if(my $result=$result{$fix->{"status"}}) {
+    $status->{"status"}=$result;
+    $status->{"passes"}=$fix->{"passes"}+1;
+    $status->{"reverted"}=json_bool($result eq "reverted");
+    $status->{"tolerance"}=$fix->{"tolerance"};
+    $status->{"baseline_worst"}=$fix->{"worst_before"};
+    $status->{"best_worst"}=$fix->{"worst_after"};
+    $status->{"within_tolerance"}=json_bool($result eq "self_gated" || $result eq "converged");
+    $status->{"lift_before"}=$fix->{"lifts_before"}{5};
+    $status->{"lift_after"}=$fix->{"lifts_after"}{5};
+    $status->{"note"}=$fix->{"note"};
+    $corrected=$fixed;
+    # Already smoothed, and measured that way: the end of the run saves it as it is.
+    $config->{"hdr20_postcal_curve_measured"}=1 if($result eq "converged" || $result eq "best_effort");
+    return 1;
+   }
+   # The older search measures where each grey sits on the curve. It starts
+   # from the committed curve.
+   $status->{"note"}="tone mapping fix ".$fix->{"status"}." (".$fix->{"note"}."), used the zone probe instead. ";
+   delete $status->{"trim"};
+   my (undef,$back,$back_msg)=$bind_dpg->($dpg_base);
+   if(!$back) {
+    $status->{"status"}="skipped";
+    $status->{"note"}.="baseline bind not real (".$back_msg."); correction skipped";
+    return 1;
+   }
+   shadow_fix_progress($state,method=>"probe",tols=>undef,stage=>"prepare",anchors=>[@anchor_ire],tol=>$tol+0,
+    max_passes=>$max_passes+0,pass=>0,lifts=>{},steps_total=>($trim_planned+0 ? 3 : 2));
+  }
 
   # --- Dynamic zone probe -----------------------------------------
   # Measured on the C1: the post-cal sampling index is NOT a constant
@@ -7265,7 +7515,7 @@ eval {
    run_hdr20_postcal_shadow_correction($config,$state,undef);
    my $_sb=$state->{"hdr20_postcal_shadow"};
    if(ref($_sb) eq "HASH") {
-    $state->{"message"}=($_sb->{"status"}||"unknown").": 5% lift ".sprintf("%.3f",($_sb->{"lift_before"}||0))." -> ".sprintf("%.3f",($_sb->{"lift_after"}||0)).", M=".($_sb->{"m_counts"}||0)." counts";
+    $state->{"message"}=hdr20_postcal_standalone_summary($_sb);
    }
    # Re-commit: the sub left a held session (corrected DPG + identity
    # container staged). Upload the real cube into it, then the tone map
@@ -7473,11 +7723,13 @@ eval {
    $final_dpg=$config->{"hdr20_1d_dpg_data"};
   }
   if(ref($final_dpg) eq "ARRAY") {
-   my ($smoothed,$changed)=smooth_dpg_low_end($final_dpg);
+   my $measured=$config->{"hdr20_postcal_curve_measured"} ? 1 : 0;
+   my ($smoothed,$changed)=$measured ? ($final_dpg,0) : smooth_dpg_low_end($final_dpg);
    # A standalone shadow fix has no greyscale run behind it to archive the
    # curve, so it always writes its final curve here and saves it to
-   # Calibration History, smoothed or not.
-   my $archive_only=($shadow_fix_only && !$changed) ? 1 : 0;
+   # Calibration History, smoothed or not. So does a tone mapping fix, whose
+   # curve is not in the greyscale archive.
+   my $archive_only=(($shadow_fix_only || $measured) && !$changed) ? 1 : 0;
    $smoothed=$final_dpg if($archive_only);
    if($changed || $archive_only) {
     $state->{"phase"}="dpg_shadow_smoothing";
@@ -7516,7 +7768,8 @@ eval {
     if($sm_ok) {
      $config->{"full_workflow_dpg_data"}=$smoothed;
      $config->{"hdr20_1d_dpg_data"}=$smoothed;
-     log_line("Final 1D DPG shadow smoothing: applied and uploaded (".$changed." entries changed, idx<=".dpg_smooth_blend_index().")");
+     log_line($archive_only ? "Final tone curve saved as measured"
+      : "Final 1D DPG shadow smoothing: applied and uploaded (".$changed." entries changed, idx<=".dpg_smooth_blend_index().")");
     } else {
      log_line("Final 1D DPG shadow smoothing: upload FAILED, keeping the committed curve: ".$sm_msg);
      die (($state->{"calibration_recovery_message"}||$sm_msg)."\n") if(lg_calibration_end_retry_forbidden($state));

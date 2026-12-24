@@ -8138,8 +8138,12 @@ sub webui_meter_lg_3d_autocal_start (@) {
    "lg_autocal_hdr20_postcal_shadow_target_lift" => ["num", 1.0],
    "lg_autocal_hdr20_postcal_shadow_zone_probe" => ["int", 1],
    "lg_autocal_hdr20_postcal_shadow_matrix_path" => ["str", "/etc/PGenerator/hdr20_postcal_shadow_matrix.json"],
-   # Mid-tone trim that follows the shadow correction (20% up to the
-   # TV's roll-off). 1% tolerance, at most two correction passes.
+   # "tone" measures 5% grey up to the TV's roll-off and corrects the curve
+   # up or down. "probe" is the older search, also used when a grey does not
+   # follow the curve.
+   "lg_autocal_hdr20_postcal_method" => ["str", "tone"],
+   # Tolerance of the tone mapping fix, and of the mid-tone trim that follows
+   # the older search (20% up to the TV's roll-off).
    "lg_autocal_hdr20_postcal_trim_enable" => ["int", 1],
    "lg_autocal_hdr20_postcal_trim_tol" => ["num", 0.01],
    "lg_autocal_hdr20_postcal_trim_max_passes" => ["int", 2],
