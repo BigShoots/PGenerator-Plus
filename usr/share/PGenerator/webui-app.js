@@ -16549,6 +16549,24 @@ function meterFreshSeriesStep(step){
 // the stored step, its targets and the chart are left alone.
 let meterLiveWireStepCache=null;
 function meterLiveWireStep(step){
+ return meterMeasuredWhiteGreyStep(meterOutputWireStep(step));
+}
+
+// The HDR ColorChecker greys are shares of the white the TV really reaches. A
+// series reads white first and then sets their codes from it, but the steps
+// kept here still hold the codes for the mastering peak. A single read or a
+// clicked patch has to send the same grey the series sent.
+function meterMeasuredWhiteGreyStep(step){
+ if(!step||!step.colorchecker_rebase_white||meterSeriesRunning) return step;
+ const white=(Array.isArray(meterReadings)?meterReadings:[]).find(r=>r&&String(r.name||'')==='White'&&meterReadingIsRealMeasurement(r));
+ const nits=white?Number(meterReadingLuminanceNits(white)):0;
+ if(!(nits>0)) return step;
+ const code=channel=>meterEncodeColorCheckerLinear(Number(step['colorchecker_linear_'+channel]),nits);
+ const wire=Object.assign({},step,{r:code('r'),g:code('g'),b:code('b')});
+ return wire.r===Number(step.r)&&wire.g===Number(step.g)&&wire.b===Number(step.b)?step:wire;
+}
+
+function meterOutputWireStep(step){
  if(!step||step.r==null||step.g==null||step.b==null) return step||null;
  if(!meterActiveSeriesType||!meterActiveSeriesPoints||meterSeriesRunning) return step;
  // Series and Auto Cal workers own their codes for the whole run. Only a real
