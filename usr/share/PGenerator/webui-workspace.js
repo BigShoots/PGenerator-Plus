@@ -24370,6 +24370,7 @@ function saveMeterSettings(){
 	  grey_two_point_low:val('meterTwoPointLow',String(METER_TWO_POINT_DEFAULTS.low)),
 	  grey_two_point_high:val('meterTwoPointHigh',String(METER_TWO_POINT_DEFAULTS.high)),
 	  patch_insert:chk('meterPatchInsert'),
+	  patch_insert_signal:meterPatternInsertionFamily||meterPatternInsertionCurrentFamily(),
 	  patch_insert_patch_enabled:chk('meterPatchInsertPatchEnabled'),
 	  patch_insert_patch_every:val('meterPatchInsertPatchEvery','1')||'1',
 	  patch_insert_patch_duration:String(meterSecondsInputMs('meterPatchInsertPatchDuration',1)),
@@ -24611,6 +24612,8 @@ async function loadMeterSettings(attempt){
 	 if(s.patch_insert_patch_enabled!=null||s.patch_insert_patch_every!=null||s.patch_insert_patch_duration!=null||s.patch_insert_patch_level!=null||
 	    s.patch_insert_time_enabled!=null||s.patch_insert_time_frequency!=null||s.patch_insert_time_duration!=null||s.patch_insert_time_level!=null){
 	  meterMarkPatternInsertionControlsUserSet();
+	  meterPatternInsertionFamily=meterPatternInsertionSavedFamily(s);
+	  meterSyncPatternInsertionFamily();
 	 }
 	 setChk('meterStabilizationEnabled',s.stabilization_pattern_enabled);
 	 setVal('meterStabilizationStimulus',s.stabilization_pattern_stimulus,'25');

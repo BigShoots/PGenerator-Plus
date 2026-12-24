@@ -8978,7 +8978,7 @@ sub webui_meter_settings_save (@) {
  my ($body)=@_;
  # Validate: only allow known keys. New color-science keys are additive.
  my %allowed=map {$_=>1} qw(
-	 display_type ccss_override pattern_provider correction_lut target_gamut delay delay_user_set delay_explicit pattern_delay patch_size patch_insert disable_aio
+	 display_type ccss_override pattern_provider correction_lut target_gamut delay delay_user_set delay_explicit pattern_delay patch_size patch_insert patch_insert_signal disable_aio
 	  patch_insert_patch_enabled patch_insert_patch_every patch_insert_patch_duration patch_insert_patch_level
 	  patch_insert_time_enabled patch_insert_time_frequency patch_insert_time_duration patch_insert_time_level
     stabilization_pattern_enabled stabilization_pattern_stimulus stabilization_pattern_size stabilization_pattern_measurement_only
