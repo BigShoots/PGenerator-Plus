@@ -1381,7 +1381,7 @@ sub lg_autocal_sdr26_dpg_color_format {
 
 # Full-range SDR 1D DPG sample index (and 10-bit Full wire code) for an IRE.
 #
-# LG's 1D_DPG_DATA is indexed like CalMAN's Shift_8Bit_To_10Bit: take the
+# LG's 1D_DPG_DATA is indexed by the 8-bit code shifted to 10 bits: take the
 # 8-bit full code round(ire/100*255) and left-shift 2 (×4). The naive
 # round(ire/100*1023) is close but off-by-2..4 at many mid anchors — e.g.
 # 55% → 563 vs 560, 80% → 818 vs 816 — so the pattern samples one LUT entry
