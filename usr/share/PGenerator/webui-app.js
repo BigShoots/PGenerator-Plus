@@ -7070,6 +7070,12 @@ function meterAutoCalUseCaseWhitePointReset(){
   mine.innerHTML=page.innerHTML;
   mine.value=page.value;
  });
+ // A CCSS picked on the wizard's display step is this display, so it goes
+ // before the one last used for the alternative white. Auto and a CCMX name no
+ // spectrum, so the page's choice stays.
+ const chosen=meterAwpProfileFromMeterProfile();
+ const display=document.getElementById('meterAutoCalUseCaseAwpProfile');
+ if(chosen&&display&&Array.from(display.options).some(opt=>opt.value===chosen)) display.value=chosen;
  [['meterAutoCalUseCaseWhiteX','meterTargetWhiteX'],['meterAutoCalUseCaseWhiteY','meterTargetWhiteY']].forEach(pair=>{
   const mine=document.getElementById(pair[0]);
   const page=document.getElementById(pair[1]);
