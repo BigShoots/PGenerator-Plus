@@ -12357,7 +12357,7 @@ function meterLg3dApplyLatticeProfileStatus(status){
  };
  if(readings.length){
   drawAllCharts(readings);
-  const curRd=currentStep?meterFindReadingForStep(currentStep):null;
+  const curRd=currentStep?(meterFindReadingForStep(currentStep)||meterLastReadReading()):null;
   if(curRd){
    showColorReadingDetail(curRd,{pin:false});
    updateLiveReading(curRd);
@@ -14014,8 +14014,7 @@ async function meterPollSeries(){
  let liveSeriesReading=null;
  if(meterReadings&&meterReadings.length>0){
   const currentReading=meterCurrentPatchStep?meterFindReadingForStep(meterCurrentPatchStep):null;
-  const lastValid=[...meterReadings].reverse().find(rd=>rd.luminance!=null);
-  liveSeriesReading=currentReading||lastValid||null;
+  liveSeriesReading=currentReading||meterLastReadReading();
   if(liveSeriesReading) updateLiveReading(liveSeriesReading);
  }
  if(!liveSeriesReading&&meterSeriesRunning&&meterActiveSeriesType==='greyscale'&&meterCurrentPatchStep){
@@ -15914,11 +15913,8 @@ function drawAllChartPlots(readings){
   // 3D LUT volume/matrix profile: CIE cloud only (no Delta-E / no ColorChecker table).
   const cr=readings.filter(r=>meterReadingHasLuminance(r)&&!meterIsWhiteReferenceReading(r));
   const is3dProfile=(typeof meterIs3dLutProfileChartContext==='function'&&meterIs3dLutProfileChartContext());
-  // Prefer live current step name so CIE inset / detail do not stick on the
-  // last completed reading while the worker is already on the next patch.
-  if(meterCurrentPatchStep&&meterCurrentPatchStep.name&&!_colorDetailPinned){
-   _selectedColorReadingName=String(meterCurrentPatchStep.name);
-  }
+  const shownStep=meterShownPatchStep();
+  if(shownStep&&shownStep.name&&!_colorDetailPinned) _selectedColorReadingName=String(shownStep.name);
   if(cr.length>0){
    drawCIEChart(cr);
    if(!is3dProfile){
@@ -15941,8 +15937,8 @@ function drawAllChartPlots(readings){
     else if(typeof meterRestoreColorReadingDetailSelection==='function') meterRestoreColorReadingDetailSelection();
     // Do NOT fall back to cr[last] — that re-shows a previous patch's measured values.
    } else if(is3dProfile&&meterCurrentPatchStep){
-    // Live 3D profile progress: follow the current patch, keep pin relaxed.
-    const curRd=typeof meterFindReadingForStep==='function'?meterFindReadingForStep(meterCurrentPatchStep):null;
+    // Live 3D profile progress: the last patch read, keep pin relaxed.
+    const curRd=meterFindReadingForStep(shownStep);
     if(curRd&&meterReadingIsRealMeasurement(curRd)) showColorReadingDetail(curRd,{pin:false});
     else showColorReadingDetail(meterColorUnreadDetailFromStep(meterCurrentPatchStep),{pin:false});
    } else if(cr.length&&meterReadingIsRealMeasurement(cr[cr.length-1])){
@@ -17048,6 +17044,30 @@ function meterChartFocusActive(){
  return !!st&&!!pgChartFocusManualKey&&meterChartFocusStepKey(st)===pgChartFocusManualKey;
 }
 
+// The newest reading on the charts.
+function meterLastReadReading(){
+ let last=null;
+ (Array.isArray(meterReadings)?meterReadings:[]).forEach(rd=>{
+  if(!meterReadingIsRealMeasurement(rd)||meterReadingIsAutoCalReferenceOnly(rd)) return;
+  if(!last||(Number(rd.timestamp)||0)>=(Number(last.timestamp)||0)) last=rd;
+ });
+ return last;
+}
+
+// The patch whose numbers the charts show. While patches are being read, one
+// that has no reading yet would leave the zoom boxes and details empty until
+// the moment it lands, so the last patch read stays up. The live marker and
+// the patch bar still show the one on the screen.
+function meterShownPatchStep(){
+ const cur=meterCurrentPatchStep||null;
+ // A colour picked by hand stays, read or not.
+ if(!meterChartFocusRunActive()||(cur&&_colorDetailPinned)) return cur;
+ const own=cur?meterFindReadingForStep(cur):null;
+ if(own&&meterReadingIsRealMeasurement(own)) return cur;
+ const last=meterLastReadReading();
+ return last?(meterCanonicalSeriesStep(last)||last):cur;
+}
+
 // Index of the selected patch in a chart's x steps, or -1. Matches on the
 // stimulus first and the name second so a merged Dark Detail ladder that
 // repeats an IRE still lands on the right column.
@@ -17107,13 +17127,13 @@ function meterChartFocusApply(ctx,chart,steps,series,xOf){
 
 // --- Patch zoom on the EOTF and luminance charts -----------------------------
 // The greyscale counterpart of the CIE zoom. It follows the patch that is
-// selected, or the one a series read or Auto Cal is on, and shows how far its
-// reading is from the target. A 1% error is less than a pixel on the full chart.
+// selected, or during a series read or Auto Cal the last one read, and shows how
+// far its reading is from the target. A 1% error is less than a pixel on the full chart.
 const PG_GREY_ZOOM_SIZE=130;
 const PG_GREY_ZOOM_MIN=0.03; // half height, as a share of the target
 
 function meterGreyZoomStep(steps){
- const st=(typeof meterCurrentPatchStep!=='undefined')?meterCurrentPatchStep:null;
+ const st=meterShownPatchStep();
  if(!st||st.ire==null||!isFinite(Number(st.ire))||!Array.isArray(steps)) return -1;
  const ire=Number(st.ire);
  const same=x=>x&&x.ire!=null&&Math.abs(Number(x.ire)-ire)<1e-9;
@@ -17215,7 +17235,7 @@ function meterGreyZoomTargets(mode,targetPeak,Lb,yTop,steps,axisMax){
 let pgGreyZoomLastKey='';
 function meterGreyZoomWatch(){
  if(meterActiveSeriesType!=='greyscale') return;
- const key=meterChartFocusStepKey(meterCurrentPatchStep);
+ const key=meterChartFocusStepKey(meterShownPatchStep());
  if(key===pgGreyZoomLastKey) return;
  pgGreyZoomLastKey=key;
  if(meterReadings&&meterReadings.length){ meterRedrawEotfChart(); meterRedrawLuminanceChart(); }
@@ -20504,12 +20524,11 @@ function drawCIEChart(readings){
  drawCIETargetInset(ctx,readings,g);
 }
 
-// Resolve which color patch the CIE zoom inset should follow. Prefer the live
-// series/3D-LUT current step (meterCurrentPatchStep) so mid-read never freezes
-// on the last completed node (e.g. zoom "0/0/5" while status says "10/10/10").
+// Resolve which color patch the CIE zoom inset should follow: the selected one,
+// or while patches are being read the last one that has a reading.
 function meterCieInsetFocus(readings){
  const list=Array.isArray(readings)?readings:[];
- const cur=meterCurrentPatchStep||null;
+ const cur=meterShownPatchStep();
  if(cur&&cur.name){
   const named=list.find(r=>r&&String(r.name||'')===String(cur.name||''));
   if(named&&named.x>0&&named.y>0) return {focus:named,targetOnly:false};
