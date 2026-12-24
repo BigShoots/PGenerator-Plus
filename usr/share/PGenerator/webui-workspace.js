@@ -11962,7 +11962,7 @@ function meterLg3dModalProfileSourceChanged(){
  const sdrFineTune=!meterLg3dHdrMatrixOnly()&&meterLg3dFineTuneAfter(src,!!(tuneBox&&tuneBox.checked));
  const explain=document.getElementById('meterLg3dModalExplain');
  if(explain) explain.textContent=hdrFineTune
-  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 50 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 15 to 30 minutes.'
+  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 50 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.'
   :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
