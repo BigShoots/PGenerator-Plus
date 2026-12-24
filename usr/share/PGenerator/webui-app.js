@@ -606,6 +606,7 @@ function applyConfigState(nextConfig){
  }
  setVal('mode_idx',config.mode_idx||'');
  setVal('signal_mode',sm);
+ meterSyncPatternInsertionFamily();
  setVal('max_bpc',config.max_bpc||'8');
  setVal('color_format',config.color_format||'0');
  setVal('colorimetry',normalizeColorimetryValue(config.colorimetry,sm));
@@ -983,7 +984,30 @@ function meterPatternInsertionDefaultsForMode(){
  };
 }
 
+// The signal the insertion timing on the page belongs to. HDR needs a much
+// shorter interval than SDR, and the output can be switched without this page
+// (an Auto Cal run, another browser), so timing kept for the other signal is
+// replaced by the defaults of the current one.
+let meterPatternInsertionFamily='';
+function meterPatternInsertionCurrentFamily(){
+ return /^(hdr10|hlg|dv)$/i.test(String((document.getElementById('signal_mode')||{}).value||'sdr'))?'hdr':'sdr';
+}
+function meterPatternInsertionSavedFamily(s){
+ if(s.patch_insert_signal==='hdr'||s.patch_insert_signal==='sdr') return s.patch_insert_signal;
+ // Settings saved before the signal was stored: the defaults tell it.
+ const ms=Number(s.patch_insert_time_frequency),each=s.patch_insert_patch_enabled;
+ if(ms===45000&&each===false) return 'sdr';
+ if(ms===5000&&each===true) return 'hdr';
+ return '';
+}
+function meterSyncPatternInsertionFamily(){
+ // Until the output's own settings are in, its signal is not known.
+ if(!meterPatternInsertionFamily||!window._remoteConfigSnapshot) return;
+ if(meterPatternInsertionFamily!==meterPatternInsertionCurrentFamily()) meterApplyPatternInsertionDefaults(true);
+}
+
 function meterApplyPatternInsertionDefaults(force){
+ if(force) meterPatternInsertionFamily=meterPatternInsertionCurrentFamily();
  const d=meterPatternInsertionDefaultsForMode();
  const setChkIf=(id,value)=>{ const el=document.getElementById(id); if(el&&(force||el.dataset.defaulted==='1'||el.dataset.defaulted==null)){ el.checked=!!value; el.dataset.defaulted='1'; } };
  const setValIf=(id,value)=>{ const el=document.getElementById(id); if(el&&(force||el.dataset.defaulted==='1'||el.dataset.defaulted==null)){ el.value=meterDelayFormatSeconds(value); el.dataset.defaulted='1'; } };
