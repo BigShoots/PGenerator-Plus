@@ -15523,7 +15523,7 @@ function drawEOTFPreset(gsSteps){
  });
  const tgtPts=meterGreyNominalTargetCurvePoints(refPeak,0,yTop,'eotf',axisMax,plotSteps);
  drawDashedLine(ctx,chart,tgtPts,'#666',1.8);
- meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('eotf',refPeak,0,yTop,plotSteps,axisMax),steps:plotSteps,target:tgtPts});
+ meterDrawGreyZoom(ctx,chart,{xOf:(st,i)=>meterGreyEotfLuminanceChartX(st,plotSteps,i,axisMax),steps:plotSteps,target:tgtPts});
 }
 function drawGammaPreset(gsSteps){
  const ctx=getChartCtx('chartGamma');
@@ -15545,7 +15545,7 @@ function drawGammaPreset(gsSteps){
  const tgtPts=meterGreyNominalTargetCurvePoints(refPeak,0,yTop,'luminance',axisMax,plotSteps);
  drawDashedLine(ctx,chart,tgtPts,'#666',1.8);
  drawGammaContrastLabel(ctx,chart,[]);
- meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('luminance',refPeak,0,yTop,plotSteps,axisMax),steps:plotSteps,target:tgtPts,topGap:22});
+ meterDrawGreyZoom(ctx,chart,{xOf:(st,i)=>meterGreyEotfLuminanceChartX(st,plotSteps,i,axisMax),steps:plotSteps,target:tgtPts,topGap:22});
 }
 
 function drawGammaLegend(ctx,chart,targetLabel,avgText){
@@ -17166,7 +17166,7 @@ function meterGreyZoomPlace(chart,target,measured,size,topGap){
 }
 
 // o: steps, xOf(step,idx), target and measured curve points, series (what to
-// draw in the box), yTarget(step), topGap.
+// draw in the box), topGap.
 function meterDrawGreyZoom(ctx,chart,o){
  if(!ctx||!chart||typeof chart.toX!=='function'||!Array.isArray(o.target)||o.target.length<2) return false;
  // Same rule as the CIE zoom: a phone has no room for it.
@@ -17174,8 +17174,11 @@ function meterDrawGreyZoom(ctx,chart,o){
   ||window.matchMedia('(max-height:500px) and (pointer:coarse)').matches)) return false;
  const idx=meterGreyZoomStep(o.steps);
  if(idx<0) return false;
- const step=o.steps[idx],xN=o.xOf(step,idx),tN=o.yTarget(step);
- if(xN==null||!isFinite(xN)||tN==null||!isFinite(tN)) return false;
+ const xN=o.xOf(o.steps[idx],idx);
+ if(xN==null||!isFinite(xN)) return false;
+ // On the dashed line, so the box and the line can never disagree.
+ const tN=meterLiveCurveAt(o.target,xN);
+ if(tN==null||!isFinite(tN)) return false;
  const size=Math.floor(Math.min(PG_GREY_ZOOM_SIZE,chart.w*0.36,chart.h*0.5));
  if(size<70) return false;
  const at=meterGreyZoomPlace(chart,o.target,o.measured,size,o.topGap||6);
@@ -17217,18 +17220,6 @@ function meterDrawGreyZoom(ctx,chart,o){
  ctx.restore();
  ctx.save();ctx.setLineDash([]);ctx.strokeStyle=edge;ctx.lineWidth=1.1;ctx.strokeRect(ix+0.5,iy+0.5,size-1,size-1);ctx.restore();
  return true;
-}
-
-// Target of one step, the way the dashed curve works it out.
-function meterGreyZoomTargets(mode,targetPeak,Lb,yTop,steps,axisMax){
- const signal=st=>meterGreyTargetSignal(Number(meterGreyscaleTargetSlotIre(st)),meterGreyChartTargetCode(st));
- const xOf=(st,i)=>meterGreyEotfLuminanceChartX(st,steps,i,axisMax);
- const nits=st=>meterGreyTargetLuminanceForChartPoint(signal(st),targetPeak,Lb,st);
- return {xOf:xOf,yTarget:st=>{
-  const sig=signal(st);
-  const raw=mode==='eotf'?meterGreyTargetEotfChartValueForSignal(sig,targetPeak,Lb,st):nits(st);
-  return meterScaleEotfLuminancePlotValue(mode,raw,yTop,xOf(st,steps.indexOf(st))*axisMax,sig);
- }};
 }
 
 // A run moves to its next patch before there is a new reading to redraw for.
@@ -17817,7 +17808,7 @@ function drawEOTFChart(gs,allSteps,readingMap){
   }
  }
  meterChartFocusApply(ctx,chart,measureSteps,eotfFocus,(s,i)=>meterGreyEotfLuminanceChartX(s,measureSteps,i,axisMax));
- meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('eotf',targetPeak,Lb,yTop,measureSteps,axisMax),steps:measureSteps,target:tgtPts,measured:eotfDotPts,series:eotfFocus.slice().reverse()});
+ meterDrawGreyZoom(ctx,chart,{xOf:(st,i)=>meterGreyEotfLuminanceChartX(st,measureSteps,i,axisMax),steps:measureSteps,target:tgtPts,measured:eotfDotPts,series:eotfFocus.slice().reverse()});
  ctx.fillStyle=pgThemeColor('--chart-eotf-measured','#ffeb3b');
  const measuredMax=(white&&!white.synthetic_target&&refWhite>0)
   ?refWhite
@@ -17916,7 +17907,7 @@ function drawGammaChart(gs,allSteps,readingMap){
  ctx.fillText(targetLabel,chart.pad.l,chart.pad.t+14);
  ctx.textAlign='right';
  ctx.fillText('Max cd/m\u00B2: '+measuredMax.toFixed(2),ctx.w-chart.pad.r,ctx.h-2);
- meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('luminance',targetPeak,Lb,yTop,measureSteps,axisMax),steps:measureSteps,target:tgtPts,measured:lumDotPts,series:[{pts:lumDotPts,color:'#ffeb3b'}],topGap:22});
+ meterDrawGreyZoom(ctx,chart,{xOf:(st,i)=>meterGreyEotfLuminanceChartX(st,measureSteps,i,axisMax),steps:measureSteps,target:tgtPts,measured:lumDotPts,series:[{pts:lumDotPts,color:'#ffeb3b'}],topGap:22});
 }
 
 function drawDeltaEChart(gs,allSteps,readingMap,rawGs){
