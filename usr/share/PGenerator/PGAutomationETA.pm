@@ -16,6 +16,7 @@ sub profile {
  $profile{device_identity}=$item->{device_identity}||$device;
  my $cal=$item->{calibration}||{};
  $profile{calibration}={map {$_=>$cal->{$_}} qw(target_gamma target_gamut target_white target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size dark_detail shadow_fix fine_tune_after lattice_residuals max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)};
+ $profile{calibration}{fine_tune_thorough}=1 if $cal->{fine_tune_thorough};
  return sha256_hex(JSON::PP->new->canonical->encode(\%profile));
 }
 
@@ -158,6 +159,8 @@ sub timing_profile {
   : $stage eq 'volume-done'
   ? qw(target_delta_e delta_e_formula method profile_source lattice_size solve_cube_size shadow_fix fine_tune_after lattice_residuals)
   : ();
+ # Only named when it is on, so timings saved before it existed still match.
+ push @keys,'fine_tune_thorough' if $stage eq 'volume-done' && $cal->{fine_tune_thorough};
  # Copy before stringifying: interpolating the manifest's own scalar caches
  # a string form on it, and the appliance's JSON::PP 2.27 then writes the
  # value back as "17" instead of 17, which changed the job's plan hash.
@@ -177,6 +180,7 @@ sub workload {
  $p{stage}=$stage;
  my @keys=$stage eq 'greyscale-done' ? qw(target_delta_e delta_e_formula dark_detail max_iterations headroom_max_iterations max_polish_iterations precision_polish_iterations)
   : $stage eq 'volume-done' ? qw(method profile_source lattice_size solve_cube_size shadow_fix fine_tune_after lattice_residuals) : ();
+ push @keys,'fine_tune_thorough' if $stage eq 'volume-done' && $cal->{fine_tune_thorough};
  for my $key (@keys) {
   next if $shape_only && $key eq 'target_delta_e';
   my $v=$cal->{$key};

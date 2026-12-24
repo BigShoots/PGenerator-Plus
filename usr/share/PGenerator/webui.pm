@@ -17565,6 +17565,8 @@ sub webui_automation_normalize_item (@) {
  # Fine tune is for measured SDR and HDR10 3D LUTs only.
  if($signal ne "sdr" && $signal ne "hdr10") { delete $item->{calibration}{fine_tune_after}; }
  elsif(exists($cal->{fine_tune_after})) { $item->{calibration}{fine_tune_after}=$cal->{fine_tune_after} ? JSON::PP::true : JSON::PP::false; }
+ if($item->{calibration}{fine_tune_after} && $cal->{fine_tune_thorough}) { $item->{calibration}{fine_tune_thorough}=JSON::PP::true; }
+ else { delete $item->{calibration}{fine_tune_thorough}; }
  $item->{calibration}{shadow_fix}=0 if($signal ne "hdr10");
  @$item{qw(target_gamma target_gamut target_luminance target_delta_e delta_e_formula)}=($gamma,$gamut,$luminance,$delta,$formula);
  $item->{target_white}={x=>$white_x,y=>$white_y};
