@@ -4448,7 +4448,9 @@ sub run_fine_tune {
  my $held=0;
  for(my $round=1;$round<=$max_rounds;$round++) {
   my $score=$best->{"measured"}{"score"};
-  last if($score->{"mean"} <= $good_enough);
+  # A good average can still hide a few colours that are clearly off. The next
+  # correction reads only the colours it moves, so it costs little to try.
+  last if($score->{"mean"} <= $good_enough && $score->{"max"} <= 1);
   my $tried;
   my $ok=eval {
    $state->{"phase"}="fine_tune_correct";
