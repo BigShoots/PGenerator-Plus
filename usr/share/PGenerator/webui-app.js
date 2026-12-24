@@ -9144,8 +9144,21 @@ function meterLatticeDisplayTargetY(rawY,reading){
  return y;
 }
 
+// Values that stay the same while one chart pass is drawn. Every patch asks for
+// the black level, and finding it scans every reading, so without this a long
+// series costs its length squared.
+let meterDrawPassCache=null;
+function meterDuringDrawPass(draw){
+ if(meterDrawPassCache) return draw();
+ meterDrawPassCache={black:null,blackSource:null};
+ try{ return draw(); }finally{ meterDrawPassCache=null; }
+}
 function meterBlackReadingY(){
- return meterChartBlackLevel(Array.isArray(meterReadings)?meterReadings:[]);
+ const list=Array.isArray(meterReadings)?meterReadings:[];
+ const cache=meterDrawPassCache;
+ if(!cache) return meterChartBlackLevel(list);
+ if(cache.blackSource!==list){ cache.black=meterChartBlackLevel(list); cache.blackSource=list; }
+ return cache.black;
 }
 
 function meterDisplayIsOled(){

@@ -16036,7 +16036,7 @@ function meterQueueRunningGreyscaleChartRefresh(readings){
 
 function drawAllCharts(readings){
  try{meterLiveMarkFromPatchStep();}catch(e){}
- try{return drawAllChartPlots(readings);}
+ try{return meterDuringDrawPass(()=>drawAllChartPlots(readings));}
  finally{try{meterLiveRefreshSurfaces();}catch(e){}}
 }
 
@@ -19150,14 +19150,69 @@ function meterCieDrawOpponentPolar(ctx,g){
  }
  ctx.restore();
 }
+// Zoom and pan only move the view: the points drawn last are drawn again from
+// what was worked out for them then. New readings and settings go through
+// drawCIEChart(), which works them out afresh.
 function meterCie2dRedraw(){
  const isColor=(meterActiveSeriesType==='colors'||meterActiveSeriesType==='saturations');
  if(!isColor) return;
  if(Array.isArray(meterReadings)&&meterReadings.length){
-  drawCIEChart(meterReadings);
+  const last=_cie2d.lastPreset?null:_cie2d.lastReadings;
+  if(last&&last.length&&_cie2d.marks) drawCIEChart(last,{view:true});
+  else drawCIEChart(meterReadings);
  } else if(Array.isArray(meterSeriesSteps)&&meterSeriesSteps.length){
-  drawCIEChartPreset(meterSeriesSteps);
+  drawCIEChartPreset(meterSeriesSteps,{view:!!(_cie2d.lastPreset&&_cie2d.marks)});
  }
+}
+// A wheel or a drag can send many events per frame; draw once for all of them.
+function meterCie2dRedrawSoon(){
+ if(_cie2d.frame) return;
+ _cie2d.frame=requestAnimationFrame(()=>{ _cie2d.frame=0; meterCie2dRedraw(); });
+}
+// Everything the chart needs to know about one reading, whatever the zoom.
+function meterCieMark(rd){
+ const marks=_cie2d.marks||(_cie2d.marks=new Map());
+ let m=marks.get(rd);
+ if(m) return m;
+ const targetXYZ=meterTargetXYZForReading(rd);
+ const hasTarget=!!(targetXYZ&&(targetXYZ.Y>0||meterXyzIsBlack(targetXYZ)));
+ const hasMeasuredXY=!!(rd.x&&rd.y&&rd.x>0&&rd.y>0);
+ const sum=targetXYZ?targetXYZ.X+targetXYZ.Y+targetXYZ.Z:0;
+ const wp=meterTargetWhitePoint();
+ m={
+  black:!!(meterReadingTargetsBlack(rd)&&meterXyzIsBlack(meterReadingXYZ(rd))),
+  hasMeasuredXY:hasMeasuredXY,hasTarget:hasTarget,
+  target:hasTarget?meterCieChartTargetCoord(rd,targetXYZ):null,
+  targetXy:sum>0?{x:targetXYZ.X/sum,y:targetXYZ.Y/sum}:{x:wp.x,y:wp.y},
+  measured:hasMeasuredXY?meterCieChartCoordFromXYZ(meterReadingXYZ(rd)):null,
+  lum:meterColorLuminanceInfo(rd),
+  targetColor:meterCiePlotColor(meterPreviewColorForReading(rd,'target')),
+  measuredColor:meterCiePlotColor(meterPreviewColorForReading(rd,'measured')),
+  lumDE:undefined
+ };
+ marks.set(rd,m);
+ return m;
+}
+function meterCieMarkLumDE(rd){
+ const m=meterCieMark(rd);
+ if(m.lumDE===undefined) m.lumDE=meterCieLumErrorDeltaE(rd);
+ return m.lumDE;
+}
+// The same for the target of a patch that has not been read.
+function meterCieStepMark(step){
+ const marks=_cie2d.marks||(_cie2d.marks=new Map());
+ let m=marks.get(step);
+ if(m) return m;
+ let tgt=null;
+ try{
+  tgt=((step.target_x!=null&&step.target_y!=null)||(step.series_color&&step.sat_pct!=null))
+   ? meterTargetChromaticityForReading(step)
+   : targetChromaticityXY(step.r,step.g,step.b);
+ }catch(e){ tgt=null; }
+ tgt=meterCieDeclaredMbTargetCoord(step)||(tgt&&meterCieChartCoordFromXy(tgt.x,tgt.y,1));
+ m={target:(tgt&&isFinite(tgt.x)&&isFinite(tgt.y))?tgt:null,color:meterCiePlotColor(meterPreviewColorForStep(step))};
+ marks.set(step,m);
+ return m;
 }
 function cie2dBindHandlers(canvas){
  if(!canvas||canvas._cie2dBound) return;
@@ -19181,7 +19236,7 @@ function cie2dBindHandlers(canvas){
   const xSpan=g.xMax-g.xMin, ySpan=g.yMax-g.yMin;
   _cie2d.panX-=(dx/Math.max(1,g.w))*xSpan;
   _cie2d.panY+=(dy/Math.max(1,g.h))*ySpan;
-  meterCie2dRedraw();
+  meterCie2dRedrawSoon();
  };
  const onUp=(e)=>{
   if(!_cie2d.dragging) return;
@@ -19217,7 +19272,7 @@ function cie2dBindHandlers(canvas){
    _cie2d.panY+=(xy.y-yAfter);
   }
   canvas.style.cursor=(_cie2d.scale>1.001)?'grab':'crosshair';
-  meterCie2dRedraw();
+  meterCie2dRedrawSoon();
  };
  const onDbl=()=>{
   if(meterCie3dViewEnabled()) return;
@@ -20488,7 +20543,10 @@ function cie3dUnbindHandlers(canvas){
  _cie3d.dragging=false;
 }
 
-function drawCIEChart(readings){
+function drawCIEChart(readings,opts){
+ return meterDuringDrawPass(()=>drawCIEChartPass(readings,opts));
+}
+function drawCIEChartPass(readings,opts){
  try{ meterApplyCie3dLayout(); }catch(e){}
  if(meterCie3dViewEnabled()){
   drawCIEChart3D(readings);
@@ -20497,6 +20555,7 @@ function drawCIEChart(readings){
  const canvas=document.getElementById('chartCIE');
  if(canvas){ try{ cie3dUnbindHandlers(canvas); }catch(e){} try{ cie2dBindHandlers(canvas); }catch(e){} }
  _cie2d.lastReadings=readings; _cie2d.lastPreset=false;
+ if(!(opts&&opts.view)) _cie2d.marks=new Map();
  const ctx=getChartCtx('chartCIE');
  if(!ctx) return;
  // Always wipe the full canvas first so disabling ΔY% halos cannot leave
@@ -20590,15 +20649,8 @@ function drawCIEChart(readings){
    // A zero-light target has no chromaticity, so an unread Black target does
    // not belong on a 2D CIE diagram either.
    if(!s||s.name==null||meterIsWhiteReferenceReading(s)||meterReadingTargetsBlack(s)||readNames.has(String(s.name))) return;
-   let tgt=null;
-   try{
-    tgt=((s.target_x!=null&&s.target_y!=null)||(s.series_color&&s.sat_pct!=null))
-     ? meterTargetChromaticityForReading(s)
-     : targetChromaticityXY(s.r,s.g,s.b);
-   }catch(e){ tgt=null; }
-   tgt=meterCieDeclaredMbTargetCoord(s)||(tgt&&meterCieChartCoordFromXy(tgt.x,tgt.y,1));
-   if(!tgt||!isFinite(tgt.x)||!isFinite(tgt.y)) return;
-   const pc=meterCiePlotColor(meterPreviewColorForStep(s));
+   const mark=meterCieStepMark(s),tgt=mark.target,pc=mark.color;
+   if(!tgt) return;
    const sq=meterCieLightMode()?4.2:3.5;
    ctx.save();
    ctx.strokeStyle=pc;ctx.lineWidth=meterCieLightMode()?2:1.4;ctx.strokeRect(toX(tgt.x)-sq,toY(tgt.y)-sq,sq*2,sq*2);
@@ -20611,19 +20663,17 @@ function drawCIEChart(readings){
   // Preserve raised-black chromaticity, but suppress true 0/0/0 black. The
   // previous path used stale meter x/y to admit the point, then converted
   // zero XYZ to (0,0), drawing a meaningless line across the entire chart.
-  if(meterReadingTargetsBlack(rd)&&meterXyzIsBlack(meterReadingXYZ(rd))) return;
-  const hasMeasuredXY=!!(rd.x&&rd.y&&rd.x>0&&rd.y>0);
-  const targetXYZ=meterTargetXYZForReading(rd);
-  const hasTarget=!!(targetXYZ&&(targetXYZ.Y>0||meterXyzIsBlack(targetXYZ)));
-  if(!hasMeasuredXY&&!hasTarget) return;
-  const tgt=(hasTarget&&meterCieViewOpts.targets)?meterCieChartTargetCoord(rd,targetXYZ):null;
-  const lumInfo=meterColorLuminanceInfo(rd);
-  const measuredCoord=hasMeasuredXY?meterCieChartCoordFromXYZ(meterReadingXYZ(rd)):null;
+  const mark=meterCieMark(rd);
+  if(mark.black) return;
+  if(!mark.hasMeasuredXY&&!mark.hasTarget) return;
+  const tgt=meterCieViewOpts.targets?mark.target:null;
+  const lumInfo=mark.lum;
+  const measuredCoord=mark.measured;
   const hasMeasuredCoord=!!measuredCoord;
   const mx=measuredCoord?measuredCoord.x:null, my=measuredCoord?measuredCoord.y:null;
-  const targetColor=meterCiePlotColor(meterPreviewColorForReading(rd,'target'));
+  const targetColor=mark.targetColor;
   const targetStrokeColor=meterSelectedCIETargetColor(rd,targetColor);
-  const measuredColor=meterCiePlotColor(meterPreviewColorForReading(rd,'measured'));
+  const measuredColor=mark.measuredColor;
   const tx=tgt?toX(tgt.x):null, ty=tgt?toY(tgt.y):null;
   const px=hasMeasuredCoord?toX(mx):null, py=hasMeasuredCoord?toY(my):null;
   if(tgt&&hasMeasuredCoord){
@@ -20641,7 +20691,7 @@ function drawCIEChart(readings){
   }
   // Luminance-error ring ONLY when Include luminance error is checked.
   if(meterCieViewOpts.lumRings&&hasMeasuredCoord&&colorInclLum){
-   meterCieDrawLumErrorHalo(ctx,px,py,lumInfo.deltaPct,1,meterCieLumErrorDeltaE(rd));
+   meterCieDrawLumErrorHalo(ctx,px,py,lumInfo.deltaPct,1,meterCieMarkLumDE(rd));
   }
   // Measured: solid circle at xy (chroma). Always drawn — not a luminance ring.
   if(hasMeasuredCoord){
@@ -20818,12 +20868,10 @@ function drawCIETargetInset(ctx,readings,geom){
  (Array.isArray(readings)?readings:[]).forEach(rd=>{
   if(!rd||!(rd.x>0)||!(rd.y>0)) return;
   const isFocus=!targetOnly&&((rd===focus)||(focus&&rd.name&&focus.name&&String(rd.name)===String(focus.name)));
-  const rt=meterTargetChromaticityForReading(rd);
-  const lumInfo=meterColorLuminanceInfo(rd);
-  if(!rt) return;
-  const tColor=meterCiePlotColor(meterPreviewColorForReading(rd,'target'));
+  const mark=meterCieMark(rd),rt=mark.targetXy,lumInfo=mark.lum;
+  const tColor=mark.targetColor;
   const tStrokeColor=meterSelectedCIETargetColor(rd,tColor);
-  const mColor=meterCiePlotColor(meterPreviewColorForReading(rd,'measured'));
+  const mColor=mark.measuredColor;
   const tInside=rt.x>=xMn&&rt.x<=xMx&&rt.y>=yMn&&rt.y<=yMx;
   const mInside=rd.x>=xMn&&rd.x<=xMx&&rd.y>=yMn&&rd.y<=yMx;
   if(!tInside&&!mInside&&!isFocus) return;
@@ -20840,7 +20888,7 @@ function drawCIETargetInset(ctx,readings,geom){
    ctx.restore();
   }
   if(meterCieViewOpts.lumRings&&isFocus&&colorInclLum&&mInside){
-   meterCieDrawLumErrorHalo(ctx,ZtoX(rd.x),ZtoY(rd.y),lumInfo.deltaPct,0.85,meterCieLumErrorDeltaE(rd));
+   meterCieDrawLumErrorHalo(ctx,ZtoX(rd.x),ZtoY(rd.y),lumInfo.deltaPct,0.85,meterCieMarkLumDE(rd));
   }
   if(mInside||isFocus){
    // Focused reading beyond the zoom window pins to the inset edge so the
@@ -20862,7 +20910,10 @@ function drawCIETargetInset(ctx,readings,geom){
  ctx.textBaseline='alphabetic';
 }
 
-function drawCIEChartPreset(steps){
+function drawCIEChartPreset(steps,opts){
+ return meterDuringDrawPass(()=>drawCIEChartPresetPass(steps,opts));
+}
+function drawCIEChartPresetPass(steps,opts){
  steps=(Array.isArray(steps)?steps:[]).filter(step=>!meterIsWhiteReferenceReading(step));
  try{ meterApplyCie3dLayout(); }catch(e){}
  if(meterCie3dViewEnabled()){
@@ -20872,6 +20923,7 @@ function drawCIEChartPreset(steps){
  const canvas=document.getElementById('chartCIE');
  if(canvas){ try{ cie3dUnbindHandlers(canvas); }catch(e){} try{ cie2dBindHandlers(canvas); }catch(e){} }
  _cie2d.lastReadings=null; _cie2d.lastPreset=true;
+ if(!(opts&&opts.view)) _cie2d.marks=new Map();
  const ctx=getChartCtx('chartCIE');
  if(!ctx) return;
  const dpr=pgCanvasPixelRatio();
@@ -20937,15 +20989,8 @@ function drawCIEChartPreset(steps){
  // Target placeholders (hollow squares) — hidden when Targets is unchecked.
  if(meterCieViewOpts.targets) (steps||[]).forEach(s=>{
   if(!s) return;
-  let tgt=null;
-  try{
-   tgt=((s.target_x!=null&&s.target_y!=null)||(s.series_color&&s.sat_pct!=null))
-    ? meterTargetChromaticityForReading(s)
-    : targetChromaticityXY(s.r,s.g,s.b);
-  }catch(e){ tgt=null; }
-  tgt=meterCieDeclaredMbTargetCoord(s)||(tgt&&meterCieChartCoordFromXy(tgt.x,tgt.y,1));
-  if(!tgt||!isFinite(tgt.x)||!isFinite(tgt.y)) return;
-  const pc=meterCiePlotColor(meterPreviewColorForStep(s));
+  const mark=meterCieStepMark(s),tgt=mark.target,pc=mark.color;
+  if(!tgt) return;
   const sq=meterCieLightMode()?4.2:3.5;
   const tx=toX(tgt.x), ty=toY(tgt.y);
   ctx.save();
