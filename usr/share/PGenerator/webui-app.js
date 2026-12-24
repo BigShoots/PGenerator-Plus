@@ -22542,6 +22542,7 @@ const METER_BUILTIN_COLORCHECKER_SERIES=[
  {id:800096,name:'ColorChecker SG (up to 96)',category:'color',mode:'any',kind:'verification',preset:'sg-96',builtin_verification:true,patches:[]},
  {id:800019,name:'SG Skin Tones (up to 19)',category:'color',mode:'any',kind:'verification',preset:'sg-skin-19',builtin_verification:true,patches:[]},
  {id:800050,name:'HDR Content Colours (up to 50)',category:'color',mode:'any',kind:'verification',preset:'hdr-content-50',builtin_verification:true,patches:[]},
+ {id:800120,name:'HDR Content Colours Extended (up to 120)',category:'color',mode:'any',kind:'verification',preset:'hdr-content-120',builtin_verification:true,patches:[]},
  {id:800137,name:'MacLeod-Boynton Hue Circle (37)',category:'color',mode:'any',kind:'verification',preset:'mb-hue-circle-37',builtin_verification:true,patches:[]},
  {id:800008,name:'MacLeod-Boynton Focal Colours (8)',category:'color',mode:'any',kind:'verification',preset:'mb-focal-8',builtin_verification:true,patches:[]},
  {id:800064,name:'MacLeod-Boynton OSA-UCS Map (64)',category:'color',mode:'any',kind:'verification',preset:'mb-osa-ucs-64',builtin_verification:true,patches:[]}
@@ -22681,7 +22682,33 @@ const METER_HDR_CONTENT_COLOURS=[
  ['Sunset',.500,.392,140],['Gold Glint',.424,.432,300],['Sun on Water',.336,.350,380],
  ['Neon Magenta',.372,.176,42],['Neon Green',.286,.624,105],['Blue LED',.156,.082,11]
 ];
-function meterBuildHdrContentSteps(){
+// The extended series adds greys, twelve surface hues as pale and strong, light
+// and dark pairs, more skin and the six strongest colours. The hues and levels lie
+// between the ones a fine tune measures, so the series checks what it did not see.
+const METER_HDR_CONTENT_EXTRA=[
+ ['Pale Scarlet Light',.432,.334,33],['Pale Scarlet Dark',.432,.334,7.6],['Strong Scarlet Light',.552,.339,23],
+ ['Strong Scarlet Dark',.552,.339,5.5],['Pale Amber Light',.379,.381,46],['Pale Amber Dark',.379,.381,11],
+ ['Strong Amber Light',.446,.433,41],['Strong Amber Dark',.446,.433,9.6],['Pale Lime Light',.336,.420,51],
+ ['Pale Lime Dark',.336,.420,12],['Strong Lime Light',.359,.511,48],['Strong Lime Dark',.359,.511,11],
+ ['Pale Leaf Green Light',.301,.451,47],['Pale Leaf Green Dark',.301,.451,11],['Strong Leaf Green Light',.289,.573,43],
+ ['Strong Leaf Green Dark',.289,.573,10],['Pale Jade Light',.294,.442,47],['Pale Jade Dark',.294,.442,11],
+ ['Strong Jade Light',.275,.556,43],['Strong Jade Dark',.275,.556,10],['Pale Aqua Light',.279,.365,49],
+ ['Pale Aqua Dark',.279,.365,11],['Strong Aqua Light',.246,.400,45],['Strong Aqua Dark',.246,.400,11],
+ ['Pale Sky Blue Light',.267,.298,41],['Pale Sky Blue Dark',.267,.298,9.6],['Strong Sky Blue Light',.222,.267,31],
+ ['Strong Sky Blue Dark',.222,.267,7.3],['Pale Cobalt Light',.257,.242,29],['Pale Cobalt Dark',.257,.242,6.7],
+ ['Strong Cobalt Light',.202,.156,14],['Strong Cobalt Dark',.202,.156,3.3],['Pale Indigo Light',.260,.237,28],
+ ['Pale Indigo Dark',.260,.237,6.5],['Strong Indigo Light',.208,.145,13],['Strong Indigo Dark',.208,.145,3.1],
+ ['Pale Purple Light',.297,.255,34],['Pale Purple Dark',.297,.255,7.9],['Strong Purple Light',.282,.181,20],
+ ['Strong Purple Dark',.282,.181,4.6],['Pale Fuchsia Light',.349,.281,38],['Pale Fuchsia Dark',.349,.281,8.9],
+ ['Strong Fuchsia Light',.386,.233,27],['Strong Fuchsia Dark',.386,.233,6.2],['Pale Crimson Light',.426,.319,32],
+ ['Pale Crimson Dark',.426,.319,7.4],['Strong Crimson Light',.540,.308,22],['Strong Crimson Dark',.540,.308,5.1],
+ ['Fair Skin',.362,.345,52],['Fair Skin Shade',.374,.348,10],['Olive Skin',.394,.374,30],
+ ['Olive Skin Shade',.406,.374,6.5],['Brown Skin',.418,.371,14],['Brown Skin Shade',.432,.370,2.4],
+ ['Deep Red',.651,.321,22],['Deep Green',.269,.661,51],['Deep Blue',.163,.082,7.8],
+ ['Deep Cyan',.209,.332,53],['Deep Magenta',.334,.166,24],['Deep Yellow',.428,.519,64]
+];
+const METER_HDR_CONTENT_GREYS=[1.2,2.5,5,9,16,27,42,62,90,130];
+function meterBuildHdrContentSteps(extended){
  const inputMax=meterPatchInputMax(),min=meterChromaPatchRangeMin(),span=meterChromaPatchRangeSpan();
  const wp=meterTargetWhitePoint(),solveGamut=meterStimulusSolveGamut();
  const seriesWhite=Math.max(1,Number(meterColorSeriesReferenceNits())||1);
@@ -22691,7 +22718,12 @@ function meterBuildHdrContentSteps(){
   const code=Math.round(min+level*span);
   return {ire:level*100,r:code,g:code,b:code,name:name,target_x:wp.x,target_y:wp.y,target_Yn:level,input_max:inputMax,series_mode:mode};
  });
- METER_HDR_CONTENT_COLOURS.forEach(([name,x,y,nits])=>{
+ if(extended) METER_HDR_CONTENT_GREYS.forEach(nits=>{
+  const code=meterEncodeColorCheckerLinear(nits/refNits,refNits);
+  steps.push({ire:Math.round((code-min)/span*100),r:code,g:code,b:code,name:'Grey '+nits+' nits',target_x:wp.x,target_y:wp.y,
+   target_Yn:nits/seriesWhite,custom_target_nits:nits,input_max:inputMax,series_mode:mode});
+ });
+ (extended?METER_HDR_CONTENT_COLOURS.concat(METER_HDR_CONTENT_EXTRA):METER_HDR_CONTENT_COLOURS).forEach(([name,x,y,nits])=>{
   const Y=nits/refNits,X=x/y*Y,Z=(1-x-y)/y*Y;
   // A colour outside the selected target colourspace has no target there.
   if(!meterColorCheckerReferenceFitsTargetGamut(X,Y,Z)) return;
@@ -22991,7 +23023,8 @@ function meterBuildBuiltinColorCheckerSteps(series){
  if(preset==='hcfr-gcd-24') return meterBuildHcfrColorCheckerStepsJS(false);
  if(preset==='sg-96') return meterBuildXriteSgColorSteps(METER_COLORCHECKER_SG_NAMES,'colorchecker-sg-2014');
  if(preset==='sg-skin-19') return meterBuildXriteSgColorSteps(METER_COLORCHECKER_SG_SKIN_NAMES,'colorchecker-sg-skin-2014');
- if(preset==='hdr-content-50') return meterBuildHdrContentSteps();
+ if(preset==='hdr-content-50') return meterBuildHdrContentSteps(false);
+ if(preset==='hdr-content-120') return meterBuildHdrContentSteps(true);
  if(preset==='mb-hue-circle-37') return meterBuildMbHueCircleSteps();
  if(preset==='mb-focal-8') return meterBuildMbFocalColourSteps();
  if(preset==='mb-osa-ucs-64') return meterBuildMbOsaUcsMapSteps();
