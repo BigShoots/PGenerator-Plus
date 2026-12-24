@@ -5864,8 +5864,17 @@ function meterReadingGammaAnalysisIre(reading){
   // target line. DV is treated explicitly above; for HDR/HLG, the HDR20
   // makeHdrStep path stamps analysis_ire / target_ire from the slot
   // value, mirroring the LG 22pt manual greyscale pattern.
-  if(analysis!=null && (meterChartIsDv() || reading.analysis_ire!=null || reading.target_ire!=null)) return analysis;
   const code=reading.r_code!=null?reading.r_code:reading.r;
+  // An HDR10 Auto Cal aims at the level its code is sent at, and older runs at
+  // the slot value. The target it stamped tells which, so either is measured
+  // against the level it was aimed at.
+  const aim=Number(reading.target_Yn);
+  if(analysis>0&&analysis<100&&!meterChartIsDv()&&code!=null&&aim>0&&aim<1&&Number(reading.autocal_white_y)>0){
+   const sent=meterGreySignalFractionFromCode(code);
+   const off=level=>Math.abs(Math.log(aim)/Math.log(level)-2.2);
+   if(sent>0&&sent<1&&Math.abs(sent*100-analysis)<=0.6&&off(sent)<off(analysis/100)) return sent*100;
+  }
+  if(analysis!=null && (meterChartIsDv() || reading.analysis_ire!=null || reading.target_ire!=null)) return analysis;
   if(code!=null){
    const signal=meterGreySignalFractionFromCode(code);
    if(Number.isFinite(signal)) return signal*100;
