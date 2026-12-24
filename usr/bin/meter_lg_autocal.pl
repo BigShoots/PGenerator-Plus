@@ -1521,6 +1521,36 @@ sub lg_autocal_sdr26_dpg_is_peak_step {
  return lg_autocal_sdr26_dpg_is_peak_ire($step->{"ire"});
 }
 
+# Signal percent an HDR10 ladder patch is really sent at. The ladder codes are
+# 8-bit codes times four, so "50%" goes out as code 504 (50.23%) and "2%" as
+# code 80 (1.83%), and the TV's curve table is indexed at those same positions.
+# Aiming a patch at the light level of its label instead left the curve about 1%
+# dim from 10 to 50%, bright above 60%, and up to 18% out below 5%.
+# Returns undef for any other signal or step, which keep their own stimulus.
+# Dolby Vision shares the ladder labels but not these codes.
+sub hdr10_ladder_sent_stimulus {
+ my ($step,$config)=@_;
+ $config=$LG_AUTOCAL_CONFIG if(ref($config) ne "HASH");
+ return undef if(ref($config) ne "HASH" || ref($step) ne "HASH");
+ return undef if(lc($config->{"signal_mode"}||"") ne "hdr10");
+ return undef if(lc($step->{"ddc_layout"}||"") ne "hdr20");
+ my ($code,$g,$b,$max)=@{$step}{qw(r g b input_max)};
+ return undef if(!defined($code) || !defined($g) || !defined($b) || $code != $g || $g != $b);
+ return undef if(!defined($max) || ($max != 255 && $max != 1023));
+ my $label=defined($step->{"stimulus"}) ? $step->{"stimulus"} : $step->{"ire"};
+ return undef if(!defined($label));
+ my $range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||$config->{"transport_signal_range"}||"";
+ return undef if($range !~ /^[12]$/);
+ my ($black,$span)=(0,$max);
+ ($black,$span)=($max > 255) ? (64,876) : (16,219) if($range == 1);
+ my $sent=($code-$black)/$span*100;
+ $sent=0 if($sent < 0);
+ $sent=100 if($sent > 100);
+ # A bigger gap is not rounding: the code was picked some other way.
+ return undef if(abs($sent-$label) > 0.6);
+ return $sent;
+}
+
 sub target_luminance_for_step {
 	 my ($white_y,$step,$target_gamma,$signal_mode,$black_y)=@_;
 	 # Apply calibration-card Target White / Target Black overrides so the
@@ -1531,6 +1561,8 @@ sub target_luminance_for_step {
 	 return undef if(ref($step) ne "HASH" || !defined($white_y) || $white_y <= 0);
 	 my $stimulus=defined($step->{"stimulus"}) ? ($step->{"stimulus"}+0) : (defined($step->{"ire"}) ? ($step->{"ire"}+0) : undef);
 	 return undef if(!defined($stimulus));
+	 my $sent=hdr10_ladder_sent_stimulus($step);
+	 $stimulus=$sent if(defined($sent));
 	 my $mode=lc($signal_mode||"sdr");
 	 $target_gamma=lc($target_gamma||"bt1886");
 	 # SDR26 normalises the target curve against the LEGAL PEAK (109 IRE),
@@ -16753,7 +16785,10 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 					for my $rd (@{$state->{"readings"}}) {
 						next unless ref($rd) eq "HASH";
 						my $ire=defined($rd->{"ire"}) ? ($rd->{"ire"}+0) : (defined($rd->{"patch_ire"}) ? ($rd->{"patch_ire"}+0) : (defined($rd->{"stimulus"}) ? ($rd->{"stimulus"}+0) : undef));
-						my $tl_rd=(defined($ire) && $ire+0 >= 99.9) ? $white_ref : (defined($ire) ? target_luminance_for_step($white_ref,{ire=>$ire,stimulus=>$ire},"2.2","hdr10",undef) : $white_ref);
+						# The reading has no code depth or layout, so use its ladder step.
+						my ($rd_step)=defined($ire) ? grep { ref($_) eq "HASH" && defined($_->{"ire"}) && abs($_->{"ire"}-$ire) < 0.01 } @ordered : ();
+						$rd_step={ire=>$ire,stimulus=>$ire} if(ref($rd_step) ne "HASH");
+						my $tl_rd=(defined($ire) && $ire+0 >= 99.9) ? $white_ref : (defined($ire) ? target_luminance_for_step($white_ref,$rd_step,"2.2","hdr10",undef) : $white_ref);
 						annotate_reading_target($rd,$white_ref,$tl_rd,$target_x,$target_y);
 					}
 					write_state($state);
