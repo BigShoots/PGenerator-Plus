@@ -34,7 +34,7 @@ const PG_AUTOMATION_DRIFT_FIELDS=[
  'calibration.target_gamma','calibration.target_gamut',
  'calibration.target_delta_e','calibration.delta_e_formula','calibration.method',
  'calibration.profile_source','calibration.lattice_size','calibration.solve_cube_size',
- 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix','calibration.fine_tune_after',
+ 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix','calibration.fine_tune_after','calibration.fine_tune_thorough',
  'calibration.target_white.x','calibration.target_white.y',
 ];
 function pgAutomationDriftAt(object,path){
@@ -786,13 +786,14 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('PanelSlider').value=pgAutomationEl('PanelValue').value;
  show('PanelTargetChoice',sdr&&cal);show('PanelFixedField',!target);show('PanelTargetField',target);
  show('OutputSection',!dv);show('WorkflowOptions',cal&&!hlg);show('OneDSection',cal&&!hlg);
- show('VolumeFields',sdr&&cal);show('ShadowFixField',hdr&&cal);show('HdrBuilderField',hdr&&cal);
- const source=pgAutomationValue('Method','finetune');show('FineTuneField',sdr&&cal&&!['finetune','matrix'].includes(source));
+ const byHand=pgAutomationApplyCalLevel(signal)==='advanced';
+ show('DarkDetailField',byHand);show('VolumeFields',sdr&&cal&&byHand);show('ShadowFixField',hdr&&cal&&byHand);show('HdrBuilderField',hdr&&cal&&byHand);
+ const source=pgAutomationValue('Method','finetune'),volume=!['finetune','thorough','matrix'].includes(source);show('FineTuneField',sdr&&cal&&byHand&&volume);
  show('LatticeSizeField',source==='lattice');
- show('CubeSizeField',cal&&!dv&&!hlg);show('ResidualsField',sdr&&cal&&!['finetune','matrix'].includes(source));
+ show('CubeSizeField',cal&&!dv&&!hlg);show('ResidualsField',sdr&&cal&&byHand&&volume);
  pgAutomationEl('Method').disabled=!cal||hdr||dv||hlg;
  pgAutomationEl('ShadowFix').disabled=!cal||signal!=='hdr10';
- pgAutomationEl('Residuals').disabled=!cal||dv||hdr||hlg||['finetune','matrix'].includes(source);
+ pgAutomationEl('Residuals').disabled=!cal||dv||hdr||hlg||!volume;
  pgAutomationEl('CubeSize').disabled=!cal||signal==='dv';
  pgAutomationEl('Gamma').disabled=hdr||dv||hlg;
  Array.from(pgAutomationEl('Gamma').options).forEach(option=>{option.hidden=sdr?['st2084','hlg'].includes(option.value):option.value!==(hlg?'hlg':'st2084');});
@@ -803,7 +804,35 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('GammaHelp').textContent=sdr?'The 1D LUT is calibrated to this curve; after readings use the same target. TV Gamma is a separate setup control, bypassed after a 1D LUT upload. '+(pgAutomation.gammaFollowsTarget?(pgAutomationValue('Gamma','')==='srgb'?'LG has no sRGB menu preset, so TV Gamma is not pinned.':'The prepared TV Gamma follows this target; editing or unpinning TV Gamma overrides that link.'):'Your TV Gamma override is kept separately. Restore Reference Defaults to link it to the target again.'):hlg?'HLG measurements use the HLG transfer function.':(dv?'Dolby Vision uses pinned RGB Full 8-bit transport and its dedicated map modes. ':'')+'Greyscale calibrates in Gamma 2.2; before/after readings use ST 2084 (PQ). Peak luminance is measured by the HDR worker.';
  pgAutomationEl('LuminanceHelp').textContent=!cal?'Only fixed TV controls are applied; no luminance-target loop is run.':sdr?(target?'Adjusts panel light to this setup target, then captures the actual 100% white. ':'Keeps this fixed control value, then measures its actual 100% white. ')+'Like the manual wizard, the setup white sets the 1D reference and SDR headroom. The final calibrated white can be lower (the wizard notes roughly 15%); this is not a guaranteed post-cal luminance target.':'Fixed panel light is preserved through calibration. HDR10 and Dolby Vision skip the SDR luminance loop and use the measured native peak.';
  const method=source;
- pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?(pgAutomationValue('HdrBuilder','finetune')==='matrix'?'Five matrix readings and ':'Five matrix readings, then the fine tune, and ')+pgAutomationLutLabel()+' upload with the HDR tone map.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a '+pgAutomationLutLabel()+' TV LUT upload.');
+ pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?(pgAutomationValue('HdrBuilder','finetune')==='matrix'?'Five matrix readings and ':pgAutomationValue('HdrBuilder','finetune')==='thorough'?'Five matrix readings, then the thorough fine tune, and ':'Five matrix readings, then the fine tune, and ')+pgAutomationLutLabel()+' upload with the HDR tone map.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a '+pgAutomationLutLabel()+' TV LUT upload.');
+}
+// The calibration level sets Dark Detail, the shadow fix and the 3D LUT method,
+// the same as in the Full Auto Cal wizard. Only Advanced shows those settings.
+function pgAutomationCalLevelMode(signal){return signal==='hdr10'?'hdr10':signal==='dv'?'dv':'sdr';}
+function pgAutomationApplyCalLevel(signal){
+ const mode=pgAutomationCalLevelMode(signal),select=pgAutomationEl('CalLevel');
+ meterCalLevelFillSelect(select,mode,select.value);
+ const level=select.value,preset=level==='advanced'?null:METER_CAL_LEVELS[mode][level];
+ if(preset){
+  pgAutomationEl('DarkDetail').checked=preset.dark;pgAutomationEl('ShadowFix').checked=preset.shadow;pgAutomationEl('FineTune').checked=false;
+  if(mode==='hdr10')pgAutomationEl('HdrBuilder').value=preset.source;
+  else if(mode==='sdr')pgAutomationEl('Method').value=preset.source;
+ }
+ pgAutomationEl('CalLevelHint').textContent=preset?METER_CAL_LEVEL_HINTS[mode][level]:METER_CAL_LEVEL_HINTS.advanced;
+ return level;
+}
+// The level whose settings a saved job has. Any other mix is Advanced.
+function pgAutomationCalLevelOf(recipe){
+ const cal=recipe&&recipe.calibration;
+ if(!cal)return 'standard';
+ const mode=pgAutomationCalLevelMode(recipe.signal_format||'sdr');
+ const plain=(cal.profile_source||cal.method||'hybrid')==='matrix';
+ const source=mode==='dv'?'':mode==='sdr'&&!plain?'other':cal.fine_tune_after?(cal.fine_tune_thorough?'thorough':'finetune'):'matrix';
+ const found=Object.keys(METER_CAL_LEVELS[mode]).find(level=>{
+  const p=METER_CAL_LEVELS[mode][level];
+  return p.source===source&&p.dark===!!cal.dark_detail&&p.shadow===(mode==='hdr10'&&!!cal.shadow_fix);
+ });
+ return found||(mode==='dv'?'standard':'advanced');
 }
 // Before/after comparisons stay opt-in (each stage adds sweeps), so point
 // users at the stages when neither is ticked.
@@ -975,7 +1004,7 @@ function pgAutomationRecipeFromForm(){
  if(pgAutomation.settingsPlan?.panel_light&&!pgAutomation.settingsPlan.panel_light.writable)recipe.reference_manual_checks.push('Set '+pgAutomation.settingsPlan.panel_light.label+' manually to '+panelValue+' for '+recipe.picture_mode+' ('+signal+'). Automatic panel adjustment is unavailable.');
  recipe.reference_manual_settings=pgAutomationClone(pgAutomation.manualSettings||{});
  recipe.manual_checks=[...(recipe.manual_checks||[]).filter(text=>!previous.includes(text)),...recipe.reference_manual_checks];
- const choice=signal==='hdr10'?'matrix':pgAutomationValue('Method','finetune'),source=choice==='finetune'?'matrix':choice,method=source.startsWith('hybrid')?'hybrid':source;
+ const choice=signal==='hdr10'?'matrix':pgAutomationValue('Method','finetune'),source=choice==='finetune'||choice==='thorough'?'matrix':choice,method=source.startsWith('hybrid')?'hybrid':source;
  const size=source==='hybrid9'?9:source==='hybrid5'?5:source==='hybrid3'?3:Number(pgAutomationValue('LatticeSize',5));
  const oldCal=recipe.calibration||{};
  recipe.calibration=Object.assign({},recipe.calibration||{},{
@@ -984,8 +1013,11 @@ function pgAutomationRecipeFromForm(){
   lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:signal==='hdr10'&&pgAutomationChecked('ShadowFix')
  });
  if(signal==='hdr10')recipe.calibration.fine_tune_after=pgAutomationValue('HdrBuilder','finetune')!=='matrix';
- else if(signal==='sdr')recipe.calibration.fine_tune_after=choice==='finetune'||(choice!=='matrix'&&pgAutomationChecked('FineTune'));
+ else if(signal==='sdr')recipe.calibration.fine_tune_after=choice==='finetune'||choice==='thorough'||(choice!=='matrix'&&pgAutomationChecked('FineTune'));
  else delete recipe.calibration.fine_tune_after;
+ // Only stored when it is on, so older jobs do not read as edited.
+ if((signal==='hdr10'?pgAutomationValue('HdrBuilder','finetune'):signal==='sdr'?choice:'')==='thorough')recipe.calibration.fine_tune_thorough=true;
+ else delete recipe.calibration.fine_tune_thorough;
  // A deliberately changed profile must not retain a previous expanded cube.
  const oldSource=oldCal.profile_source||(oldCal.method==='hybrid'?'hybrid'+(oldCal.lattice_size||5):oldCal.method);
  if(oldSource!==source||Number(oldCal.lattice_size||5)!==size)delete recipe.calibration.lattice_patches;
@@ -1025,10 +1057,11 @@ function pgAutomationFillRecipe(recipe){
  set('Delta',cal.target_delta_e??recipe.target_delta_e??.5);set('Formula',cal.delta_e_formula||recipe.delta_e_formula||'deitp');
  set('WhiteX',cal.target_white?.x??recipe.target_white?.x??.3127);set('WhiteY',cal.target_white?.y??recipe.target_white?.y??.329);pgAutomationWhitePresetSync(recipe.target_white_source||null);
  const source=cal.profile_source||(cal.method==='hybrid'?'hybrid'+(cal.lattice_size||5):cal.method)||(recipe.calibration?'hybrid3':'finetune');
- set('Method',recipe.signal_format==='hdr10'?'matrix':source==='matrix'&&cal.fine_tune_after?'finetune':source);check('FineTune',cal.fine_tune_after);set('LatticeSize',cal.lattice_size||5);set('CubeSize',cal.solve_cube_size||17);
+ set('Method',recipe.signal_format==='hdr10'?'matrix':source==='matrix'&&cal.fine_tune_after?(cal.fine_tune_thorough?'thorough':'finetune'):source);check('FineTune',cal.fine_tune_after);set('LatticeSize',cal.lattice_size||5);set('CubeSize',cal.solve_cube_size||17);
  check('Residuals',cal.lattice_residuals??true);check('DarkDetail',cal.dark_detail);check('ShadowFix',cal.shadow_fix);
  // Jobs saved before the builder could be chosen used the matrix.
- set('HdrBuilder',cal.fine_tune_after||!recipe.calibration?'finetune':'matrix');
+ set('HdrBuilder',cal.fine_tune_thorough?'thorough':cal.fine_tune_after||!recipe.calibration?'finetune':'matrix');
+ set('CalLevel',pgAutomationCalLevelOf(recipe));
  set('PatchSize',recipe.patch_size??10);set('Delay',recipe.delay_ms??1000);set('Settle',recipe.settle_seconds??8);
  set('UseCase',recipe.display_use_case||'keep');set('ColorFormat',recipe.signal_format==='dv'?'0':recipe.color_format||'0');
  set('Range',recipe.signal_format==='dv'?'2':recipe.signal_range||'2');set('BitDepth',recipe.signal_format==='dv'?8:recipe.max_bpc||10);
@@ -1112,7 +1145,7 @@ function pgAutomationItemSummary(item,part){
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  const pills=[signal==='dv'?'Dolby Vision':signal.toUpperCase(),pgAutomationModeLabel(item.picture_mode,signal)];
  if(enabled('pre_readings'))pills.push('Before: '+(item.pre_series||PG_AUTOMATION_SERIES).length+' sweeps');
- if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?(cal.fine_tune_after?'matrix + fine tune':'matrix'):(cal.profile_source||cal.method||'hybrid')+(cal.fine_tune_after?' + fine tune':''))+' 3D LUT');
+ if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?'matrix':(cal.profile_source||cal.method||'hybrid'))+(cal.fine_tune_after?(cal.fine_tune_thorough?' + thorough fine tune':' + fine tune'):'')+' 3D LUT');
  if(enabled('calibration')&&enabled('apply_all'))pills.push('All inputs');
  if(item.panel_protection?.disable===true)pills.push('TPC/GSR off');
  if(enabled('post_readings'))pills.push('After: '+(item.post_series||PG_AUTOMATION_SERIES).length+' sweeps');
@@ -1171,7 +1204,7 @@ function pgAutomationJobSummary(item){
  const signal=item.signal_format||'sdr',cal=item.calibration||{},stages=item.stages||{},steps=[];
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  if(enabled('pre_readings'))steps.push('Before readings');
- if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile':signal==='hdr10'?'1D LUT + '+'Matrix 3D LUT'+(cal.fine_tune_after?' + Fine tune':''):'1D LUT + '+(cal.profile_source||cal.method||'Hybrid')+' 3D LUT');
+ if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?'Matrix':cal.profile_source||cal.method||'Hybrid')+' 3D LUT'+(cal.fine_tune_after?(cal.fine_tune_thorough?' + Thorough fine tune':' + Fine tune'):''));
  if(enabled('post_readings'))steps.push('After readings');
  return '<div class="auto-job-summary">'+pgAutomationEscape((signal==='dv'?'Dolby Vision':signal.toUpperCase())+' · '+pgAutomationModeLabel(item.picture_mode,signal))+'<br>'+pgAutomationEscape(steps.join(' → ')||'Settings only')+'</div>';
 }

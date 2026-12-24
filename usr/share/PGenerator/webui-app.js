@@ -22541,6 +22541,7 @@ const METER_BUILTIN_COLORCHECKER_SERIES=[
  {id:800124,name:'HCFR GCD Classic (24)',category:'color',mode:'any',kind:'verification',preset:'hcfr-gcd-24',builtin_verification:true,patches:[]},
  {id:800096,name:'ColorChecker SG (up to 96)',category:'color',mode:'any',kind:'verification',preset:'sg-96',builtin_verification:true,patches:[]},
  {id:800019,name:'SG Skin Tones (up to 19)',category:'color',mode:'any',kind:'verification',preset:'sg-skin-19',builtin_verification:true,patches:[]},
+ {id:800050,name:'HDR Content Colours (up to 50)',category:'color',mode:'any',kind:'verification',preset:'hdr-content-50',builtin_verification:true,patches:[]},
  {id:800137,name:'MacLeod-Boynton Hue Circle (37)',category:'color',mode:'any',kind:'verification',preset:'mb-hue-circle-37',builtin_verification:true,patches:[]},
  {id:800008,name:'MacLeod-Boynton Focal Colours (8)',category:'color',mode:'any',kind:'verification',preset:'mb-focal-8',builtin_verification:true,patches:[]},
  {id:800064,name:'MacLeod-Boynton OSA-UCS Map (64)',category:'color',mode:'any',kind:'verification',preset:'mb-osa-ucs-64',builtin_verification:true,patches:[]}
@@ -22655,6 +22656,51 @@ function meterBuildXriteSgColorSteps(names,seriesMode){
    target_x:solved.target_x,target_y:solved.target_y,target_Yn:targetYn,input_max:inputMax,
    series_mode:(seriesMode||'colorchecker-sg')+'-'+signalMode};
  }).filter(Boolean);
+}
+
+// Colours that fill HDR pictures, at the light level they have there: skin,
+// sky, water, plants and objects in shade, indoors and in sunlight, then light
+// sources. Name, x, y (for a D65 white) and cd/m2. All of them lie inside P3.
+// The brightest channel runs from about 20% to 65% PQ, so the series also shows
+// how a display handles dim and bright colours, not only one fixed level.
+const METER_HDR_CONTENT_COLOURS=[
+ ['Light Skin Shade',.390,.352,6],['Light Skin',.378,.349,38],['Light Skin Sunlit',.372,.350,125],
+ ['Medium Skin Shade',.412,.366,3.5],['Medium Skin',.400,.364,22],['Medium Skin Sunlit',.392,.366,80],
+ ['Dark Skin Shade',.425,.366,1.5],['Dark Skin',.412,.362,9],['Dark Skin Sunlit',.402,.363,35],
+ ['Lips',.445,.318,16],['Clear Sky',.243,.258,95],['Deep Sky',.222,.222,32],
+ ['Horizon Sky',.284,.303,210],['Dusk Sky',.252,.218,7],['Night Sky',.212,.190,1.6],
+ ['Sea',.224,.262,12],['Turquoise Water',.232,.335,58],['Snow in Shade',.288,.304,120],
+ ['Grass Sunlit',.348,.478,62],['Grass',.338,.452,18],['Leaf Shade',.325,.430,3],
+ ['Spring Leaf',.366,.515,95],['Pine',.305,.400,5],['Dry Grass',.402,.424,48],
+ ['Wood',.436,.392,15],['Leather',.452,.380,3],['Brick',.480,.350,11],
+ ['Sand',.366,.374,130],['Terracotta',.500,.372,28],['Denim',.246,.246,10],
+ ['Red Car',.622,.326,20],['Red Cloth Shade',.580,.322,3],['Rose',.440,.272,24],
+ ['Violet Flower',.268,.172,9],['Lemon',.438,.492,115],['Orange Fruit',.538,.404,48],
+ ['Teal Cloth',.226,.318,14],['Emerald',.248,.520,16],['Candle Light',.492,.418,60],
+ ['Tungsten Lamp',.446,.408,250],['Fire',.522,.422,180],['Embers',.632,.348,32],
+ ['Sunset',.500,.392,140],['Gold Glint',.424,.432,300],['Sun on Water',.336,.350,380],
+ ['Neon Magenta',.372,.176,42],['Neon Green',.286,.624,105],['Blue LED',.156,.082,11]
+];
+function meterBuildHdrContentSteps(){
+ const inputMax=meterPatchInputMax(),min=meterChromaPatchRangeMin(),span=meterChromaPatchRangeSpan();
+ const wp=meterTargetWhitePoint(),solveGamut=meterStimulusSolveGamut();
+ const seriesWhite=Math.max(1,Number(meterColorSeriesReferenceNits())||1);
+ const mode='hdr-content-'+String(meterActiveChartSignalMode()||'hdr10').toLowerCase();
+ const refNits=1000;
+ const steps=[['White',1],['Black',0]].map(([name,level])=>{
+  const code=Math.round(min+level*span);
+  return {ire:level*100,r:code,g:code,b:code,name:name,target_x:wp.x,target_y:wp.y,target_Yn:level,input_max:inputMax,series_mode:mode};
+ });
+ METER_HDR_CONTENT_COLOURS.forEach(([name,x,y,nits])=>{
+  const Y=nits/refNits,X=x/y*Y,Z=(1-x-y)/y*Y;
+  // A colour outside the selected target colourspace has no target there.
+  if(!meterColorCheckerReferenceFitsTargetGamut(X,Y,Z)) return;
+  const solved=meterSolveD65ReferenceLinear(X,Y,Z,solveGamut);
+  const codes=solved.rgb.map(v=>meterEncodeColorCheckerLinear(v,refNits));
+  steps.push({ire:Math.round((Math.max(...codes)-min)/span*100),r:codes[0],g:codes[1],b:codes[2],name:name,
+   target_x:solved.target_x,target_y:solved.target_y,target_Yn:solved.target_Yn*refNits/seriesWhite,input_max:inputMax,series_mode:mode});
+ });
+ return steps;
 }
 
 // A common MacLeod-Boynton experiment samples an equal-luminance hue circle
@@ -22945,6 +22991,7 @@ function meterBuildBuiltinColorCheckerSteps(series){
  if(preset==='hcfr-gcd-24') return meterBuildHcfrColorCheckerStepsJS(false);
  if(preset==='sg-96') return meterBuildXriteSgColorSteps(METER_COLORCHECKER_SG_NAMES,'colorchecker-sg-2014');
  if(preset==='sg-skin-19') return meterBuildXriteSgColorSteps(METER_COLORCHECKER_SG_SKIN_NAMES,'colorchecker-sg-skin-2014');
+ if(preset==='hdr-content-50') return meterBuildHdrContentSteps();
  if(preset==='mb-hue-circle-37') return meterBuildMbHueCircleSteps();
  if(preset==='mb-focal-8') return meterBuildMbFocalColourSteps();
  if(preset==='mb-osa-ucs-64') return meterBuildMbOsaUcsMapSteps();

@@ -4088,9 +4088,13 @@ sub post_check_steps {
 # --- Fine tune of a saved 3D LUT ------------------------------------
 # Colours measured through the LUT that is on the TV, brightest channel at a
 # fixed level so the reads stay clear of the panel's peak and its near-black.
+# The standard set covers the levels where most errors are. The thorough one
+# (fine_tune_thorough) also measures dim colours, and more of the hues between
+# the main ones: a panel does not behave the same at 25% as it does at 75%.
 sub fine_tune_steps {
  my ($config)=@_;
  my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
+ my $thorough=$config->{"fine_tune_thorough"} ? 1 : 0;
  my $range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||"1";
  my $max_bpc=$config->{"max_bpc"}||"";
  my $input_max=(!defined($max_bpc) || $max_bpc eq "" || int($max_bpc) >= 10) ? 1023 : 255;
@@ -4109,7 +4113,24 @@ sub fine_tune_steps {
   { nits=>$middle, name=>"", sat=>[50,75,100] })
   : ({ nits=>target_gamma_linear(0.75,$gamma,$context), name=>"", sat=>[25,50,75,100] },
    { nits=>target_gamma_linear(0.40,$gamma,$context), name=>" low", sat=>[100] });
- push @levels,{ nits=>0.56*$white_y, name=>" bright", sat=>[50,100] } if($hdr && 0.56*$white_y > 1.5*$middle);
+ # "between" lists the saturations of the hues between the main ones.
+ $levels[0]{"between"}=[$hdr ? 50 : 25];
+ my $bright=0.56*$white_y;
+ if($thorough && $hdr) {
+  # 25%, 38%, 50% and 75% PQ. Most sets cannot show 75%, so the last level
+  # stops a little above half of the white this one reaches.
+  @levels=({ nits=>pq_decode_normalized(0.25)*10000, name=>" dim", sat=>[50,100], between=>[50] },
+   { nits=>pq_decode_normalized(0.38)*10000, name=>" low", sat=>[50,100], golden=>1 },
+   { nits=>$middle, name=>"", sat=>[25,50,75,100], between=>[50], golden=>1 });
+  my $top=pq_decode_normalized(0.75)*10000;
+  $bright=$top if($bright > $top);
+ } elsif($thorough) {
+  @levels=map { { nits=>target_gamma_linear($_->[0]/100,$gamma,$context), name=>" ($_->[0]% level)", sat=>$_->[1], between=>$_->[1] } }
+   ([25,[33,67,100]],[50,[50,100]],[75,[33,67,100]]);
+ } elsif($hdr) {
+  $levels[$_]{"golden"}=1 foreach(0,1);
+ }
+ push @levels,{ nits=>$bright, name=>" bright", sat=>[50,100], ($thorough ? (between=>[50],golden=>1) : ()) } if($hdr && $bright > 1.5*$middle);
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
   my @pct=map {
@@ -4143,25 +4164,27 @@ sub fine_tune_steps {
    push @steps,$code_step->("$name $sat%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
    $steps[-1]{"level_index"}=$l;
    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
-   $steps[-1]{"pale"}=1 if($sat <= 50 && ($hdr ? $l < 2 : $l == 0));
+   $steps[-1]{"pale"}=1 if($sat <= 50 && $levels[$l]{"name"} ne " bright");
   }}
  }
  {
-  # The hues between the main ones, pale like most real pictures. Which
-  # saturation and level help most was measured for each signal.
+  # The hues between the main ones. In the standard set they are pale like most
+  # real pictures; which saturation and level help most was measured for each
+  # signal.
   my $half=0.5**($hdr ? 2.2 : 2.4);
-  my $sat=$hdr ? 50 : 25;
   foreach my $c (["Orange",1,$half,0],["Yellow green",$half,1,0],["Blue green",0,1,$half],["Azure",0,$half,1],["Violet",$half,0,1],["Rose",1,0,$half]) {
    my ($name,@on)=@{$c};
    my $xyz=matrix3_vector_multiply($primaries,\@on);
    my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-   my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*$sat/100,$wy+($xyz->[1]/$sum-$wy)*$sat/100);
-   my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
-   my ($top)=sort { $b <=> $a } @{$linear};
-   push @steps,$code_step->("$name $sat%".$levels[0]{"name"},"colour",[ map { my $v=$_/$top*$levels[0]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
-   $steps[-1]{"level_index"}=0;
-   $steps[-1]{"level_nits"}=$levels[0]{"nits"};
-   $steps[-1]{"pale"}=1;
+   for my $l (0..$#levels) { foreach my $sat (@{$levels[$l]{"between"}||[]}) {
+    my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*$sat/100,$wy+($xyz->[1]/$sum-$wy)*$sat/100);
+    my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
+    my ($top)=sort { $b <=> $a } @{$linear};
+    push @steps,$code_step->("$name $sat%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
+    $steps[-1]{"level_index"}=$l;
+    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
+    $steps[-1]{"pale"}=1 if($sat <= 50 && $levels[$l]{"name"} ne " bright");
+   }}
   }
  }
  if($hdr) {
@@ -4172,7 +4195,7 @@ sub fine_tune_steps {
   my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*0.85,$wy+($xyz->[1]/$sum-$wy)*0.85);
   my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
   my ($top)=sort { $b <=> $a } @{$linear};
-  for my $l (0,1) {
+  for my $l (grep { $levels[$_]{"golden"} } (0..$#levels)) {
    push @steps,$code_step->("Golden yellow 85%".$levels[$l]{"name"},"colour",[ map { my $v=$_/$top*$levels[$l]{"nits"}; $v < 0 ? 0 : $v } @{$linear} ]);
    $steps[-1]{"level_index"}=$l;
    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
@@ -4335,7 +4358,7 @@ sub fine_tune_correct {
    payload=>PGLutFineTune::apply_hdr_correction($lut->{"payload"},$n,"r_fastest",@fixed),
    cube=>PGLutFineTune::apply_hdr_correction($lut->{"cube"},$lut->{"cube_size"},"r_slowest",@fixed) };
  }
- my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain,$measured->{"white"}) or return undef;
+ my $corr=PGLutFineTune::sdr_correction($measured->{"rows"},$gain,$measured->{"white"},$config->{"fine_tune_thorough"} ? 1 : undef) or return undef;
  my $m=rgb_to_xyz_matrix_for_gamut($config->{"target_gamut"});
  my $gamma=$config->{"target_gamma"}||"bt1886";
  my $context=autocal3d_target_context_for($gamma,"sdr");
@@ -4627,6 +4650,7 @@ sub fine_tune_note_export {
  my $meta=decode_json_safe(read_file($path),{});
  return if(ref($meta) ne "HASH" || !keys(%{$meta}));
  $meta->{"fine_tuned_from"}=$config->{"fine_tune_source"}||"";
+ $meta->{"fine_tune_thorough"}=json_true() if($config->{"fine_tune_thorough"});
  $meta->{"fine_tune_before"}=sprintf("%.3f",$before->{"mean"})+0;
  $meta->{"fine_tune_after"}=sprintf("%.3f",$after->{"mean"})+0;
  write_file($path,$json->encode($meta),0);
@@ -7029,6 +7053,7 @@ my $state={
  steps => ($retry_upload_only && ref($prior_state->{"steps"}) eq "ARRAY" ? $prior_state->{"steps"} : \@steps),
  signal_mode => $config->{"signal_mode"},
  fine_tune_after => json_bool($config->{"fine_tune_after"}),
+ fine_tune_thorough => json_bool($config->{"fine_tune_thorough"}),
  target_gamut => $config->{"target_gamut"},
  target_gamma => $config->{"target_gamma"},
  calibration_target_context => {%{$run_target_context}},

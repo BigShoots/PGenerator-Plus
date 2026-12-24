@@ -152,8 +152,11 @@ sub _needed_change {
 }
 
 # rows: {signal=>[0..1], drive=>[linear], measured=>XYZ, target=>XYZ}
+# $level_weight says how much a difference in brightness counts as distance.
+# It is higher when every hue was measured at several levels, because then a dim
+# colour has dim neighbours of its own to follow.
 sub sdr_correction {
- my ($rows,$gain,$white)=@_;
+ my ($rows,$gain,$white,$level_weight)=@_;
  my $p=fit_drive_matrix($rows) or return undef;
  my $inv=matrix3_inverse($p) or return undef;
  my @points;
@@ -167,7 +170,7 @@ sub sdr_correction {
    per_y=>[ map { $gain*($row->{weight}//1)*$_/$y } @{$need} ] };
  }
  return undef if(@points < 6);
- return {points=>\@points};
+ return {points=>\@points,level_weight=>$level_weight||0.3};
 }
 
 # Change in linear drive for a signal triplet whose target luminance is $y.
@@ -183,7 +186,7 @@ sub _sdr_delta {
  my $sw=1/($dn*$dn+1e-8);
  my @acc=(0,0,0);
  foreach my $p (@{$corr->{points}}) {
-  my $q=0.3*($p->{level}-$peak)**2;
+  my $q=$corr->{level_weight}*($p->{level}-$peak)**2;
   $q+=($p->{chroma}[$_]-$c[$_])**2 for(0..2);
   my $w=1/($q*$q+1e-8);
   $sw+=$w;
@@ -270,8 +273,9 @@ sub _between_hue { my ($primary,$secondary)=@_; return (($secondary-$primary) % 
 # rows: {level=>0.., peak=>brightest container channel in cd/m2, light=>[3],
 #        drive=>[linear], measured=>XYZ, target=>XYZ}
 # The main hues are measured at every level. An in-between hue is measured at
-# one level; how far it is from the average of its two neighbours there is
-# used at every level. A row marked "accent" is a single colour between those
+# one level or more; how far it is from the average of its two neighbours there
+# is interpolated between those levels and held beyond them. A row marked
+# "accent" is a single colour between those
 # (golden yellow), whose own difference from all of that is added around it.
 sub hdr_correction {
  my ($rows,$to_target,$gain,$white)=@_;
@@ -288,7 +292,7 @@ sub hdr_correction {
   my $point=[_hdr_saturation_scale($sat),map { $weight*$_/$y } @{$need}];
   my $signal=$between > 0 ? $between**(1/2.2) : 0;
   if($row->{accent}) { push @accent,{primary=>$primary,secondary=>$secondary,at=>$signal,log=>log($row->{peak}),point=>$point}; next; }
-  if($signal > 0.25 && $signal < 0.75) { $between[_between_hue($primary,$secondary)]={level=>$level,point=>$point}; next; }
+  if($signal > 0.25 && $signal < 0.75) { push @{$between[_between_hue($primary,$secondary)]},{level=>$level,point=>$point}; next; }
   push @{$level->{hues}[$between < 0.5 ? $primary : $secondary]},$point;
  }
  @levels=sort { $a->{log} <=> $b->{log} } grep { $_ } @levels;
@@ -305,11 +309,15 @@ sub hdr_correction {
   }
  }
  foreach my $h (0..5) {
-  my $b=$between[$h] or next;
-  my ($sat,@change)=@{$b->{point}};
-  my @a=_hue_change($b->{level}{hues}[$h],$sat);
-  my @c=_hue_change($b->{level}{hues}[($h+1) % 6],$sat);
-  $between[$h]={sat=>$sat,change=>[ map { $change[$_]-($a[$_]+$c[$_])/2 } (0..2) ]};
+  next if(!$between[$h]);
+  my @own;
+  foreach my $b (sort { $a->{level}{log} <=> $b->{level}{log} } @{$between[$h]}) {
+   my ($sat,@change)=@{$b->{point}};
+   my @p=_hue_change($b->{level}{hues}[$h],$sat);
+   my @s=_hue_change($b->{level}{hues}[($h+1) % 6],$sat);
+   push @own,{log=>$b->{level}{log},sat=>$sat,change=>[ map { $change[$_]-($p[$_]+$s[$_])/2 } (0..2) ]};
+  }
+  $between[$h]=\@own;
  }
  my $corr={levels=>\@levels,to_target=>$to_target,between=>\@between};
  my @own;
@@ -320,6 +328,15 @@ sub hdr_correction {
  }
  $corr->{accent}=\@own if(@own);
  return $corr;
+}
+
+# The one or two entries, sorted by level, around a level and their shares.
+sub _level_parts {
+ my ($list,$log)=@_;
+ my $k=0; $k++ while($k < $#{$list} && $log > $list->[$k+1]{log});
+ return [$list->[$k],1] if($k == $#{$list});
+ my $f=_clamp(($log-$list->[$k]{log})/($list->[$k+1]{log}-$list->[$k]{log}),0,1);
+ return ([$list->[$k],1-$f],[$list->[$k+1],$f]);
 }
 
 # Change per unit of target luminance for a colour: its place between two
@@ -341,8 +358,11 @@ sub _colour_change {
  my $own=$corr->{between} ? $corr->{between}[_between_hue($primary,$secondary)] : undef;
  if($own) {
   # Full effect at the in-between hue, none at the main hues beside it.
-  my $w=($between < 0.5 ? 2*$between : 2*(1-$between))*($sat < $own->{sat} ? $sat/$own->{sat} : 1);
-  $change[$_]+=$w*$own->{change}[$_] for(0..2);
+  my $w=$between < 0.5 ? 2*$between : 2*(1-$between);
+  foreach my $part (_level_parts($own,$log)) {
+   my ($entry,$share)=@{$part};
+   $change[$_]+=$w*$share*($sat < $entry->{sat} ? $sat/$entry->{sat} : 1)*$entry->{change}[$_] for(0..2);
+  }
  }
  my @near=grep { $_->{primary} == $primary && $_->{secondary} == $secondary } @{$corr->{accent}||[]};
  if(@near && $between > 0.5 && $between < 1) {
@@ -351,10 +371,9 @@ sub _colour_change {
   my $a=$near[0];
   my $w=$between < $a->{at} ? ($between-0.5)/($a->{at}-0.5) : (1-$between)/(1-$a->{at});
   $w*=_clamp(($sat/$a->{sat}-0.35)/0.65,0,1);
-  my $k=0; $k++ while($k < $#near && $log > $near[$k+1]{log});
-  my $m=$k < $#near ? $k+1 : $k;
-  my $f=$m > $k ? _clamp(($log-$near[$k]{log})/($near[$m]{log}-$near[$k]{log}),0,1) : 0;
-  $change[$_]+=$w*((1-$f)*$near[$k]{change}[$_]+$f*$near[$m]{change}[$_]) for(0..2);
+  foreach my $part (_level_parts(\@near,$log)) {
+   $change[$_]+=$w*$part->[1]*$part->[0]{change}[$_] for(0..2);
+  }
  }
  return @change;
 }

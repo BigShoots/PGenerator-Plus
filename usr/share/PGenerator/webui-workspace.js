@@ -2995,13 +2995,13 @@ function meterDefaultTargetsForColorSeries(type,points){
 
 const METER_HCFR_FIXED_CODES_KEY='pgen.meter.hcfrFixedGcdCodes';
 const METER_COLORCHECKER_SERIES_KEY='pgen.meter.colorCheckerSeries';
-const METER_COLORCHECKER_SERIES_IDS=[30,800024,29,800124,800096,800019,800137,800008,800064];
+const METER_COLORCHECKER_SERIES_IDS=[30,800024,29,800124,800096,800019,800050,800137,800008,800064];
 // Everything the Series select can show. Deliberately separate from
 // METER_COLORCHECKER_SERIES_IDS: that list feeds
 // meterColorCheckerSeriesStoredValue(), which the HCFR CHC export uses to pick a
 // COLOUR series, so a saturation id in it would make the export write a
 // saturation sweep as its ColorChecker.
-const METER_SERIES_SELECT_IDS=[30,800024,29,800124,800096,800019,24,25,800137,800008,800064];
+const METER_SERIES_SELECT_IDS=[30,800024,29,800124,800096,800019,800050,24,25,800137,800008,800064];
 function meterHcfrFixedCodesAvailable(){
  // The stored definitions remain exact in SDR. HDR10 and HLG follow HCFR's
  // source-light conversion; Dolby Vision uses PGenerator's documented fallback.
@@ -3024,10 +3024,11 @@ function meterSyncHcfrFixedCodesUi(){
 function meterColorCheckerSeriesStoredValue(){
  let id=30;
  try{id=Math.round(Number(localStorage.getItem(METER_COLORCHECKER_SERIES_KEY)||30));}catch(e){}
+ if(meterColorCheckerSeriesIsPqOnly(id)&&!meterHdrContentSeriesAvailable()) id=30;
  return METER_COLORCHECKER_SERIES_IDS.includes(id)?id:30;
 }
 function meterColorCheckerSeriesUsesFullDeltaE(id){
- return [29,800124,800096,800019,800137,800008,800064].includes(Math.round(Number(id)));
+ return [29,800124,800096,800019,800050,800137,800008,800064].includes(Math.round(Number(id)));
 }
 // Compatibility for saved pages and local regression harnesses that still
 // call the former gate. No built-in verification series is SDR-only now.
@@ -3040,6 +3041,14 @@ function meterMbChartActive(){
 }
 function meterColorCheckerSeriesIsMbOnly(id){
  return [800008,800064].includes(Math.round(Number(id)));
+}
+// The HDR content series has absolute light levels, so it needs a PQ signal.
+function meterColorCheckerSeriesIsPqOnly(id){
+ return Math.round(Number(id))===800050;
+}
+function meterHdrContentSeriesAvailable(){
+ const mode=String((typeof meterChartSignalMode==='function'?meterChartSignalMode():'sdr')||'sdr').toLowerCase();
+ return mode==='hdr10'||(mode==='dv'&&typeof meterDvMapModeValue==='function'&&meterDvMapModeValue()==='1');
 }
 function meterHueCircleSeriesActive(type,points){
  const t=type!=null?String(type):String(meterActiveSeriesType||'');
@@ -3088,10 +3097,11 @@ function meterSyncColorCheckerSeriesUi(activePoints){
  if(!select) return;
  const mb=meterMbChartActive();
  const opponent=typeof meterCieIsOpponentMode==='function'&&meterCieIsOpponentMode();
+ const content=typeof meterHdrContentSeriesAvailable==='function'&&meterHdrContentSeriesAvailable();
  Array.from(select.options||[]).forEach(option=>{
   option.disabled=opponent
    ?option.value!=='800137'
-   :(option.dataset.customActive==='1')||(option.dataset.mbOnly==='1'&&!mb);
+   :(option.dataset.customActive==='1')||(option.dataset.mbOnly==='1'&&!mb)||(option.dataset.pqOnly==='1'&&!content);
  });
  const activeId=Math.round(Number(activePoints));
  const selectable=(typeof METER_SERIES_SELECT_IDS!=='undefined')?METER_SERIES_SELECT_IDS:METER_COLORCHECKER_SERIES_IDS;
@@ -3140,6 +3150,7 @@ function meterSelectBuiltinColorChecker(selected){
  if(!explicit&&meterSelectImportedHcfrGroup('colorChecker')) return true;
  let points=explicit?Math.round(Number(selected)):meterColorCheckerSeriesStoredValue();
  if(!METER_COLORCHECKER_SERIES_IDS.includes(points)) points=30;
+ if(meterColorCheckerSeriesIsPqOnly(points)&&!meterHdrContentSeriesAvailable()) points=30;
  const finishSelection=accepted=>{
   // A running-series switch is provisional until the operator chooses
   // Switch. Do not persist the proposed dropdown value (or its analysis
@@ -3230,6 +3241,8 @@ async function meterSelectSeries(type,points,opts){
   const importedPoints=count<=2?2:(count<=11?11:(count>=101?100:21));
   if(imported&&Number(points)===importedPoints&&meterSelectImportedHcfrGroup('grayscale')) return;
  }
+ // Its light levels only exist in PQ, so another signal gets the Classic series.
+ if(type==='colors'&&meterColorCheckerSeriesIsPqOnly(points)&&!meterHdrContentSeriesAvailable()) points=30;
  if(type==='greyscale' && Number(points)===30 && !meterHdrGreyscaleSeriesAvailable()){
   toast('Greyscale HDR 30pt is unavailable',true);
   meterRestoreActiveSeriesControls();
@@ -7226,7 +7239,7 @@ function meterFullAutoCalPromptDefaults(){
 	  ? ['Optional before report of the current HDR state.',
 	     'Reset clears the LG greyscale DDC state and the 3D LUT baseline.',
 	     'HDR greyscale AutoCal.',
-	     'HDR10 3D LUT AutoCal with the builder chosen below, uploaded to the TV.',
+	     'HDR10 3D LUT AutoCal, uploaded to the TV.',
 	     'Optional cleanup, after the 3D LUT.']
 	  : ['Optional before report of the current state.',
 	     'Reset clears the LG greyscale DDC state and the 3D LUT baseline.',
@@ -7280,6 +7293,7 @@ function meterFullAutoCalDefaultConfig(){
   profileSource:'finetune',
   latticeSeriesId:null,
   fineTuneAfter:true,
+  fineTuneThorough:false,
   upload:true,
   targetDelta:null,
   targetY:null,
@@ -8277,7 +8291,108 @@ function meterFullAutoCalCaptureProfilingChoice(){
   (resolved&&resolved.series&&resolved.series.id!=null)?resolved.series.id:(latSel&&latSel.value)
  );
  const tuneBox=document.getElementById('meterFullAutoCalFineTune');
- return {method:method,profileSource:src,latticeSeriesId:latticeSeriesId,fineTuneAfter:meterLg3dFineTuneAfter(src,!!(tuneBox&&tuneBox.checked))};
+ return {method:method,profileSource:src,latticeSeriesId:latticeSeriesId,fineTuneAfter:meterLg3dFineTuneAfter(src,!!(tuneBox&&tuneBox.checked)),fineTuneThorough:src==='thorough'};
+}
+
+// Calibration level: one choice that sets Dark Detail, the Tone Mapping Shadow
+// Fix and how the 3D LUT is built. "advanced" shows those settings instead.
+// Dolby Vision has no 3D LUT, so only Dark Detail separates its levels.
+const METER_CAL_LEVELS={
+ sdr:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:false},thorough:{source:'thorough',dark:true,shadow:false}},
+ hdr10:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'matrix',dark:false,shadow:true},thorough:{source:'thorough',dark:true,shadow:true}},
+ dv:{standard:{source:'',dark:false,shadow:false},thorough:{source:'',dark:true,shadow:false}}
+};
+const METER_CAL_LEVEL_HINTS={
+ sdr:{
+  fast:'Greyscale, then a matrix 3D LUT from 5 patches. The shortest run.',
+  standard:'Greyscale, then a matrix 3D LUT that is fine tuned with 36 colours measured on the TV. About 5 minutes longer than Fast.',
+  thorough:'Greyscale with Dark Detail, then a 3D LUT fine tuned with 96 colours at 25%, 50% and 75% stimulus. About 30 minutes longer than Standard.'},
+ hdr10:{
+  fast:'Greyscale, then a matrix 3D LUT from 5 patches. The shortest run.',
+  standard:'The same as Fast plus the Tone Mapping Shadow Fix, which corrects the brightness error the TV\u2019s tone mapping adds. About 5 minutes longer.',
+  thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 81 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
+ dv:{
+  standard:'Greyscale and the Dolby Vision profile.',
+  thorough:'The same as Standard with Dark Detail. About 20 minutes longer.'},
+ advanced:'Choose each setting yourself.'
+};
+const METER_CAL_LEVEL_KEY='meterAutoCalLevel';
+const METER_CAL_ADVANCED_KEY='meterAutoCalAdvancedPasses';
+function meterCalLevelMode(){
+ const live=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase();
+ if(live==='dv') return 'dv';
+ return meterLg3dHdrMatrixOnly()?'hdr10':'sdr';
+}
+// A level the mode does not have (Fast or Advanced in Dolby Vision) becomes Standard.
+function meterCalLevelNormalize(level,mode){
+ const v=String(level||'').toLowerCase();
+ if(v==='advanced'&&mode!=='dv') return v;
+ return METER_CAL_LEVELS[mode]&&METER_CAL_LEVELS[mode][v]?v:'standard';
+}
+function meterCalLevelPref(mode){
+ let v='';
+ try{ v=localStorage.getItem(METER_CAL_LEVEL_KEY)||''; }catch(e){}
+ return meterCalLevelNormalize(v,mode);
+}
+function meterCalLevelSave(level){
+ try{ localStorage.setItem(METER_CAL_LEVEL_KEY,level); }catch(e){}
+}
+function meterCalLevelFillSelect(select,mode,level){
+ if(!select) return;
+ Array.from(select.options||[]).forEach(opt=>{
+  const show=opt.value==='advanced'?mode!=='dv':!!METER_CAL_LEVELS[mode][opt.value];
+  opt.hidden=!show;opt.disabled=!show;
+ });
+ select.value=meterCalLevelNormalize(level,mode);
+}
+function meterCalAdvancedPasses(){
+ try{ const v=JSON.parse(localStorage.getItem(METER_CAL_ADVANCED_KEY)||'null'); if(v&&typeof v==='object') return v; }catch(e){}
+ return {};
+}
+// The wizard's own settings stay the single source for the run. A level only
+// sets them, and Advanced puts the last hand-picked ones back and shows them.
+function meterFullAutoCalLevelChanged(){
+ const opts=meterFullAutoCalConfirmOptions||{};
+ const select=document.getElementById('meterFullAutoCalLevel');
+ if(!select||!opts.showLevelChoice) return;
+ const mode=meterCalLevelMode();
+ const level=meterCalLevelNormalize(select.value,mode);
+ const preset=level==='advanced'?null:METER_CAL_LEVELS[mode][level];
+ const el=id=>document.getElementById(id);
+ const dark=el('meterFullAutoCalDarkDetailEnabled'),shadow=el('meterFullAutoCalShadowFixEnabled');
+ const builder=el('meterFullAutoCalHdrBuilder'),method=el('meterFullAutoCalProfilingMethod'),tune=el('meterFullAutoCalFineTune');
+ if(preset){
+  if(dark) dark.checked=preset.dark;
+  if(shadow) shadow.checked=preset.shadow;
+  if(builder&&mode==='hdr10') builder.value=preset.source;
+  if(method&&mode==='sdr') method.value=preset.source;
+  if(tune) tune.checked=false;
+ }else{
+  const passes=meterCalAdvancedPasses();
+  if(dark) dark.checked=passes.dark===true;
+  if(shadow) shadow.checked=passes.shadow===true;
+  if(builder&&mode==='hdr10') builder.value=meterHdrLutBuilderPref();
+  if(mode==='sdr') meterFullAutoCalRestoreProfiling();
+ }
+ if(mode==='sdr') try{ meterFullAutoCalProfilingMethodChanged(); }catch(e){}
+ const rows={meterFullAutoCalDarkDetailRow:opts.showDarkDetailChoice,meterFullAutoCalShadowFixRow:opts.showShadowFixChoice,
+  meterFullAutoCalHdrBuilderRow:opts.showHdrBuilderChoice,meterFullAutoCalProfilingRow:opts.showProfilingChoice};
+ Object.keys(rows).forEach(id=>{ const row=el(id); if(row) row.style.display=(rows[id]&&!preset)?'':'none'; });
+ const hint=el('meterFullAutoCalLevelHint');
+ if(hint) hint.textContent=preset?METER_CAL_LEVEL_HINTS[mode][level]:METER_CAL_LEVEL_HINTS.advanced;
+}
+// Last hand-picked SDR profiling. Default Matrix + Fine tune.
+function meterFullAutoCalRestoreProfiling(){
+ const methodSel=document.getElementById('meterFullAutoCalProfilingMethod');
+ let pref='finetune',tune=false;
+ try{
+  const sticky=JSON.parse(localStorage.getItem('meterFullAutoCalLastProfiling')||'null');
+  tune=!!(sticky&&sticky.fineTuneAfter);
+  if(sticky&&sticky.profileSource) pref=String(sticky.profileSource);
+ }catch(e){}
+ if(methodSel) methodSel.value=Array.from(methodSel.options||[]).some(o=>String(o.value)===pref)?pref:'finetune';
+ const tuneBox=document.getElementById('meterFullAutoCalFineTune');
+ if(tuneBox) tuneBox.checked=tune;
 }
 
 // Wizard "3D LUT profiling" choice: matrix / skeleton / hybrid / lattice.
@@ -8486,6 +8601,12 @@ function meterFullAutoCalResolveConfirm(accepted){
   const needObj=!!(opts.showPostCalTouchupChoice||opts.showProfilingChoice||opts.showShadowFixChoice||opts.showDarkDetailChoice||opts.showDvPatchRangeChoice||opts.showPictureModeChoice);
   if(needObj){
    result={accepted:true};
+   const levelSel=opts.showLevelChoice?document.getElementById('meterFullAutoCalLevel'):null;
+   const byHand=!levelSel||levelSel.value==='advanced';
+   if(levelSel) meterCalLevelSave(levelSel.value);
+   if(levelSel&&byHand){
+    try{ localStorage.setItem(METER_CAL_ADVANCED_KEY,JSON.stringify({dark:meterFullAutoCalDarkDetailChoiceValue(),shadow:opts.showShadowFixChoice?meterFullAutoCalShadowFixChoiceValue():meterCalAdvancedPasses().shadow===true})); }catch(e){}
+   }
    if(opts.showPictureModeChoice){
     result.pictureMode=(document.getElementById('meterFullAutoCalPictureMode')||{}).value||'';
     result.pictureModeReportable=meterFullAutoCalPictureModeReportable();
@@ -8494,7 +8615,7 @@ function meterFullAutoCalResolveConfirm(accepted){
     result.postCommitPolishEnabled=meterFullAutoCalPostCommitPolishChoiceValue();
    }
    if(opts.showShadowFixChoice) result.shadowFixEnabled=meterFullAutoCalShadowFixChoiceValue();
-   if(opts.showHdrBuilderChoice) result.hdrLutBuilder=meterHdrLutBuilderSave((document.getElementById('meterFullAutoCalHdrBuilder')||{}).value);
+   if(opts.showHdrBuilderChoice) result.hdrLutBuilder=(byHand?meterHdrLutBuilderSave:meterHdrLutBuilderValue)((document.getElementById('meterFullAutoCalHdrBuilder')||{}).value);
    if(opts.showDarkDetailChoice) result.darkDetailEnabled=meterFullAutoCalDarkDetailChoiceValue();
    if(opts.showDvPatchRangeChoice){
     const dvRangeSel=document.getElementById('meterFullAutoCalDvPatchRange');
@@ -8507,9 +8628,10 @@ function meterFullAutoCalResolveConfirm(accepted){
     result.profileSource=choice.profileSource;
     result.latticeSeriesId=choice.latticeSeriesId;
     result.fineTuneAfter=choice.fineTuneAfter;
+    result.fineTuneThorough=choice.fineTuneThorough;
     try{
-     // Sticky last pick for next open (do not force matrix on open).
-     localStorage.setItem('meterFullAutoCalLastProfiling',JSON.stringify(choice));
+     // Sticky last hand-picked choice, for the next time Advanced is opened.
+     if(byHand) localStorage.setItem('meterFullAutoCalLastProfiling',JSON.stringify(choice));
      console.info('Full AutoCal profiling choice',choice);
     }catch(e){}
    }
@@ -8520,7 +8642,7 @@ function meterFullAutoCalResolveConfirm(accepted){
  const overlay=document.getElementById('meterAutoCalOverlay');
  if(overlay) overlay.setAttribute('aria-hidden','true');
  document.body.classList.remove('meter-autocal-active');
- ['meterFullAutoCalConfirmBox','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalHdrBuilderRow','meterFullAutoCalDvPatchRangeRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
+ ['meterFullAutoCalConfirmBox','meterFullAutoCalLevelRow','meterFullAutoCalTouchupChoiceRow','meterFullAutoCalShadowFixRow','meterFullAutoCalProfilingRow','meterFullAutoCalHdrBuilderRow','meterFullAutoCalDvPatchRangeRow','meterFullAutoCalPictureModeBlock','meterFullAutoCalCancelBtn','meterFullAutoCalSkipBtn','meterFullAutoCalContinueBtn'].forEach(id=>{
   const el=document.getElementById(id);
   if(el) el.style.display='none';
  });
@@ -8599,23 +8721,7 @@ function meterFullAutoCalConfirmDialog(options){
 	  // into a narrow right-hand strip with dead space beside the label.
 	  profilingRow.style.display=opts.showProfilingChoice?'':'none';
 	  if(opts.showProfilingChoice){
-	   const methodSel=document.getElementById('meterFullAutoCalProfilingMethod');
-	   // Default Matrix + Fine tune (HTML selected). Prefer last sticky pick /
-	   // current config, so a manual choice such as Hybrid 5³ is kept.
-	   let pref='finetune';
-	   let tune=false;
-	   try{
-	    const sticky=JSON.parse(localStorage.getItem('meterFullAutoCalLastProfiling')||'null');
-	    tune=!!(sticky&&sticky.fineTuneAfter);
-	    if(sticky&&sticky.profileSource) pref=String(sticky.profileSource);
-	    else if(meterFullAutoCalConfig&&meterFullAutoCalConfig.profileSource) pref=String(meterFullAutoCalConfig.profileSource);
-	   }catch(e){}
-	   if(methodSel){
-	    const has=Array.from(methodSel.options||[]).some(o=>String(o.value)===pref);
-	    methodSel.value=has?pref:'finetune';
-	   }
-	   const tuneBox=document.getElementById('meterFullAutoCalFineTune');
-	   if(tuneBox) tuneBox.checked=tune;
+	   meterFullAutoCalRestoreProfiling();
 	   try{ meterFullAutoCalProfilingMethodChanged(); }catch(e){}
 	  }
 	 }
@@ -8640,6 +8746,15 @@ function meterFullAutoCalConfirmDialog(options){
 	  darkDetailRow.style.display=opts.showDarkDetailChoice?'':'none';
 	  if(darkDetailChoice&&opts.showDarkDetailChoice) darkDetailChoice.checked=opts.darkDetailDefault===true;
 	 }
+	 // The level comes last: it sets the choices above and hides them, unless it
+	 // is Advanced.
+	 const levelRow=document.getElementById('meterFullAutoCalLevelRow');
+	 if(levelRow) levelRow.style.display=opts.showLevelChoice?'':'none';
+	 if(opts.showLevelChoice){
+	  const mode=meterCalLevelMode();
+	  meterCalLevelFillSelect(document.getElementById('meterFullAutoCalLevel'),mode,meterCalLevelPref(mode));
+	  meterFullAutoCalLevelChanged();
+	 }
 	 // Dolby Vision calibration patch range (issue #87): mirrors the
 	 // Calibration page setting and shows what Auto resolves to for this TV.
 	 const dvPatchRangeRow=document.getElementById('meterFullAutoCalDvPatchRangeRow');
@@ -8657,7 +8772,7 @@ function meterFullAutoCalConfirmDialog(options){
 	 {
 	  const optionsBlock=document.getElementById('meterFullAutoCalOptionsBlock');
 	  if(optionsBlock){
-	   const anyOption=[touchupChoiceRow,profilingRow,shadowFixRow,darkDetailRow,dvPatchRangeRow]
+	   const anyOption=[levelRow,touchupChoiceRow,profilingRow,shadowFixRow,darkDetailRow,dvPatchRangeRow]
 	    .some(row=>row&&row.style.display!=='none');
 	   optionsBlock.style.display=anyOption?'':'none';
 	  }
@@ -9229,7 +9344,7 @@ async function meterStartFullAutoCal(){
  // Display type / meter profile first: the pre-cal report readings below
  // are taken with it.
  if(!(await meterAutoCalAskDisplayTypeFirst())) return;
-	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showShadowFixChoice:hdrMatrixOnly,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showDvPatchRangeChoice:dvSignal,showProfilingChoice:!hdrMatrixOnly&&!dvSignal,showHdrBuilderChoice:hdrMatrixOnly&&!dvSignal});
+	 const accepted=await meterFullAutoCalConfirmDialog({showPictureModeChoice:true,showPostCalTouchupChoice:true,showLevelChoice:true,showShadowFixChoice:hdrMatrixOnly&&!dvSignal,shadowFixDefault:false,showDarkDetailChoice:true,darkDetailDefault:false,showDvPatchRangeChoice:dvSignal,showProfilingChoice:!hdrMatrixOnly&&!dvSignal,showHdrBuilderChoice:hdrMatrixOnly&&!dvSignal});
 	 if(!accepted) return;
 	 meterFullAutoCalTargetPictureMode=(accepted&&typeof accepted==='object'&&accepted.pictureMode)?String(accepted.pictureMode):'';
 	 meterAutoCalClearApplyAllStatus();
@@ -9251,7 +9366,8 @@ async function meterStartFullAutoCal(){
 		  ?String(accepted.profileSource)
 		  :((profilingMethod==='matrix')?'matrix':(profilingMethod==='skeleton')?'skeleton':'hybrid3');
 		 const fineTuneAfter=!hdrMatrixOnly&&!!(accepted&&typeof accepted==='object'&&accepted.fineTuneAfter);
-		 const hdrLutBuilder=hdrMatrixOnly?((accepted&&accepted.hdrLutBuilder)==='matrix'?'matrix':'finetune'):undefined;
+		 const fineTuneThorough=fineTuneAfter&&accepted.fineTuneThorough===true;
+		 const hdrLutBuilder=hdrMatrixOnly?meterHdrLutBuilderValue(accepted&&accepted.hdrLutBuilder):undefined;
 		 if(hdrMatrixOnly){
 		  profilingMethod='matrix';
 		  profilingSource='matrix';
@@ -9321,7 +9437,8 @@ async function meterStartFullAutoCal(){
 		  profileSource:profilingSource,
 		  latticeSeriesId:profilingLatticeSeriesId,
 		  hdrLutBuilder:hdrLutBuilder,
-		  fineTuneAfter:fineTuneAfter
+		  fineTuneAfter:fineTuneAfter,
+		  fineTuneThorough:fineTuneThorough
 		 };
  try{ console.info('Full AutoCal config 3D profiling',{method:profilingMethod,profileSource:profilingSource,latticeSeriesId:profilingLatticeSeriesId}); }catch(e){}
  // Rebuild the greyscale ladder now that meterFullAutoCalConfig exists.
@@ -9416,6 +9533,7 @@ async function meterFullAutoCalStart3d(firstStatus){
   fullWorkflow:true,
   hdrLutBuilder:cfg3d.hdrLutBuilder,
   fineTuneAfter:!!cfg3d.fineTuneAfter,
+  fineTuneThorough:!!cfg3d.fineTuneThorough,
   skipConfirm:true,
   method:startMethod,
   latticeSeriesId:startSeriesId!=null?startSeriesId:undefined,
@@ -11523,7 +11641,10 @@ function meterRunLutParts(status,workflow){
  const step=meterRunLutStep(s);
  const parts=[{key:'3d-lut',reads:15+Math.max(0,(Number(s.profile_total)||0)-5)}];
  if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:32});
- if(step==='fine-tune'||s.fine_tune_after||(workflow==='full'&&(hdr?cfg.hdrLutBuilder==='finetune':!!cfg.fineTuneAfter))) parts.push({key:'fine-tune',reads:hdr?104:74});
+ if(step==='fine-tune'||s.fine_tune_after||(workflow==='full'&&(hdr?/^(?:finetune|thorough)$/.test(cfg.hdrLutBuilder||''):!!cfg.fineTuneAfter))){
+  const thorough=s.fine_tune_thorough||(workflow==='full'&&(hdr?cfg.hdrLutBuilder==='thorough':!!cfg.fineTuneThorough));
+  parts.push({key:'fine-tune',reads:thorough?(hdr?166:194):(hdr?104:74)});
+ }
  return parts;
 }
 function meterRunSteps(status,workflow){
@@ -11794,24 +11915,28 @@ function meterLg3dHdrMatrixOnly(){
  }catch(e){ return false; }
 }
 
-// HDR10 3D LUT builder. Both start from the five matrix readings; "finetune"
-// then measures colours through that LUT and corrects it.
+// HDR10 3D LUT builder. All start from the five matrix readings; "finetune"
+// and "thorough" then measure colours through that LUT and correct it.
+function meterHdrLutBuilderValue(value){
+ return value==='matrix'||value==='thorough'?value:'finetune';
+}
 function meterHdrLutBuilderPref(){
- try{ return localStorage.getItem('meterHdrLutBuilder')==='matrix'?'matrix':'finetune'; }catch(e){ return 'finetune'; }
+ try{ return meterHdrLutBuilderValue(localStorage.getItem('meterHdrLutBuilder')); }catch(e){ return 'finetune'; }
 }
 function meterHdrLutBuilderSave(value){
- const v=value==='matrix'?'matrix':'finetune';
+ const v=meterHdrLutBuilderValue(value);
  try{ localStorage.setItem('meterHdrLutBuilder',v); }catch(e){}
  return v;
 }
 
-// SDR: "finetune" is the matrix LUT followed by a fine tune. The larger
+// SDR: "finetune" and "thorough" are the matrix LUT followed by a fine tune with
+// the standard or the larger set of colours. The larger
 // profiles can be followed by one too, which is a separate tick box.
 function meterLg3dFineTuneOptional(source){
  return /^(?:skeleton|hybrid[359]|lattice)$/.test(String(source||'').toLowerCase());
 }
 function meterLg3dFineTuneAfter(source,ticked){
- return String(source||'').toLowerCase()==='finetune'||(!!ticked&&meterLg3dFineTuneOptional(source));
+ return /^(?:finetune|thorough)$/.test(String(source||'').toLowerCase())||(!!ticked&&meterLg3dFineTuneOptional(source));
 }
 
 // Show/hide <option>s when HDR is matrix-only (Calman parity).
@@ -11850,7 +11975,7 @@ function meterLg3dProfileSourceValue(){
  const el=document.getElementById('meterLg3dModalProfileSource');
  let v=el?String(el.value||meterLg3dModalLastSource||'finetune').toLowerCase():String(meterLg3dModalLastSource||'finetune').toLowerCase();
  if(meterLg3dHdrMatrixOnly()&&v!=='imported') v='matrix';
- if(v==='finetune'||v==='matrix'||v==='skeleton'||v==='hybrid3'||v==='hybrid5'||v==='hybrid9'||v==='lattice'||v==='imported') return v;
+ if(v==='finetune'||v==='thorough'||v==='matrix'||v==='skeleton'||v==='hybrid3'||v==='hybrid5'||v==='hybrid9'||v==='lattice'||v==='imported') return v;
  return meterLg3dHdrMatrixOnly()?'matrix':'finetune';
 }
 
@@ -11858,7 +11983,7 @@ function meterLg3dProfileSourceValue(){
 function meterLg3dResolveProfilingChoice(source,latticeSeriesId){
  const src=String(source||'hybrid3').toLowerCase();
  if(src==='imported') return {method:'imported',series:null};
- if(src==='matrix'||src==='finetune') return {method:'matrix',series:null};
+ if(src==='matrix'||src==='finetune'||src==='thorough') return {method:'matrix',series:null};
  if(src==='skeleton') return {method:'skeleton',series:meterCustomSeriesById(920)};
  if(src==='hybrid3') return {method:'hybrid',series:meterCustomSeriesById(923)};
  if(src==='hybrid5') return {method:'hybrid',series:meterCustomSeriesById(925)};
@@ -11934,7 +12059,8 @@ function meterLg3dProfilingExplain(source){
  // [0,5,10,20,30,40,50,60,70,80,90,100] and default lattice params
  // (size N, no grey ramp, no threshold). Hybrid = skeleton∪volume by name.
  const map={
-  finetune:'Matrix + Fine tune (recommended)\n\nBuilds the matrix LUT from white, red, green, blue and black, then measures 36 colours and white through it on the TV: six hues from 25 to 100% saturation, the pale hues between them, and a darker set. It corrects what is still off, up to twice, and measures again.\n\nA correction is kept only if the average error goes down and the highest does not go up. Greys are not changed, so the greyscale calibration stays in charge.',
+  finetune:'Matrix + Fine tune\n\nBuilds the matrix LUT from white, red, green, blue and black, then measures 36 colours and white through it on the TV: six hues from 25 to 100% saturation, the pale hues between them, and a darker set. It corrects what is still off, up to twice, and measures again.\n\nA correction is kept only if the average error goes down and the highest does not go up. Greys are not changed, so the greyscale calibration stays in charge.',
+  thorough:'Matrix + Thorough fine tune\n\nBuilds the matrix LUT from white, red, green, blue and black, then measures 96 colours and white through it on the TV: twelve hues, pale to fully saturated, at 25%, 50% and 75% stimulus. It corrects what is still off, up to twice, and measures again.\n\nMeasuring dim colours matters because a panel does not behave the same at 25% as it does at 75%. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.',
   matrix:'Matrix only — exactly 5 profile patches\n\nMeasures white, red, green, blue, and black at 100%/0% only. Solves a white-preserving 3×3 gamut matrix, then synthesises the full '+lgTvLutUploadNodesLabel()+' upload LUT.\n\nFastest. Good quick primary/gamut correction after greyscale. Does not measure mid-level primaries or interior mixes. Greyscale diagonal in the LUT is forced to identity so 1D greyscale stays in charge.',
   skeleton:'Skeleton (multi-level WRGB) — exactly 45 profile patches\n\nBlack once, then white/red/green/blue at each of 11 levels (5,10,20,30,40,50,60,70,80,90,100%): 1 + 11×4 = 45. No full cube interiors.\n\nBuilds a full '+up+' upload LUT. Residual corrections use the multi-level edge samples. Tracks how primaries change with level without a dense cube. Does not measure mid-saturation interiors (e.g. 50/50/0 yellow mixes) unless they fall on a pure axis. Greyscale diagonal remains identity.',
   hybrid3:'Hybrid 3³ — exactly 63 profile patches\n\nSkeleton WRGB (45) plus a 3×3×3 volume cube (27 nodes on axes 0/50/100%). Nine nodes appear in both sets and are measured once, so 45 + 27 − 9 = 63.\n\nEdges give multi-level primaries; the volume adds real interior mixes for residual corrections. Full '+up+' upload still. Greyscale diagonal remains identity. More interior samples than the matrix, for a longer run.',
@@ -11946,9 +12072,29 @@ function meterLg3dProfilingExplain(source){
  return map[src]||map.hybrid3;
 }
 
+// This dialog only builds the 3D LUT, so its levels only choose how: the shadow
+// fix and Dark Detail belong to Full Auto Cal.
+function meterLg3dModalLevelChanged(){
+ const select=document.getElementById('meterLg3dModalLevel');
+ const level=meterCalLevelNormalize(select&&select.value,'sdr');
+ const advanced=level==='advanced';
+ const hdr=meterLg3dHdrMatrixOnly();
+ const source=level==='fast'?'matrix':level==='thorough'?'thorough':'finetune';
+ const srcSel=document.getElementById('meterLg3dModalProfileSource');
+ const builder=document.getElementById('meterLg3dModalHdrBuilder');
+ const tune=document.getElementById('meterLg3dModalFineTune');
+ if(srcSel) srcSel.value=hdr?'matrix':advanced?meterLg3dModalLastSource:source;
+ if(builder) builder.value=advanced?meterHdrLutBuilderPref():source;
+ if(tune&&!advanced) tune.checked=false;
+ const box=document.getElementById('meterLg3dModalAdvanced');
+ if(box) box.style.display=advanced?'':'none';
+ meterLg3dModalProfileSourceChanged();
+}
+
 function meterLg3dModalProfileSourceChanged(){
  const src=meterLg3dProfileSourceValue();
- if(!meterLg3dHdrMatrixOnly()) meterLg3dModalLastSource=src;
+ const levelSel=document.getElementById('meterLg3dModalLevel');
+ if(!meterLg3dHdrMatrixOnly()&&(!levelSel||levelSel.value==='advanced')) meterLg3dModalLastSource=src;
  const latRow=document.getElementById('meterLg3dModalLatticeRow');
  const impRow=document.getElementById('meterLg3dModalImportedRow');
  if(latRow){
@@ -11968,14 +12114,18 @@ function meterLg3dModalProfileSourceChanged(){
  const tuneBox=document.getElementById('meterLg3dModalFineTune');
  const sdrFineTune=!meterLg3dHdrMatrixOnly()&&meterLg3dFineTuneAfter(src,!!(tuneBox&&tuneBox.checked));
  const explain=document.getElementById('meterLg3dModalExplain');
- if(explain) explain.textContent=hdrFineTune
+ const hdrThorough=hdrFineTune&&hdrBuilder.value==='thorough';
+ if(explain) explain.textContent=hdrThorough
+  ?'Matrix + Thorough fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 81 colours through it on the TV: the main hues at 25%, 38% and 50% stimulus and at a bright level the TV can show, the hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 20 to 30 minutes.'
+  :hdrFineTune
   ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 50 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.'
   :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){
   try{
    const resolved=meterLg3dResolveProfilingChoice(src,null);
-   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune?', then 52 through the matrix LUT, repeated after each correction':sdrFineTune?', then 37 through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
+   const hdrReads=hdrThorough?83:52,sdrReads=src==='thorough'?97:37;
+   if(resolved.method==='matrix') countEl.textContent='Profile measurements: 5 patches'+(hdrFineTune||sdrFineTune?', then '+(hdrFineTune?hdrReads:sdrReads)+' through the matrix LUT, repeated after each correction':'')+'. Output: full '+lgTvLutUploadLabel()+' LUT upload.';
    else if(resolved.method==='imported') countEl.textContent='Profile measurements: 0. Output: resample + upload only.';
    else if(resolved.series){
     const n=meterLg3dLatticePatchesForStart(resolved.series).length;
@@ -12000,15 +12150,7 @@ function meterOpenLg3dAutoCalModal(){
  const srcSel=document.getElementById('meterLg3dModalProfileSource');
  // HDR: Calman parity — matrix only (plus imported upload). No hybrid/lattice picker.
  meterLg3dGateProfilingSelectOptions(srcSel,{allowImported:true});
- const hdrBuilderSel=document.getElementById('meterLg3dModalHdrBuilder');
- if(hdrBuilderSel) hdrBuilderSel.value=meterHdrLutBuilderPref();
- if(srcSel){
-  if(meterLg3dHdrMatrixOnly()){
-   try{ srcSel.value='matrix'; }catch(e){}
-  } else if(meterLg3dModalLastSource){
-   try{ srcSel.value=meterLg3dModalLastSource; }catch(e){}
-  }
- }
+ meterCalLevelFillSelect(document.getElementById('meterLg3dModalLevel'),'sdr',meterCalLevelPref('sdr'));
  // Export cube size: prefer last choice; AutoCal first-run default is 17³ (fast).
  try{
   const pref=meterSolveCubeSizePref(17);
@@ -12017,7 +12159,7 @@ function meterOpenLg3dAutoCalModal(){
   if(r17) r17.checked=(pref!==33);
   if(r33) r33.checked=(pref===33);
  }catch(e){}
- meterLg3dModalProfileSourceChanged();
+ meterLg3dModalLevelChanged();
  modal.style.display='flex';
  try{
   const btn=document.getElementById('meterLg3dModalStartBtn');
@@ -12032,9 +12174,12 @@ function meterCloseLg3dAutoCalModal(){
 
 async function meterConfirmLg3dAutoCalModal(){
  let src=meterLg3dProfileSourceValue();
+ const levelSel=document.getElementById('meterLg3dModalLevel');
+ const byHand=!levelSel||levelSel.value==='advanced';
+ if(levelSel) meterCalLevelSave(levelSel.value);
  // HDR: never start a volume profile — force matrix (imported still allowed).
  if(meterLg3dHdrMatrixOnly()){ if(src!=='imported') src='matrix'; }
- else meterLg3dModalLastSource=src;
+ else if(byHand) meterLg3dModalLastSource=src;
  const latSel=document.getElementById('meterLg3dModalLatticeSeries');
  const resolved=meterLg3dResolveProfilingChoice(src,latSel&&latSel.value);
  let method=resolved.method;
@@ -12057,8 +12202,9 @@ async function meterConfirmLg3dAutoCalModal(){
   method:method,
   latticeSeriesId:latticeSeriesId,
   profileSource:src,
-  hdrLutBuilder:(meterLg3dHdrMatrixOnly()&&method==='matrix')?meterHdrLutBuilderSave((document.getElementById('meterLg3dModalHdrBuilder')||{}).value):undefined,
+  hdrLutBuilder:(meterLg3dHdrMatrixOnly()&&method==='matrix')?(byHand?meterHdrLutBuilderSave:meterHdrLutBuilderValue)((document.getElementById('meterLg3dModalHdrBuilder')||{}).value):undefined,
   fineTuneAfter:!meterLg3dHdrMatrixOnly()&&meterLg3dFineTuneAfter(src,!!(document.getElementById('meterLg3dModalFineTune')||{}).checked),
+  fineTuneThorough:!meterLg3dHdrMatrixOnly()&&src==='thorough',
   solveCubeSize:cubeSize
  };
  // Imported path reads meterLg3dModalImportedLut via meterLg3dImportedLutValue().
@@ -12989,7 +13135,8 @@ refresh_rate:getMeterRefreshRate()||undefined,
   // it to the 33-point payload and skips profiling entirely.
   imported_cube_path:(method==='imported'&&!savedLutRun)?importedCubePath:undefined,
   // Measure the new LUT on the TV and correct it as the last step.
-  fine_tune_after:(method!=='imported'&&!savedLutRun)?!!((signalMode==='hdr10')?(options&&options.hdrLutBuilder)==='finetune':(options&&options.fineTuneAfter)):undefined,
+  fine_tune_after:(method!=='imported'&&!savedLutRun)?!!((signalMode==='hdr10')?/^(?:finetune|thorough)$/.test((options&&options.hdrLutBuilder)||''):(options&&options.fineTuneAfter)):undefined,
+  fine_tune_thorough:((method!=='imported'&&!savedLutRun)&&((signalMode==='hdr10')?(options&&options.hdrLutBuilder)==='thorough':!!(options&&options.fineTuneAfter&&options.fineTuneThorough)))?true:undefined,
   shadow_fix_only:shadowFixOnly?true:undefined,
   fine_tune_only:fineTuneId?true:undefined,
   fine_tune_id:fineTuneId||undefined,

@@ -1275,6 +1275,7 @@ sub _three_d_payload {
         preflight_generation_profile => $item->{generation_profile},
         lg_autocal_hdr20_postcal_shadow_enable => $cal->{shadow_fix} ? 1 : 0,
         fine_tune_after => ($signal ne 'dv' && $cal->{fine_tune_after} ? JSON::PP::true : JSON::PP::false),
+        fine_tune_thorough => ($signal ne 'dv' && $cal->{fine_tune_after} && $cal->{fine_tune_thorough} ? JSON::PP::true : undef),
         low_light => ref($item->{low_light}) eq 'HASH' ? $item->{low_light} : {},
     };
     # The 3D LUT is built around the same white the greyscale stage aimed at.

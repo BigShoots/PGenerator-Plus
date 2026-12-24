@@ -780,6 +780,7 @@ __PG_LOGO_DARK__
        <option value="800124">HCFR GCD Classic (24)</option>
        <option value="800096">ColorChecker SG (up to 96)</option>
        <option value="800019">SG Skin Tones (up to 19)</option>
+       <option value="800050" data-pq-only="1">HDR Content Colours (up to 50)</option>
        </optgroup>
        <optgroup label="Saturation">
        <option value="24">Sat Sweep (24)</option>
@@ -791,7 +792,7 @@ __PG_LOGO_DARK__
        <option value="800064" data-mb-only="1">MacLeod-Boynton OSA-UCS Map (64)</option>
        </optgroup>
       </select>
-      <span class="meter-help-tip" title="Choose a built-in verification series or Custom Series. Classic is D65 xyY. ColorChecker SG and SG Skin Tones use the X-Rite November 2014 and newer D50 Lab references, Bradford-adapt them to the selected standard or custom white, omit patches outside the selected target colourspace, then encode them for the selected gamma and signal mode. HCFR GCD keeps its authored Rec.709 codes; its HDR10/HLG path remains Rec.709-to-BT.2020, gamma 2.22, 8-bit legal quantisation and a 94.37844 cd/m2 PQ reference. DV has no HCFR equivalent. Sat Sweep is the native max-channel sweep; HCFR Constant Luminance Sat Sweep holds each hue's Y. Hue Circle locks this list to the MacLeod-Boynton series. Each preset keeps a separate cache." aria-label="Series help">?</span>
+      <span class="meter-help-tip" title="Choose a built-in verification series or Custom Series. Classic is D65 xyY. ColorChecker SG and SG Skin Tones use the X-Rite November 2014 and newer D50 Lab references, Bradford-adapt them to the selected standard or custom white, omit patches outside the selected target colourspace, then encode them for the selected gamma and signal mode. HDR Content Colours are skin, sky, foliage, objects and light sources at the brightness they have in HDR pictures, from 1.5 to 380 cd/m2; they are available in HDR10 and Dolby Vision Absolute. HCFR GCD keeps its authored Rec.709 codes; its HDR10/HLG path remains Rec.709-to-BT.2020, gamma 2.22, 8-bit legal quantisation and a 94.37844 cd/m2 PQ reference. DV has no HCFR equivalent. Sat Sweep is the native max-channel sweep; HCFR Constant Luminance Sat Sweep holds each hue's Y. Hue Circle locks this list to the MacLeod-Boynton series. Each preset keeps a separate cache." aria-label="Series help">?</span>
      </label>
       <span id="meterCustomSeriesLoadedColor" style="display:none;align-self:center;font-size:.72rem;color:var(--text2);padding:0 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px"></span>
      </div>
@@ -1168,9 +1169,13 @@ __PG_LOGO_DARK__
    <div style="width:min(620px,100%);max-height:90vh;overflow:auto;background:#111723;border:1px solid #2a3140;border-radius:10px;padding:16px;box-sizing:border-box">
     <div style="font-size:1rem;font-weight:700;color:#eee;margin-bottom:8px">3D LUT AutoCal</div>
     <div style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:14px">Choose how the display is profiled before the 3D LUT is solved and uploaded. Greyscale / 1D should already be calibrated. Regardless of profiling method, the worker always generates and uploads a full <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> 12-bit payload for the active picture mode. Patch counts below are the profile measurements only.</div>
+    <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalLevel">Calibration level</label>
+    <select id="meterLg3dModalLevel" onchange="meterLg3dModalLevelChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box;margin-bottom:10px"><option value="fast">Fast</option><option value="standard" selected>Standard</option><option value="thorough">Thorough</option><option value="advanced">Advanced</option></select>
+    <div id="meterLg3dModalAdvanced" style="display:none">
     <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalProfileSource">Profiling method</label>
     <select id="meterLg3dModalProfileSource" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box;margin-bottom:10px">
-     <option value="finetune" selected>Matrix + Fine tune (recommended)</option>
+     <option value="finetune" selected>Matrix + Fine tune</option>
+     <option value="thorough">Matrix + Thorough fine tune</option>
      <option value="matrix">Matrix only — 5 patches, fastest</option>
      <option value="skeleton">Skeleton (multi-level WRGB) — 45 patches</option>
      <option value="hybrid3">Hybrid 3&sup3; — 63 patches</option>
@@ -1181,7 +1186,7 @@ __PG_LOGO_DARK__
     </select>
     <div id="meterLg3dModalHdrBuilderRow" style="display:none;margin-bottom:10px">
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px;text-transform:uppercase;letter-spacing:.04em" for="meterLg3dModalHdrBuilder">3D LUT builder</label>
-     <select id="meterLg3dModalHdrBuilder" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"><option value="finetune">Matrix + Fine tune (recommended)</option><option value="matrix">Matrix only (5 patches)</option></select>
+     <select id="meterLg3dModalHdrBuilder" onchange="meterLg3dModalProfileSourceChanged()" style="width:100%;max-width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"><option value="finetune">Matrix + Fine tune</option><option value="thorough">Matrix + Thorough fine tune</option><option value="matrix">Matrix only (5 patches)</option></select>
     </div>
     <label id="meterLg3dModalFineTuneRow" title="Measures 36 colours and white through the new LUT on the TV and corrects what is still off, up to twice. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 5 to 20 minutes." style="display:none;align-items:center;gap:8px;font-size:.8rem;color:var(--text);cursor:pointer;margin-bottom:10px"><input type="checkbox" id="meterLg3dModalFineTune" onchange="meterLg3dModalProfileSourceChanged()" style="accent-color:var(--accent,#5b7fff)"> Fine tune the LUT after profiling</label>
     <div id="meterLg3dModalLatticeRow" style="display:none;margin-bottom:10px">
@@ -1192,7 +1197,8 @@ __PG_LOGO_DARK__
      <label style="display:block;font-size:.72rem;color:var(--text2);margin-bottom:6px" for="meterLg3dModalImportedLut">.cube to upload</label>
      <select id="meterLg3dModalImportedLut" style="width:100%;background:#0d0d15;border:1px solid #2a3140;border-radius:6px;color:#eee;padding:8px 10px;box-sizing:border-box"></select>
     </div>
-    <div id="meterLg3dModalExplain" style="font-size:.8rem;color:var(--text);line-height:1.5;background:#0d0d15;border:1px solid #2a3140;border-radius:8px;padding:12px;margin-bottom:10px;min-height:7.5em"></div>
+    </div>
+    <div id="meterLg3dModalExplain" style="white-space:pre-line;font-size:.8rem;color:var(--text);line-height:1.5;background:#0d0d15;border:1px solid #2a3140;border-radius:8px;padding:12px;margin-bottom:10px;min-height:7.5em"></div>
     <div id="meterLg3dModalCount" style="font-size:.75rem;color:var(--text2);margin-bottom:12px">&nbsp;</div>
     <div style="margin-bottom:14px;padding:10px 12px;background:#0d0d15;border:1px solid #2a3140;border-radius:8px">
      <div style="font-size:.72rem;color:var(--text2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px">Export cube size</div>
@@ -2331,6 +2337,13 @@ __PG_AUTOMATION_CARD__
 		   </div>
 		   <div class="fac-options" id="meterFullAutoCalOptionsBlock">
 		    <div class="fac-options-title">Options</div>
+		    <div id="meterFullAutoCalLevelRow" class="fac-option" style="display:none">
+		     <label class="fac-option-main" for="meterFullAutoCalLevel">Calibration level</label>
+		     <span class="fac-option-controls">
+		      <select id="meterFullAutoCalLevel" onchange="meterFullAutoCalLevelChanged()"><option value="fast">Fast</option><option value="standard" selected>Standard</option><option value="thorough">Thorough</option><option value="advanced">Advanced</option></select>
+		     </span>
+		     <span class="fac-option-hint" id="meterFullAutoCalLevelHint"></span>
+		    </div>
 		    <label id="meterFullAutoCalDarkDetailRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">
 		      <input type="checkbox" id="meterFullAutoCalDarkDetailEnabled">
@@ -2359,15 +2372,16 @@ __PG_AUTOMATION_CARD__
 		    <label id="meterFullAutoCalHdrBuilderRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">3D LUT builder</span>
 		     <span class="fac-option-controls">
-		      <select id="meterFullAutoCalHdrBuilder"><option value="finetune">Matrix + Fine tune (recommended)</option><option value="matrix">Matrix only (5 patches)</option></select>
+		      <select id="meterFullAutoCalHdrBuilder"><option value="finetune">Matrix + Fine tune</option><option value="thorough">Matrix + Thorough fine tune</option><option value="matrix">Matrix only (5 patches)</option></select>
 		     </span>
-		     <span class="fac-option-hint">Fine tune measures 50 colours through the matrix LUT on the TV and corrects each part of it, up to twice. This brings saturated colours much closer to their target brightness. A correction is kept only if the average error goes down and the highest does not go up. Adds 10 to 20 minutes.</span>
+		     <span class="fac-option-hint">Fine tune measures 50 colours through the matrix LUT on the TV and corrects each part of it, up to twice. This brings saturated colours much closer to their target brightness. A correction is kept only if the average error goes down and the highest does not go up. Adds 10 to 20 minutes. The thorough one measures 81 colours, dim ones included, and adds 20 to 30 minutes.</span>
 		    </label>
 		    <label id="meterFullAutoCalProfilingRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">3D LUT profiling</span>
 		     <span class="fac-option-controls">
 		      <select id="meterFullAutoCalProfilingMethod" onchange="meterFullAutoCalProfilingMethodChanged()">
-		       <option value="finetune" selected>Matrix + Fine tune (recommended)</option>
+		       <option value="finetune" selected>Matrix + Fine tune</option>
+		       <option value="thorough">Matrix + Thorough fine tune</option>
 		       <option value="matrix">Matrix only (5 patches)</option>
 		       <option value="skeleton">Skeleton WRGB (45 patches)</option>
 		       <option value="hybrid3">Hybrid 3³ (63 patches)</option>
@@ -2378,7 +2392,7 @@ __PG_AUTOMATION_CARD__
 		      <select id="meterFullAutoCalLatticeSeries" style="display:none"></select>
 		      <span id="meterFullAutoCalFineTuneWrap" title="Measures 36 colours and white through the new LUT on the TV and corrects what is still off, up to twice. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 5 to 20 minutes." style="display:none;align-items:center;gap:6px;font-size:.8rem"><input type="checkbox" id="meterFullAutoCalFineTune"> Fine tune after profiling</span>
 		     </span>
-		     <span class="fac-option-hint">Fine tune measures 36 colours through the new LUT and corrects what is still off. Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> upload.</span>
+		     <span class="fac-option-hint">Fine tune measures 36 colours through the new LUT and corrects what is still off. The thorough one measures 96, at 25%, 50% and 75%. Matrix = W/R/G/B/K. Skeleton = multi&#8209;level WRGB ramps. Hybrid = skeleton + volume cube, deduped. Lattice = N³ only. All produce a <span class="lg-tv-lut-size">17&sup3; or 33&sup3; (set by the TV model)</span> upload.</span>
 		    </label>
 		   </div>
 	  </div>
