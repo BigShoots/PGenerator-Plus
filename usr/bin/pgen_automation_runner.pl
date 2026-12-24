@@ -421,6 +421,22 @@ sub _panel_rest_seconds {
     return ($item->{display_type}||'') =~ /oled/i ? 20 : 0;
 }
 
+# The greyscale series ends on its brightest patches, so an OLED settles again
+# before the ColorChecker.
+sub _colour_rest_seconds {
+    my ($item, $key, $previous) = @_;
+    return 0 if $key ne 'colors-30' || ($previous||'') ne 'greyscale-21' || !(0+($item->{settle_seconds}//8));
+    return ($item->{display_type}||'') =~ /oled/i ? 25 : 0;
+}
+
+sub _settle_on_black {
+    my ($seconds, $before) = @_;
+    return 1 if !$seconds;
+    _log_action("Settling the panel on black for $seconds s before $before");
+    _api('POST','/api/pattern',{name=>'stop'},10);
+    return _sleep_controlled($seconds);
+}
+
 sub _sleep_controlled {
     my ($seconds, $ignore_stop) = @_;
     $seconds = 0 if !defined($seconds) || $seconds < 0;
@@ -1748,9 +1764,12 @@ sub _run_series {
     my @keys = _series_selection($item, $which);
     my $item_dir = PGAutomation::item_dir($RUN_ID, $item_number);
     make_path("$item_dir/$which", { mode => 0700 }) if !-d "$item_dir/$which";
+    my $previous='';
     foreach my $key (@keys) {
         _refresh_control();
         return 0 if $STOP_REQUESTED;
+        return 0 if !_settle_on_black(_colour_rest_seconds($item,$key,$previous),'the ColorChecker');
+        $previous=$key;
         _log("launching meter worker series $key for $which readings");
         $ACTIVE_WORKER = 'series';
         ($ACTIVE_SERIES_KEY, $ACTIVE_SERIES_PHASE) = ($key, $which);
@@ -5649,12 +5668,7 @@ sub _run_item {
             die('Unable to switch DV to Absolute map') if !_set_dv_map($item, '1');
             my $verified = _read_and_verify_settings($item_number, $item, 'c10')->{verified};
             die($::LAST_ERROR || 'Settings did not verify before post-readings') if !$verified && $verified ne 'unverifiable';
-            my $rest=_panel_rest_seconds($item,$stages);
-            if ($rest) {
-                _log_action('Settling the panel on black for '.$rest.' s before the after readings');
-                _api('POST','/api/pattern',{name=>'stop'},10);
-                _sleep_controlled($rest) or die('Automation stopped');
-            }
+            _settle_on_black(_panel_rest_seconds($item,$stages),'the after readings') or die('Automation stopped');
             die($::LAST_ERROR || 'Post-readings failed') if !_run_series($item_number, $item, 'post');
             my $quality = _quality_stage($item_number, $item);
             die($::LAST_ERROR || 'Unable to persist quality results') if ref($quality) ne 'HASH';
