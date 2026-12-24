@@ -69,6 +69,15 @@ my $_target_black_override = undef;
 # Test/runtime hook: set the Target White / Target Black overrides
 # explicitly (numeric to override, undef to use measured). Returns the
 # effective (white,black) tuple.
+# How many greys a list of corrections covers. One grey can be corrected
+# several times and then appears in the list more than once.
+sub distinct_anchor_count {
+ my ($list)=@_;
+ my %seen;
+ $seen{$_->{"idx"}}=1 foreach(grep { ref($_) eq "HASH" && defined($_->{"idx"}) } @{$list||[]});
+ return scalar(keys %seen);
+}
+
 sub autocal_set_target_overrides {
  my ($white,$black)=@_;
  $_target_white_override = (defined($white) && $white =~ /^[0-9.]+$/ && $white+0 > 0) ? ($white+0) : undef;
@@ -16570,7 +16579,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 		# the calibration's actual best outcome (which may differ from the
 		# last iter if a revert fired). Also report the final anchor count.
 		$state->{"hdr20_1d_dpg_best_de"}=defined($best_de)?sprintf("%.4f",$best_de+0):undef;
-		$state->{"hdr20_1d_dpg_anchors_done"}=scalar(@done);
+		$state->{"hdr20_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
 		# After the iter loop, leave the TV at the best-measured DPG. The last
 		# iter may have been an improve+build, so $current_dpg is then the
 		# unmeasured new build -- restore the full best snapshot AND re-upload it
@@ -16679,7 +16688,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 				}
 			}
 			push @done,{idx=>$idx,r_gain=>1.0,g_gain=>1.0,b_gain=>1.0};
-			$state->{"hdr20_1d_dpg_anchors_done"}=scalar(@done);
+			$state->{"hdr20_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
 			# White is good enough to proceed if it hit the strict target
 			# ($conv) OR produced a usable reading -- a real calibration whose
 			# dE simply landed just above target (e.g. 0.69 at target 0.5 is an
@@ -16749,7 +16758,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			@done=map { +{ %$_ } } @{$_pre_anchor_done};
 			if(ref($state) eq "HASH") {
 				$state->{"hdr20_1d_dpg_data"}=$current_dpg;
-				$state->{"hdr20_1d_dpg_anchors_done"}=scalar(@done);
+				$state->{"hdr20_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
 			}
 			my ($_ru_ok,$_ru_msg)=$upload_dpg->($current_dpg);
 			# Terminal for the same reason as the SDR path: a failed restore leaves
@@ -16796,7 +16805,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			}
 		}
 		if(ref($state) eq "HASH") {
-			$state->{"hdr20_1d_dpg_anchors_done"}=scalar(@done);
+			$state->{"hdr20_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
 			$state->{"hdr20_1d_dpg_last_anchor_converged"}=$conv ? JSON::PP::true : JSON::PP::false;
 			write_state($state);
 		}
@@ -18744,7 +18753,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
      }
     }
    push @done,{idx=>$idx,r_gain=>1.0,g_gain=>1.0,b_gain=>1.0};
-   $state->{"sdr_1d_dpg_anchors_done"}=scalar(@done);
+   $state->{"sdr_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
    my $white_usable=0;
    if(ref($last) eq "HASH") {
     my $wy=luminance($last);
@@ -18844,7 +18853,7 @@ if(ref($state) eq "HASH" && !defined($state->{"sdr_1d_dpg_body_target_logged"}) 
    @done=map { +{ %$_ } } @_pre_anchor_done;
    if(ref($state) eq "HASH") {
     $state->{"sdr_1d_dpg_data"}=$current_dpg;
-    $state->{"sdr_1d_dpg_anchors_done"}=scalar(@done);
+    $state->{"sdr_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
    }
    my ($_ru_ok,$_ru_msg)=$upload_dpg->(\@{$current_dpg});
    # Exhausting the restore upload's own retries is terminal, not a skip. The
@@ -18887,7 +18896,7 @@ if(ref($state) eq "HASH" && !defined($state->{"sdr_1d_dpg_body_target_logged"}) 
   }
   push @done,{idx=>$idx,r_gain=>1.0,g_gain=>1.0,b_gain=>1.0};
   if(ref($state) eq "HASH") {
-   $state->{"sdr_1d_dpg_anchors_done"}=scalar(@done);
+   $state->{"sdr_1d_dpg_anchors_done"}=distinct_anchor_count(\@done);
    $state->{"sdr_1d_dpg_last_anchor_converged"}=$conv ? JSON::PP::true : JSON::PP::false;
    write_state($state);
   }
