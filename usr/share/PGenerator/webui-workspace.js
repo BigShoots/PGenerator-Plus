@@ -8818,6 +8818,12 @@ function meterFullAutoCalConfirmDialog(options){
 // near black. It settles on black right before the after readings, about as
 // long as the greyscale worker's committed-state settle.
 const METER_PANEL_REST_MS=20000;
+// The thorough HDR10 fine tune shows bright colours for half an hour. After it
+// 5% grey reads 13% high, and that halves about every 100 s.
+const METER_THOROUGH_REST_MS=90000;
+function meterAfterReadingsRestMs(cfg){
+ return cfg&&String(cfg.signalMode||'').toLowerCase()==='hdr10'&&cfg.hdrLutBuilder==='thorough'?METER_THOROUGH_REST_MS:METER_PANEL_REST_MS;
+}
 // The greyscale series ends on its brightest patches, so the panel settles
 // again before the ColorChecker.
 const METER_COLOUR_REST_MS=25000;
@@ -9284,7 +9290,7 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
-  await meterPanelRest(METER_PANEL_REST_MS,'the readings');
+  await meterPanelRest(meterAfterReadingsRestMs(meterFullAutoCalConfig),'the readings');
   if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');

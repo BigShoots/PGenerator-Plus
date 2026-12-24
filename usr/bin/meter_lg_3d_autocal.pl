@@ -4634,6 +4634,9 @@ sub run_fine_tune {
   fine_tune_note_export($best->{"export"},$config,$first,$final);
   $ft->{"result_id"}="3d:$1" if(($best->{"export"}{"payload_path"}||"") =~ m{([^/]+)\.bin$});
   $summary="$numbers The new LUT is on the TV and saved in Calibration History. The $original is still there too.";
+  # The readings leave an OLED warm, which is easy to mistake for a greyscale error.
+  $summary.=" Give the panel about 3 minutes to settle before you measure dark greys."
+   if($standalone && $hdr && ($config->{"display_type"}||"") =~ /oled/i);
  } elsif($stopped || $failure ne "") {
   $summary=sprintf("The $original is on the TV (%.2f dE2000 on average).",$first->{"mean"});
  } elsif($first->{"mean"} <= $good_enough) {
