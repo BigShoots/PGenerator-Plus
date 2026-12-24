@@ -11917,6 +11917,12 @@ function meterCieWhiteMarker(){
  }
  return {x,y,Y:1,reference:true,label:names[meterWhitePointMode()]||'Target white',xy:{x:wp.x,y:wp.y}};
 }
+// "BT.709 / D65" names the white too, so it has to follow the selected one.
+function meterCieGamutLabel(gamut){
+ const label=String((gamut&&gamut.label)||'');
+ const white=meterCieWhiteMarker().label;
+ return white==='D65'?label:label.replace(/D65$/,white);
+}
 function meterCieTargetsAvailable(){
  return true;
 }

@@ -15316,6 +15316,7 @@ function drawEOTFPreset(gsSteps){
  });
  const tgtPts=meterGreyNominalTargetCurvePoints(refPeak,0,yTop,'eotf',axisMax,plotSteps);
  drawDashedLine(ctx,chart,tgtPts,'#666',1.8);
+ meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('eotf',refPeak,0,yTop,plotSteps,axisMax),steps:plotSteps,target:tgtPts});
 }
 function drawGammaPreset(gsSteps){
  const ctx=getChartCtx('chartGamma');
@@ -15337,6 +15338,7 @@ function drawGammaPreset(gsSteps){
  const tgtPts=meterGreyNominalTargetCurvePoints(refPeak,0,yTop,'luminance',axisMax,plotSteps);
  drawDashedLine(ctx,chart,tgtPts,'#666',1.8);
  drawGammaContrastLabel(ctx,chart,[]);
+ meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('luminance',refPeak,0,yTop,plotSteps,axisMax),steps:plotSteps,target:tgtPts,topGap:22});
 }
 
 function drawGammaLegend(ctx,chart,targetLabel,avgText){
@@ -16895,6 +16897,147 @@ function meterChartFocusApply(ctx,chart,steps,series,xOf){
  return true;
 }
 
+// --- Patch zoom on the EOTF and luminance charts -----------------------------
+// The greyscale counterpart of the CIE zoom. It follows the patch that is
+// selected, or the one a series read or Auto Cal is on, and shows how far its
+// reading is from the target. A 1% error is less than a pixel on the full chart.
+const PG_GREY_ZOOM_SIZE=130;
+const PG_GREY_ZOOM_MIN=0.03; // half height, as a share of the target
+
+function meterGreyZoomStep(steps){
+ const st=(typeof meterCurrentPatchStep!=='undefined')?meterCurrentPatchStep:null;
+ if(!st||st.ire==null||!isFinite(Number(st.ire))||!Array.isArray(steps)) return -1;
+ const ire=Number(st.ire);
+ const same=x=>x&&x.ire!=null&&Math.abs(Number(x.ire)-ire)<1e-9;
+ const named=steps.findIndex(x=>same(x)&&st.name!=null&&x.name!=null&&String(x.name)===String(st.name));
+ return named>=0?named:steps.findIndex(same);
+}
+
+// What the zoom covers, in the chart's normalised coordinates. The height fits
+// the error, and never less than a few percent of the target. The width follows
+// from the slope, so the target always crosses the box corner to corner.
+function meterGreyZoomWindow(target,xN,tN,mN){
+ const err=mN==null?0:Math.abs(mN-tN);
+ const halfY=Math.max(tN*PG_GREY_ZOOM_MIN,err*1.6,tN>1e-6?1e-6:0.0008);
+ const d=0.004;
+ const slope=Math.abs((meterLiveCurveAt(target,Math.min(1,xN+d))-meterLiveCurveAt(target,Math.max(0,xN-d)))/(Math.min(1,xN+d)-Math.max(0,xN-d)));
+ const halfX=Math.max(0.004,Math.min(0.08,slope>1e-6?halfY/slope:0.08));
+ return {x0:xN-halfX,x1:xN+halfX,y0:tN-halfY,y1:tN+halfY};
+}
+
+// Upper left is empty on a normal curve. A log scale fills it and leaves the
+// lower right free instead. Returns null when neither has room.
+function meterGreyZoomPlace(chart,target,measured,size,captionH,topGap){
+ const L=chart.pad.l,T=chart.pad.t,R=L+chart.w,B=T+chart.h,h=size+captionH+2;
+ const spots=[{x:L+chart.w*0.05,y:T+topGap},{x:R-size-10,y:B-h-10}];
+ const pts=(target||[]).concat(measured||[]).filter(p=>p&&p[1]!=null&&isFinite(p[1]));
+ return spots.find(q=>q.y+h<=B-2&&q.x+size<=R-2&&!pts.some(p=>{
+  const x=chart.toX(p[0]),y=chart.toY(p[1]);
+  return x>q.x-4&&x<q.x+size+4&&y>q.y-4&&y<q.y+h+4;
+ }))||null;
+}
+
+function meterGreyZoomNits(v){
+ const n=Number(v);
+ return n>=100?n.toFixed(1):n>=1?n.toFixed(2):n.toFixed(4);
+}
+
+// o: steps, xOf(step,idx), target and measured curve points, series (what to
+// draw in the box), yTarget(step) and nitsTarget(step), readingMap, topGap.
+function meterDrawGreyZoom(ctx,chart,o){
+ if(!ctx||!chart||typeof chart.toX!=='function'||!Array.isArray(o.target)||o.target.length<2) return false;
+ // Same rule as the CIE zoom: a phone has no room for it.
+ if(window.matchMedia&&(window.matchMedia('(max-width:600px)').matches
+  ||window.matchMedia('(max-height:500px) and (pointer:coarse)').matches)) return false;
+ const idx=meterGreyZoomStep(o.steps);
+ if(idx<0) return false;
+ const step=o.steps[idx],xN=o.xOf(step,idx),tN=o.yTarget(step);
+ if(xN==null||!isFinite(xN)||tN==null||!isFinite(tN)) return false;
+ const size=Math.floor(Math.min(PG_GREY_ZOOM_SIZE,chart.w*0.36,chart.h*0.5));
+ if(size<70) return false;
+ const captionH=13,at=meterGreyZoomPlace(chart,o.target,o.measured,size,captionH,o.topGap||6);
+ if(!at) return false;
+ const hit=(o.measured||[]).find(p=>p&&Math.abs(p[0]-xN)<1e-9&&p[1]!=null&&isFinite(p[1]));
+ const mN=hit?hit[1]:null;
+ const win=meterGreyZoomWindow(o.target,xN,tN,mN);
+ const ix=Math.round(at.x),iy=Math.round(at.y)+captionH+2;
+ const toX=v=>ix+(v-win.x0)/(win.x1-win.x0)*size;
+ const toY=v=>iy+size-(v-win.y0)/(win.y1-win.y0)*size;
+ const rd=o.readingMap?o.readingMap[step.ire]:null;
+ const want=o.nitsTarget(step),got=(mN!=null&&rd)?Number(rd.luminance!=null?rd.luminance:rd.Y):NaN;
+ let text=meterGreyscaleChartLabel(step,o.steps,idx)||String(step.name||'');
+ if(isFinite(got)&&want>0) text+='  '+meterGreyZoomNits(got)+', target '+meterGreyZoomNits(want)+' cd/m\u00B2  '+(got>=want?'+':'')+((got/want-1)*100).toFixed(1)+'%';
+ else if(isFinite(got)) text+='  '+meterGreyZoomNits(got)+' cd/m\u00B2';
+ else if(want>=0) text+='  target '+meterGreyZoomNits(want)+' cd/m\u00B2';
+ const bg=pgThemeColor('--chart-bg','#0d0d15'),edge='rgba(132,148,178,0.9)';
+ ctx.save();
+ ctx.setLineDash([]);
+ ctx.font='9px sans-serif';
+ const lw=Math.max(size,Math.ceil(ctx.measureText(text).width)+12);
+ const lx=Math.max(chart.pad.l+2,Math.min(ix,chart.pad.l+chart.w-lw-2));
+ ctx.fillStyle=bg;ctx.strokeStyle=edge;ctx.lineWidth=1;
+ ctx.fillRect(lx,iy-captionH-2,lw,captionH);ctx.strokeRect(lx+0.5,iy-captionH-1.5,lw-1,captionH-1);
+ ctx.fillStyle=pgThemeColor('--text-primary','#edf3ff');ctx.textAlign='center';ctx.textBaseline='middle';
+ ctx.fillText(text,lx+lw/2,iy-captionH/2-2);
+ ctx.fillStyle=bg;ctx.fillRect(ix,iy,size,size);
+ ctx.beginPath();ctx.rect(ix,iy,size,size);ctx.clip();
+ ctx.strokeStyle=pgThemeColor('--chart-grid','#1d1d29');
+ for(const k of [0.25,0.5,0.75]){
+  ctx.beginPath();ctx.moveTo(ix+size*k,iy);ctx.lineTo(ix+size*k,iy+size);ctx.moveTo(ix,iy+size*k);ctx.lineTo(ix+size,iy+size*k);ctx.stroke();
+ }
+ // No line across a patch that has not been read yet, as on the full chart.
+ const gap=(a,b)=>mN==null&&a[0]<xN-1e-9&&b[0]>xN+1e-9;
+ const line=(pts,color,width,dash,dots)=>{
+  const list=(pts||[]).filter(p=>p&&p[1]!=null&&isFinite(p[1]));
+  if(list.length<2) return;
+  ctx.setLineDash(dash||[]);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.beginPath();
+  list.forEach((p,i)=>{ if(i&&!(dots&&gap(list[i-1],p))) ctx.lineTo(toX(p[0]),toY(p[1])); else ctx.moveTo(toX(p[0]),toY(p[1])); });
+  ctx.stroke();ctx.setLineDash([]);
+ };
+ line(o.target,'#888',1.6,[4,3]);
+ (o.series||[]).forEach(q=>line(q.pts,q.color,1.25,null,true));
+ const cx=toX(xN),cy=toY(tN);
+ if(mN!=null){
+  ctx.strokeStyle='rgba(255,235,59,0.6)';ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx,toY(mN));ctx.stroke();
+ }
+ ctx.strokeStyle=pgThemeColor('--text-primary','#edf3ff');ctx.lineWidth=1.6;ctx.strokeRect(cx-5,cy-5,10,10);
+ (o.series||[]).forEach(q=>(q.pts||[]).forEach(p=>{
+  if(!p||p[1]==null||!isFinite(p[1])) return;
+  const here=Math.abs(p[0]-xN)<1e-9;
+  ctx.fillStyle=q.color;ctx.beginPath();ctx.arc(toX(p[0]),toY(p[1]),here?4.2:2.6,0,Math.PI*2);ctx.fill();
+ }));
+ ctx.restore();
+ ctx.save();ctx.setLineDash([]);ctx.strokeStyle=edge;ctx.lineWidth=1.1;ctx.strokeRect(ix+0.5,iy+0.5,size-1,size-1);ctx.restore();
+ return true;
+}
+
+// Target of one step, the way the dashed curve works it out.
+function meterGreyZoomTargets(mode,targetPeak,Lb,yTop,steps,axisMax){
+ const signal=st=>meterGreyTargetSignal(Number(meterGreyscaleTargetSlotIre(st)),meterGreyChartTargetCode(st));
+ const xOf=(st,i)=>meterGreyEotfLuminanceChartX(st,steps,i,axisMax);
+ const nits=st=>meterGreyTargetLuminanceForChartPoint(signal(st),targetPeak,Lb,st);
+ return {xOf:xOf,nitsTarget:nits,yTarget:st=>{
+  const sig=signal(st);
+  const raw=mode==='eotf'?meterGreyTargetEotfChartValueForSignal(sig,targetPeak,Lb,st):nits(st);
+  return meterScaleEotfLuminancePlotValue(mode,raw,yTop,xOf(st,steps.indexOf(st))*axisMax,sig);
+ }};
+}
+
+// A run moves to its next patch before there is a new reading to redraw for.
+let pgGreyZoomLastKey='';
+function meterGreyZoomWatch(){
+ if(meterActiveSeriesType!=='greyscale') return;
+ const key=meterChartFocusStepKey(meterCurrentPatchStep);
+ if(key===pgGreyZoomLastKey) return;
+ pgGreyZoomLastKey=key;
+ if(meterReadings&&meterReadings.length){ meterRedrawEotfChart(); meterRedrawLuminanceChart(); }
+ else if(meterSeriesSteps&&meterSeriesSteps.length){
+  const steps=meterGreyscaleSeriesSteps(meterSeriesSteps);
+  drawEOTFPreset(steps); drawGammaPreset(steps);
+ }
+}
+
 // Charts redraw on data changes; a new selection alone does not reach them, so
 // watch it and redraw once per change while focus is on (or was just turned
 // off, to clear it). While a run drives the selection the key stays 'off|',
@@ -16923,6 +17066,7 @@ if(typeof window!=='undefined'&&!window._pgChartFocusTimer){
  window._pgChartFocusTimer=setInterval(()=>{
   if(document.hidden) return;
   try{meterChartFocusWatch();}catch(e){}
+  try{meterGreyZoomWatch();}catch(e){}
  },200);
 }
 
@@ -17466,6 +17610,7 @@ function drawEOTFChart(gs,allSteps,readingMap){
   }
  }
  meterChartFocusApply(ctx,chart,measureSteps,eotfFocus,(s,i)=>meterGreyEotfLuminanceChartX(s,measureSteps,i,axisMax));
+ meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('eotf',targetPeak,Lb,yTop,measureSteps,axisMax),steps:measureSteps,target:tgtPts,measured:eotfDotPts,series:eotfFocus.slice().reverse(),readingMap:readingMap});
  ctx.fillStyle=pgThemeColor('--chart-eotf-measured','#ffeb3b');
  const measuredMax=(white&&!white.synthetic_target&&refWhite>0)
   ?refWhite
@@ -17564,6 +17709,7 @@ function drawGammaChart(gs,allSteps,readingMap){
  ctx.fillText(targetLabel,chart.pad.l,chart.pad.t+14);
  ctx.textAlign='right';
  ctx.fillText('Max cd/m\u00B2: '+measuredMax.toFixed(2),ctx.w-chart.pad.r,ctx.h-2);
+ meterDrawGreyZoom(ctx,chart,{...meterGreyZoomTargets('luminance',targetPeak,Lb,yTop,measureSteps,axisMax),steps:measureSteps,target:tgtPts,measured:lumDotPts,series:[{pts:lumDotPts,color:'#ffeb3b'}],readingMap:readingMap,topGap:22});
 }
 
 function drawDeltaEChart(gs,allSteps,readingMap,rawGs){
@@ -19619,7 +19765,7 @@ function drawCIEChart3DLegacy(readings,opts){
  prims.forEach(p=>{ try{ p.draw(); }catch(e){} });
  // Overlay labels (always on top)
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
- ctx.fillText(gamut.label,ctx.w-12,14);
+ ctx.fillText(meterCieGamutLabel(gamut),ctx.w-12,14);
  ctx.fillStyle=pgThemeColor('--chart-label','#9fb3d9');ctx.font='9px sans-serif';
  const axisTitle=meterCieChartAxis();
  ctx.fillText((axisTitle.threeDXyY||axisTitle.threeD)+'  ·  drag rotate · wheel zoom',ctx.w-12,28);
@@ -19792,7 +19938,7 @@ function drawCIEChart3D(readings,opts){
  prims.forEach(p=>{try{p.draw();}catch(e){}});
 
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
- ctx.fillText(gamut.label,ctx.w-12,14);
+ ctx.fillText(meterCieGamutLabel(gamut),ctx.w-12,14);
  ctx.fillStyle=pgThemeColor('--chart-label','#9fb3d9');ctx.font='9px sans-serif';
  ctx.fillText(axis.title+'  \u00B7  left drag rotate \u00B7 right drag pan \u00B7 wheel zoom',ctx.w-12,28);
  if(!meterCieTargetsAvailable()){
@@ -20067,7 +20213,7 @@ function drawCIEChart(readings){
  ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText(d65.label,toX(d65.x)+5,toY(d65.y)+3);
  // Gamut / legend at plot top-right (zoom inset draws below these lines).
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
- ctx.fillText(targetGamutAvailable?gamut.label:'Native observer measurements',pad.l+w-2,pad.t+10);
+ ctx.fillText(targetGamutAvailable?meterCieGamutLabel(gamut):'Native observer measurements',pad.l+w-2,pad.t+10);
  if(!meterCieTargetsAvailable()){
   ctx.fillStyle=pgThemeColor('--chart-empty','#79869d');ctx.font='9px sans-serif';
   ctx.fillText('Reference targets need spectral data',pad.l+w-2,pad.t+22);
@@ -20429,7 +20575,7 @@ function drawCIEChartPreset(steps){
  ctx.fillStyle=pgThemeColor('--text-primary','#fff');ctx.beginPath();ctx.arc(toX(d65.x),toY(d65.y),3.2,0,Math.PI*2);ctx.fill();
  ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText(d65.label,toX(d65.x)+5,toY(d65.y)+3);
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
- ctx.fillText(targetGamutAvailable?gamut.label:'Native observer measurements',pad.l+w-2,pad.t+10);
+ ctx.fillText(targetGamutAvailable?meterCieGamutLabel(gamut):'Native observer measurements',pad.l+w-2,pad.t+10);
  if(!meterCieTargetsAvailable()){
   ctx.fillStyle=pgThemeColor('--chart-empty','#79869d');ctx.font='9px sans-serif';
   ctx.fillText('Reference targets need spectral data',pad.l+w-2,pad.t+22);
