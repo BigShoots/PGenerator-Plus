@@ -17130,7 +17130,7 @@ function meterChartFocusApply(ctx,chart,steps,series,xOf){
 // selected, or during a series read or Auto Cal the last one read, and shows how
 // far its reading is from the target. A 1% error is less than a pixel on the full chart.
 const PG_GREY_ZOOM_SIZE=130;
-const PG_GREY_ZOOM_MIN=0.03; // half height, as a share of the target
+const PG_GREY_ZOOM_MIN=0.1; // half height, as a share of the target: 1% off is a small step, 10% is near the edge
 
 function meterGreyZoomStep(steps){
  const st=meterShownPatchStep();
