@@ -17012,6 +17012,7 @@ function meterDrawGreyZoom(ctx,chart,o){
  };
  line(o.target,'#888',1.6,[4,3]);
  (o.series||[]).forEach(q=>line(q.pts,q.color,1.25,null,true));
+ ctx.strokeStyle=pgThemeColor('--text-primary','#edf3ff');ctx.lineWidth=1.6;ctx.strokeRect(toX(xN)-5,toY(tN)-5,10,10);
  (o.series||[]).forEach(q=>(q.pts||[]).forEach(p=>{
   if(!p||p[1]==null||!isFinite(p[1])) return;
   const here=Math.abs(p[0]-xN)<1e-9;
