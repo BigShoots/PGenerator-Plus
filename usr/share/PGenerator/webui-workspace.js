@@ -2995,13 +2995,13 @@ function meterDefaultTargetsForColorSeries(type,points){
 
 const METER_HCFR_FIXED_CODES_KEY='pgen.meter.hcfrFixedGcdCodes';
 const METER_COLORCHECKER_SERIES_KEY='pgen.meter.colorCheckerSeries';
-const METER_COLORCHECKER_SERIES_IDS=[30,800024,29,800124,800096,800019,800050,800137,800008,800064];
+const METER_COLORCHECKER_SERIES_IDS=[30,800024,29,800124,800096,800019,800050,800120,800137,800008,800064];
 // Everything the Series select can show. Deliberately separate from
 // METER_COLORCHECKER_SERIES_IDS: that list feeds
 // meterColorCheckerSeriesStoredValue(), which the HCFR CHC export uses to pick a
 // COLOUR series, so a saturation id in it would make the export write a
 // saturation sweep as its ColorChecker.
-const METER_SERIES_SELECT_IDS=[30,800024,29,800124,800096,800019,800050,24,25,800137,800008,800064];
+const METER_SERIES_SELECT_IDS=[30,800024,29,800124,800096,800019,800050,800120,24,25,800137,800008,800064];
 function meterHcfrFixedCodesAvailable(){
  // The stored definitions remain exact in SDR. HDR10 and HLG follow HCFR's
  // source-light conversion; Dolby Vision uses PGenerator's documented fallback.
@@ -3028,7 +3028,7 @@ function meterColorCheckerSeriesStoredValue(){
  return METER_COLORCHECKER_SERIES_IDS.includes(id)?id:30;
 }
 function meterColorCheckerSeriesUsesFullDeltaE(id){
- return [29,800124,800096,800019,800050,800137,800008,800064].includes(Math.round(Number(id)));
+ return [29,800124,800096,800019,800050,800120,800137,800008,800064].includes(Math.round(Number(id)));
 }
 // Compatibility for saved pages and local regression harnesses that still
 // call the former gate. No built-in verification series is SDR-only now.
@@ -3042,9 +3042,9 @@ function meterMbChartActive(){
 function meterColorCheckerSeriesIsMbOnly(id){
  return [800008,800064].includes(Math.round(Number(id)));
 }
-// The HDR content series has absolute light levels, so it needs a PQ signal.
+// The HDR content series have absolute light levels, so they need a PQ signal.
 function meterColorCheckerSeriesIsPqOnly(id){
- return Math.round(Number(id))===800050;
+ return [800050,800120].includes(Math.round(Number(id)));
 }
 function meterHdrContentSeriesAvailable(){
  const mode=String((typeof meterChartSignalMode==='function'?meterChartSignalMode():'sdr')||'sdr').toLowerCase();
