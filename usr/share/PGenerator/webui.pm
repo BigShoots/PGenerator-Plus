@@ -1655,12 +1655,19 @@ sub webui_handle_request (@) {
    }
    elsif($path eq "/" || $path eq "/index.html") {
     my $html=&webui_html();
-    my $len=length($html);
     # The UI is one server-assembled page with every fragment inlined; with no
     # cache validators the browser heuristically caches it and operators keep
     # running a stale UI after an update until a hard refresh. no-cache forces
-    # revalidation on every load while conditional requests stay cheap.
-    print $client "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-cache\r\nContent-Length: $len\r\n$cors\r\n$html";
+    # revalidation on every load, and the ETag answers it without the page
+    # (3.5 MB) when the browser already holds the current one.
+    my $etag=&webui_html_etag();
+    if($etag ne "" && $req=~/^If-None-Match:[^\r\n]*\Q$etag\E/mi) {
+     print $client "HTTP/1.1 304 Not Modified\r\nETag: \"$etag\"\r\nCache-Control: no-cache\r\nVary: Accept-Encoding\r\n$cors\r\n";
+    } else {
+     my $headers="Content-Type: text/html; charset=utf-8\r\nCache-Control: no-cache\r\n".($etag ne "" ? "ETag: \"$etag\"\r\n" : "").$cors;
+     my $packed=($etag ne "" && &webui_accepts_gzip($req)) ? &webui_html_gzip() : undef;
+     &webui_send_ok($client,$req,$headers,$html,$packed);
+    }
    }
    elsif($path eq "/favicon.ico") {
     my $ico_path="/usr/share/PGenerator/favicon.ico";
@@ -1679,9 +1686,7 @@ sub webui_handle_request (@) {
     if(-f $asset_path) {
      open(my $fh, "<:raw", $asset_path);
      my $asset_data; { local $/; $asset_data=<$fh>; } close($fh);
-     my $len=length($asset_data);
-     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nContent-Length: $len\r\nCache-Control: no-cache\r\n\r\n";
-     print $client $asset_data;
+     &webui_send_ok($client,$req,"Content-Type: application/javascript; charset=utf-8\r\nCache-Control: no-cache\r\n",$asset_data);
     } else {
      print $client "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
     }
@@ -1690,10 +1695,8 @@ sub webui_handle_request (@) {
     my $asset_name=($path eq "/assets/icc_profile.css")?"icc_profile.css":"icc_profile.js";
     my $asset_data=&webui_icc_asset($asset_name);
     if($asset_data ne "") {
-     my $len=length($asset_data);
      my $content_type=($asset_name=~/\.css\z/)?"text/css":"application/javascript";
-     print $client "HTTP/1.1 200 OK\r\nContent-Type: $content_type; charset=utf-8\r\nContent-Length: $len\r\nCache-Control: no-cache\r\n\r\n";
-     print $client $asset_data;
+     &webui_send_ok($client,$req,"Content-Type: $content_type; charset=utf-8\r\nCache-Control: no-cache\r\n",$asset_data);
     } else {
      print $client "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
     }
@@ -2416,10 +2419,9 @@ sub webui_handle_request (@) {
    elsif($path eq "/api/sessions/data" && $method eq "GET") {
     my $file=&webui_session_data_file($request_query);
     if($file ne "" && open(my $fh,"<:raw",$file)) {
-     my $size=-s $file;
-     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: $size\r\n$cors\r\n";
-     while(read($fh,my $buf,65536)){ print $client $buf; }
+     my $data=do { local $/; <$fh> };
      close($fh);
+     &webui_send_ok($client,$req,"Content-Type: application/json\r\nCache-Control: no-store\r\n$cors",$data);
     } else {
      my $result='{"status":"error","message":"Session not found"}';
      print $client "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: ".length($result)."\r\n$cors\r\n$result";
@@ -2446,8 +2448,7 @@ sub webui_handle_request (@) {
    }
    elsif($path eq "/api/meter/custom-series") {
     my $result=&webui_meter_custom_series_load($request_query);
-    my $len=length($result);
-    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+    &webui_send_ok($client,$req,"Content-Type: application/json\r\n$cors",$result);
    }
    elsif($path eq "/api/icc/profiles") {
     my $result=&webui_icc_profile_list();
@@ -2623,8 +2624,7 @@ sub webui_handle_request (@) {
      print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
     } else {
      my $result=&webui_meter_settings_load($request_query);
-     my $len=length($result);
-     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+     &webui_send_ok($client,$req,"Content-Type: application/json\r\n$cors",$result);
     }
    }
    elsif($path eq "/api/3d-lut/luts") {
@@ -19118,6 +19118,48 @@ sub webui_ui_build_digest (@) {
 }
 my $_webui_asset_missing="";
 my $_webui_html_cache;
+my $_webui_html_etag;
+my $_webui_html_gzip;
+
+# Large responses are compressed for browsers that ask for it: over Wi-Fi the
+# page alone takes many seconds uncompressed. Without the zlib module, or for a
+# client that does not ask, the data goes out as it is.
+sub webui_accepts_gzip (@) {
+ my ($req)=@_;
+ return ($req=~/^Accept-Encoding:[^\r\n]*\bgzip\b(?!\s*;\s*q=0(?:\.0*)?\s*(?:,|\r|$))/mi) ? 1 : 0;
+}
+
+sub webui_gzip (@) {
+ return undef if(!eval { require Compress::Zlib; 1 });
+ my $packed=eval { Compress::Zlib::memGzip($_[0]) };
+ return (defined($packed) && $packed ne "") ? $packed : undef;
+}
+
+# $headers ends with a line break. $packed is an already compressed copy.
+sub webui_send_ok (@) {
+ my ($client,$req,$headers,$data,$packed)=@_;
+ $data="" if(!defined($data));
+ $packed=&webui_gzip($data) if(!defined($packed) && length($data) > 16384 && &webui_accepts_gzip($req));
+ if(defined($packed)) {
+  $headers.="Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+  $data=$packed;
+ }
+ print $client "HTTP/1.1 200 OK\r\n${headers}Content-Length: ".length($data)."\r\n\r\n";
+ print $client $data;
+}
+
+# Empty while the recovery page is shown, which must never be reused.
+sub webui_html_etag (@) {
+ return "" if(!defined($_webui_html_cache));
+ $_webui_html_etag=Digest::SHA::sha1_hex($_webui_html_cache) if(!defined($_webui_html_etag));
+ return $_webui_html_etag;
+}
+
+sub webui_html_gzip (@) {
+ return undef if(!defined($_webui_html_cache));
+ $_webui_html_gzip=&webui_gzip($_webui_html_cache) if(!defined($_webui_html_gzip));
+ return $_webui_html_gzip;
+}
 
 sub _webui_asset_path (@) {
  my ($name)=@_;
