@@ -2072,6 +2072,10 @@ sub lg_picture_reset_keys_from_tv (@) {
 	  my $reset_keys=&lg_picture_reset_unique_keys(\@keys);
 	  return $reset_keys if(@{$reset_keys});
 	 }
+ # Some sets (seen on a C2) refuse a request that names no keys. Ask for the
+ # core ones by name, or the reset would have nothing to work on.
+ my $named=&lg_picture_readback_settings($session,"get_picture_reset_named_keys",[qw(brightness contrast backlight color tint sharpness)],$active_picture_mode,$tv_input,$signal_mode,$timeout);
+ return &lg_picture_reset_unique_keys([ sort keys(%{$named}) ]) if(ref($named) eq "HASH" && %{$named});
 	 return [];
 }
 
@@ -2806,7 +2810,8 @@ foreach my $attempt (@panel_payloads) {
  });
 	 if(!$basic_picture_reset_ok && &lg_picture_reset_is_blocking($generation,$basic_picture_reset_ok,$ddc_cal_reset_ok || $white_balance_reset_satisfied_by_ddc,$last_message)) {
 	  my $ddc_refusal=(ref($ddc_result) eq "HASH" && ($ddc_result->{"status"}||"") eq "error" && ($ddc_result->{"message"}||"") =~ /not mapped for picture mode/) ? $ddc_result->{"message"} : ""; # the real cause for Vivid/Standard; the generic text hid it
-		  return &json_error($last_message||$ddc_refusal||"LG TV rejected the brightness/contrast reset keys for this picture mode.",{
+	  my $nothing_asked=(!@$keys && !@reset_attempts) ? "The TV did not report its picture settings, so nothing was reset. Check that it is on and in this picture mode, then try again." : "";
+		  return &json_error($last_message||$ddc_refusal||$nothing_asked||"LG TV rejected the brightness/contrast reset keys for this picture mode.",{
 	   ip => $ip,
 	   active_picture_mode => $active_picture_mode,
 	   hdr_calman_reset_attempted => &json_bool($hdr_calman_reset_attempted),
