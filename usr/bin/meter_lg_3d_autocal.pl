@@ -4229,6 +4229,20 @@ sub fine_tune_steps {
    $steps[-1]{"level_nits"}=$levels[$l]{"nits"};
    $steps[-1]{"accent"}=1;
   }
+  # Bright patches warm the panel, and for some minutes after them it shows dim
+  # patches too bright, the dimmer the more. So the levels are read from bright
+  # to dim, and each one starts with a grey of its own to judge it by.
+  my @ordered=splice(@steps,0,2);
+  foreach my $l (reverse(0..$#levels)) {
+   my $nits=$levels[$l]{"nits"};
+   if($nits < $middle || ($nits == $middle && $l < $#levels)) {
+    push @ordered,$code_step->("Grey".($levels[$l]{"name"}||" middle"),"level_grey",[$nits,$nits,$nits]);
+    $ordered[-1]{"level_index"}=$l;
+    $ordered[-1]{"level_nits"}=$nits;
+   }
+   push @ordered,grep { $_->{"level_index"} == $l } @steps;
+  }
+  @steps=@ordered;
  }
  return @steps;
 }
@@ -4277,6 +4291,7 @@ sub fine_tune_measure {
  my ($wx,$wy)=autocal3d_target_white_xy();
  my $unit=autocal_xy_to_xyz_unit($wx,$wy);
  my ($white_y,$grey_y)=(0,0);
+ my %level_scale;
  my @rows;
  my $count=0;
  for(my $i=0;$i<@steps;$i++) {
@@ -4288,7 +4303,15 @@ sub fine_tune_measure {
    push @rows,$row;
    next;
   }
-  my $total=scalar(grep { $_->{"kind"} ne "colour" || !$keep->{$_->{"name"}} } @steps);
+  # A level grey is only needed when a colour of its level is read.
+  my $needed=sub {
+   my ($s)=@_;
+   return !$keep->{$s->{"name"}} if($s->{"kind"} eq "colour");
+   return 1 if($s->{"kind"} ne "level_grey");
+   return scalar(grep { $_->{"kind"} eq "colour" && $_->{"level_index"} == $s->{"level_index"} && !$keep->{$_->{"name"}} } @steps) ? 1 : 0;
+  };
+  next if(!$needed->($step));
+  my $total=scalar(grep { $needed->($_) } @steps);
   $count++;
   $state->{"phase"}="fine_tune_measure";
   $state->{"current_step"}=$count;
@@ -4336,9 +4359,14 @@ sub fine_tune_measure {
    }
    next;
   }
+  if($step->{"kind"} eq "level_grey") {
+   $level_scale{$step->{"level_index"}}=$xyz->[1]/$step->{"level_nits"};
+   log_line(sprintf("fine tune %s: %s reads %.3f, %+.1f%%",$label,$step->{"name"},$xyz->[1],100*($level_scale{$step->{"level_index"}}-1)));
+   next;
+  }
   # Targets follow the brightness the greys really have, so a tone curve that
   # sits slightly high or low is not mistaken for a colour error.
-  my $scale=$hdr ? $grey_y/(pq_decode_normalized(0.5)*10000) : $white_y;
+  my $scale=$hdr ? ($level_scale{$step->{"level_index"}} || $grey_y/(pq_decode_normalized(0.5)*10000)) : $white_y;
   push @rows,{ name=>$step->{"name"}, measured=>[@{$xyz}],
    # What reaches the LUT: the signal itself in SDR, and in HDR10 the light
    # after the TV's tone curve, on a 2.2 power curve that ends at its white.
