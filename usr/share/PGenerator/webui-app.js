@@ -18742,21 +18742,18 @@ function meterWorkflowClamp01(value){
  return Math.max(0,Math.min(1,numeric));
 }
 
-function meterWorkflowPhaseFraction(status){
+function meterWorkflowPhaseFraction(status,workflow){
  if(!status) return 0;
+ // One worker runs the 3D LUT, the shadow fix and the fine tune, and its step
+ // counts restart in each of them.
+ if(status.autocal3d) return meterRunLutFraction(status,workflow);
+ if(workflow==='full'&&/^(pre|post)cal-report$/.test(String(meterFullAutoCalPhase||''))){
+  const read=meterRunReportFraction(status);
+  if(read!=null) return read;
+ }
  const phase=String(status.phase||'').toLowerCase();
- // The HDR20 shadow correction runs AFTER the 3D LUT + tone-map commit
- // (worker reorder 2026-07-03). The state still carries the profile's
- // 5/5 step counts at that point, so without this the bar would show
- // 100% for the whole trim. Pin the late phases just under complete.
- if(phase.indexOf('postcal_shadow')===0) return 0.975;
- if(phase==='tone_map_upload') return 0.97;
  let total=Number(status.total_steps)||0;
  let current=Number(status.current_step)||0;
- if(status.autocal3d&&phase==='post_check'){
-  total=Number(status.post_check_total)||total;
-  current=Number(status.post_check_current)||current;
- }
  if(total>0){
   let fraction=meterWorkflowClamp01(current/total);
   const running=String(status.status||'').toLowerCase()==='running';
@@ -18769,22 +18766,6 @@ function meterWorkflowPhaseFraction(status){
  if(phase==='upload_probe') return 0.92;
  if(phase==='upload') return 0.96;
  return 0;
-}
-
-function meterWorkflowStepText(status){
- if(!status) return '';
- const phase=String(status.phase||'').toLowerCase();
- // The shadow fix has its own counters (see meterShadowFixRender); the
- // profile's finished "5/5" beside its name read as a stage that had ended.
- if(/^postcal_shadow/.test(phase)) return '';
- let total=Number(status.total_steps)||0;
- let current=Number(status.current_step)||0;
- if(status.autocal3d&&phase==='post_check'){
-  total=Number(status.post_check_total)||total;
-  current=Number(status.post_check_current)||current;
- }
- if(total>0) return Math.max(0,current)+'/'+total;
- return '';
 }
 
 function meterFullAutoCalStageIndex(){
@@ -18856,15 +18837,6 @@ function meterFullAutoCalStageWeights(){
  let reportReads=0;
  try{ reportReads=meterFullAutoCalReportSeries().reduce(function(n,s){return n+(Number(s.points)||0);},0); }catch(e){ reportReads=0; }
  if(!(reportReads>0)) reportReads=75;
- // The HDR20 shadow fix now runs inside the 3D-LUT phase, after the
- // cube + tone-map commit: zone probe (~25 reads) plus up to 6 trim
- // passes over 6 anchors with confirm re-reads (~60-90 reads). Weight
- // the 3D phase accordingly when it is enabled so the full bar does not
- // stall near the end for half an hour.
- let shadowReads=0;
- try{
-  if(meterFullAutoCalShadowFixEnabled()&&String((meterFullAutoCalConfig&&meterFullAutoCalConfig.signalMode)||'')==='hdr10') shadowReads=95;
- }catch(e){ shadowReads=0; }
  // Lattice profiling replaces the 5-point matrix profile with the chosen
  // series' full patch count — weight the 3D phase by the extra reads so the
  // bar does not crawl through a long lattice at matrix pacing.
@@ -18884,7 +18856,7 @@ function meterFullAutoCalStageWeights(){
   'precal-report':reportReads,
   'first-greyscale':80,
   'touchup-greyscale':20,
-  '3d-lut':15+latticeReads+shadowReads,
+  '3d-lut':latticeReads+meterRunLutParts(null,'full').reduce((n,part)=>n+part.reads,0),
   'dv-profile':5,
   'post-3d-polish':20,
   'postcal-report':reportReads,
@@ -18893,7 +18865,7 @@ function meterFullAutoCalStageWeights(){
 }
 
 function meterWorkflowPercent(status,workflow){
- const fraction=meterWorkflowPhaseFraction(status);
+ const fraction=meterWorkflowPhaseFraction(status,workflow);
  if(workflow==='full'){
   const stage=meterFullAutoCalStageIndex();
   const stages=meterFullAutoCalStageOrder();
@@ -18920,18 +18892,11 @@ function meterSetWorkflowProgress(status,options){
  const opts=options||{};
  const workflow=opts.workflow||'';
  const pct=meterWorkflowPercent(status,workflow);
- const stepText=meterWorkflowStepText(status);
- let text=opts.label||(status&&(status.current_name||status.message))||'Running...';
- // The shadow fix runs inside the 3D LUT worker, after the LUT is committed,
- // but what it changes is the tone curve: name the stage for that.
- const shadowStage=!!(status&&/^postcal_shadow/.test(String(status.phase||'').toLowerCase()));
- if(workflow==='full') text='Full Auto Cal: '+(shadowStage?'Tone Map':meterFullAutoCalStageLabel())+(text?(' - '+text):'');
- if(stepText) text+=' '+stepText;
- // The shadow fix panel belongs to one stage of the 3D LUT worker; any other
- // progress update (or none) takes it down.
- if(typeof meterShadowFixRender==='function') meterShadowFixRender(status);
+ const text=opts.label||(status&&(status.current_name||status.message))||'Running...';
  if(progress) progress.style.display='grid';
  if(label) label.textContent=text;
+ // Every step of a calibration run fills the same card, label included.
+ meterRunCardRender(status,workflow,text);
  if(pctText) pctText.textContent=Number.isFinite(pct)?Math.round(pct)+'%':'';
  if(bar) bar.style.display='';
  if(bar){
@@ -18962,7 +18927,7 @@ function meterClearWorkflowProgress(){
 function meterHideWorkflowProgress(){
  const progress=document.getElementById('meterProgress');
  if(progress) progress.style.display='none';
- if(typeof meterShadowFixRender==='function') meterShadowFixRender(null);
+ meterRunCardRender(null);
  meterClearWorkflowProgress();
 }
 
@@ -20024,6 +19989,7 @@ function meterClearInteractiveSelection(keepLiveReading){
  if(!keepLiveReading){
   document.getElementById('meterLiveReading').style.display='none';
   document.getElementById('meterProgress').style.display='none';
+  meterRunCardRender(null);
  }
  meterUpdateReadButtons();
 }

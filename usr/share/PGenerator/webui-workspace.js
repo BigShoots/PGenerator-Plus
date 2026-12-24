@@ -6949,10 +6949,7 @@ async function meterAutoCalApplyStatus(status){
 	  meterBuildPatchThumbs(sortedSteps,new Set(),currentKey);
 	 }
 		 if(status.status==='running'||status.status==='complete'||meterAutoCalRunning||meterActionPending) meterAutoCalSyncLgGreyState(status,currentKey);
- let progressText=status.current_name||status.message||'LG Auto Cal';
- const y=Number(status.current_luminance);
- const ty=Number(status.target_step_luminance);
- if(Number.isFinite(y)&&Number.isFinite(ty)&&ty>0) progressText+=' | Y '+y.toFixed(1)+' / '+ty.toFixed(1);
+ const progressText=status.current_name||status.message||'LG Auto Cal';
  if(status.status==='running') meterSetWorkflowProgress(status,{workflow:meterFullAutoCalRunning?'full':'greyscale',label:progressText});
  else meterHideWorkflowProgress();
 	 if(status.status==='running'){
@@ -8226,6 +8223,7 @@ function meterFullAutoCalAbort(message,isError){
   meterAutoCalSetOverlay(false,null);
  }
  document.getElementById('meterProgress').style.display='none';
+ meterRunCardRender(null);
 	 meterRestoreTargetGammaAfterAutoCal(abortedSignalMode);
  meterUpdateReadButtons();
  toast(text,!!isError);
@@ -8803,6 +8801,7 @@ async function meterFullAutoCalCaptureReportSet(stage){
  const phase=isPre?'precal-report':'postcal-report';
  const set={};
  const series=meterFullAutoCalReportSeries();
+ meterRunReport={stage:phase,series:series,index:0,reading:false};
  meterFullAutoCalPhase=phase;
  meterFullAutoCalReportData=meterFullAutoCalReportData||meterFullAutoCalDefaultReportData();
  if(!meterFullAutoCalReportData.stages||typeof meterFullAutoCalReportData.stages!=='object') meterFullAutoCalReportData.stages={};
@@ -8822,6 +8821,7 @@ async function meterFullAutoCalCaptureReportSet(stage){
   meterFullAutoCalSaveState();
   const prefix=isPre?'Pre-Cal':'Post-Cal';
   const reportLabel=prefix+' '+item.label;
+  meterRunReport={stage:phase,series:series,index:i,reading:false};
   meterSetWorkflowProgress({status:'running',current_step:i,total_steps:series.length,current_name:reportLabel},{workflow:'full',label:reportLabel});
   let status=null;
   meterInternalSeriesWorkflow={workflow:'full',label:reportLabel};
@@ -8842,6 +8842,7 @@ async function meterFullAutoCalCaptureReportSet(stage){
     targetGamutOverride:reportDvAbsolute?'p3d65':undefined
    });
    if(!started) throw new Error('Unable to start '+prefix+' '+item.label+' measurement');
+   meterRunReport={stage:phase,series:series,index:i,reading:true};
    status=await meterFullAutoCalWaitForSeriesComplete(item.label);
   }finally{
    meterInternalSeriesWorkflow=null;
@@ -8865,6 +8866,7 @@ async function meterFullAutoCalCaptureReportSet(stage){
  meterFullAutoCalReportData.stages[stage]={...(meterFullAutoCalReportData.stages[stage]||{}),status:'complete',completed_at:Date.now()};
  meterFullAutoCalSaveReportData();
  meterFullAutoCalArchiveReportData(stage+'-complete');
+ meterRunReport={stage:phase,series:series,index:series.length,reading:false};
  meterSetWorkflowProgress({status:'running',current_step:series.length,total_steps:series.length,current_name:(isPre?'Pre-Cal':'Post-Cal')+' measurements saved'},{workflow:'full',label:(isPre?'Pre-Cal':'Post-Cal')+' measurements saved'});
  meterFullAutoCalRestoreSeriesSelection();
  return true;
@@ -9092,6 +9094,7 @@ async function meterFullAutoCalGeneratePostReport(){
  meterAutoCalSetOverlay(false,null);
  meterFullAutoCalRunning=true;
  meterFullAutoCalPhase='postcal-report';
+ meterRunReport={stage:'postcal-report',series:series,index:0,reading:false};
  meterFullAutoCalSaveState();
  meterClearAutoCalStatusPollingForReport();
 // Post-cal report series: stamp the right target gamma for the verification
@@ -11385,13 +11388,11 @@ async function meterStopAutoCal(){
  toast(stopError||'LG Auto Cal stopped',!!stopError);
 }
 
-// --- Tone Mapping Shadow Fix panel -------------------------------------------
+// --- Tone Mapping Shadow Fix -------------------------------------------------
 // After an HDR 3D LUT upload the worker measures and trims the 5-30% greys for
-// roughly 20 minutes. No chart moves during it, so the run looked stalled at
-// "upload verified". This panel names the stage and shows its counters and
-// each grey's measured level against target, from the shadow_fix_progress
-// record on the status summary. A worker that does not publish the record
-// still gets the title, the explanation and the live message.
+// roughly 20 minutes. No chart moves during it, so the run card names the stage
+// and shows each grey's measured level against target, from the
+// shadow_fix_progress record on the status summary.
 // True for a shadow fix started from the Tone Map tab, outside a Full Auto Cal.
 function meterShadowFixStandalone(status){
  const p=status&&status.shadow_fix_progress;
@@ -11424,22 +11425,17 @@ function meterShadowFixStandaloneFinish(status,announce){
  try{ if(typeof meterToneMapSetStatus==='function') meterToneMapSetStatus('Shadow fix complete. '+text,false); }catch(e){}
  if(announce) toast('Tone Mapping Shadow Fix complete');
 }
-function meterShadowFixActive(status){
- return !!(status&&status.status==='running'&&/^postcal_shadow/.test(String(status.phase||'').toLowerCase()));
-}
 function meterShadowFixStageText(progress){
  const p=progress||{};
  const stage=String(p.stage||'');
  const steps=Number(p.probe_steps)||0;
  const maxPasses=Number(p.max_passes)||0;
- const total=Number(p.steps_total)>2?Number(p.steps_total):2;
- if(stage==='prepare') return 'Preparing: loading the calibrated tone curve';
- if(stage==='probe') return 'Step 1 of '+total+': finding the shadow zones of this panel'
-  +(steps?' (check '+Math.max(1,Math.min(Number(p.probe_step)||1,steps))+' of '+steps+')':'');
- if(stage==='correct') return 'Step 2 of '+total+': correction pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
+ if(stage==='prepare') return 'Loading the calibrated tone curve';
+ if(stage==='probe') return 'Finding which part of the curve sets each dark grey'+(steps?', check '+Math.max(1,Math.min(Number(p.probe_step)||1,steps))+' of '+steps:'');
+ if(stage==='correct') return 'Correcting the dark greys, pass '+(Number(p.pass)||1)+(maxPasses?' of up to '+maxPasses:'');
  if(stage==='trim'){
   const n=Number(p.pass)||1;
-  return 'Step 3 of 3: mid-tone trim, '+(n<=1?'measuring 20 to 65% grey':'re-reading the greys it moved (pass '+(n-1)+(maxPasses>1?' of up to '+(maxPasses-1):'')+')');
+  return n<=1?'Measuring the mid-tones, 20 to 65% grey':'Correcting the mid-tones, pass '+(n-1)+(maxPasses>1?' of up to '+(maxPasses-1):'');
  }
  if(stage==='finish') return 'Saving the corrected tone curve to the TV';
  return 'Measuring and trimming the shadow greys';
@@ -11464,7 +11460,8 @@ function meterShadowFixCells(progress){
  return anchors.map(ire=>{
   const cell={label:ire+'% grey',value:'–',detail:'',state:''};
   if(stage==='probe'||stage==='prepare'){
-   cell.value=resolved.has(ire)?'Zone found':'Waiting';
+   cell.value=resolved.has(ire)?'Found':'–';
+   cell.detail=resolved.has(ire)?'':'waiting';
    cell.state=resolved.has(ire)?'ok':'';
    return cell;
   }
@@ -11479,60 +11476,225 @@ function meterShadowFixCells(progress){
   return cell;
  });
 }
-function meterShadowFixRender(status){
- const panel=document.getElementById('meterShadowFixPanel');
- if(!panel) return;
- if(!meterShadowFixActive(status)){panel.style.display='none';return;}
- const progress=(status.shadow_fix_progress&&typeof status.shadow_fix_progress==='object')?status.shadow_fix_progress:{};
- const stageEl=document.getElementById('meterShadowFixStage');
- if(stageEl) stageEl.textContent=meterShadowFixStageText(progress);
- const cellsEl=document.getElementById('meterShadowFixCells');
- if(cellsEl){
-  cellsEl.textContent='';
-  meterShadowFixCells(progress).forEach(cell=>{
-   const box=document.createElement('div');
-   box.className='shadow-fix-cell'+(cell.state?' is-'+cell.state:'');
-   [['shadow-fix-cell-label',cell.label],['shadow-fix-cell-value',cell.value],['shadow-fix-cell-detail',cell.detail]].forEach(part=>{
-    if(!part[1]) return;
-    const el=document.createElement('div');
-    el.className=part[0];
-    el.textContent=part[1];
-    box.appendChild(el);
-   });
-   cellsEl.appendChild(box);
-  });
- }
- const activity=document.getElementById('meterShadowFixActivity');
- if(activity) activity.textContent=status.message?('Now: '+String(status.message)):'';
- panel.style.display='';
+// --- Run card ----------------------------------------------------------------
+// One card for every step of a calibration run: the steps as a strip, what is
+// being done now with its progress bar, one box per thing being worked on and
+// one line that says what the step is for. Every step fills the same card, so
+// none of them needs a panel of its own.
+const METER_RUN_STEPS={
+ 'precal-report':{label:'Pre-cal',note:'Reads the picture as it is now, for the report.'},
+ 'first-greyscale':{label:'Greyscale',note:'Adjusts each grey until its colour and brightness land on target.'},
+ 'touchup-greyscale':{label:'Touch-up',note:'Goes over the greys once more with the 3D LUT loaded.'},
+ '3d-lut':{label:'3D LUT',note:'Measures the colours of the panel, builds the 3D LUT and loads it on the TV.'},
+ 'shadow-fix':{label:'Shadow fix',note:'Trims the HDR tone curve until the dark greys and mid-tones land on target. Dark patches read slowly, so this takes roughly 20 minutes, and the charts do not change while it runs.'},
+ 'fine-tune':{label:'Fine tune',note:'Measures colours through the LUT and corrects what is still off, up to twice. The LUT that measures best stays on the TV.'},
+ 'dv-profile':{label:'Dolby Vision profile',note:'Measures the panel and loads its Dolby Vision profile on the TV.'},
+ 'post-3d-polish':{label:'Polish',note:'Corrects the greys that moved once the calibration was saved.'},
+ 'postcal-report':{label:'Post-cal',note:'Reads the finished calibration, for the report.'}
+};
+const METER_RUN_TITLES={full:'Full Auto Cal',greyscale:'Greyscale Auto Cal','3d-lut':'3D LUT Auto Cal','dv-profile':'Dolby Vision profile'};
+
+// The 3D LUT worker also runs the shadow fix and the fine tune.
+function meterRunLutStep(status){
+ const s=status||{},phase=String(s.phase||'').toLowerCase();
+ if(/^fine_tune/.test(phase)) return 'fine-tune';
+ if(/^postcal_shadow/.test(phase)) return 'shadow-fix';
+ if(s.fine_tune&&s.fine_tune.stage==='done') return 'fine-tune';
+ return s.shadow_fix_progress?'shadow-fix':'3d-lut';
+}
+// Which of those three a run has, with the readings each one takes.
+function meterRunLutParts(status,workflow){
+ const s=status||{},cfg=(workflow==='full'&&meterFullAutoCalConfig)||{};
+ const hdr=String(s.signal_mode||cfg.signalMode||'').toLowerCase()==='hdr10';
+ const step=meterRunLutStep(s);
+ const parts=[{key:'3d-lut',reads:15+Math.max(0,(Number(s.profile_total)||0)-5)}];
+ if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:95});
+ if(step==='fine-tune'||s.fine_tune_after||(workflow==='full'&&(hdr?cfg.hdrLutBuilder==='finetune':!!cfg.fineTuneAfter))) parts.push({key:'fine-tune',reads:hdr?104:74});
+ return parts;
+}
+function meterRunSteps(status,workflow){
+ if(workflow==='3d-lut') return meterRunLutParts(status,workflow).map(p=>p.key);
+ if(workflow!=='full') return [];
+ const keys=[];
+ meterFullAutoCalStageOrder().forEach(stage=>{
+  if(stage==='3d-lut') meterRunLutParts(status,workflow).forEach(p=>keys.push(p.key));
+  else if(stage!=='complete') keys.push(stage);
+ });
+ return keys;
+}
+function meterRunCurrentStep(status,workflow){
+ if(workflow==='greyscale') return 'first-greyscale';
+ if(workflow==='dv-profile') return 'dv-profile';
+ if(workflow==='3d-lut') return meterRunLutStep(status);
+ const stage=String(meterFullAutoCalPhase||'');
+ return stage==='3d-lut'?meterRunLutStep(status):stage;
 }
 
-function meterLg3dAutoCalSummary(status){
- if(!status) return '';
- const bits=[];
- if(status.method) bits.push(String(status.method).toUpperCase()+(status.fine_tune_after?' + FINE TUNE':''));
- // After the LUT upload an HDR run can spend many minutes in the Tone Mapping
- // Shadow Fix. With "upload verified" as the last words of the label that
- // read as a stalled upload, so name the stage and show what it is doing.
- if(/^postcal_shadow/.test(String(status.phase||'').toLowerCase())){
-  bits.push('Tone Mapping Shadow Fix');
-  return bits.join(' | ');
+// How far the 3D LUT worker is, 0 to 1, over all the parts it runs.
+function meterRunLutFraction(status,workflow){
+ const s=status||{},phase=String(s.phase||'').toLowerCase(),step=meterRunLutStep(s);
+ const ratio=(a,b)=>Number(b)>0?Math.max(0,Math.min(1,(Number(a)||0)/Number(b))):0;
+ let within=0;
+ if(step==='3d-lut'){
+  const at={building:0.8,solving:0.8,upload_probe:0.88,upload:0.9,upload_retry:0.9,tone_map_upload:0.95,post_check:0.97,dpg_shadow_smoothing:0.98};
+  within=at[phase]!=null?at[phase]:0.75*ratio(s.current_step,s.total_steps);
+ }else if(step==='shadow-fix'){
+  const p=s.shadow_fix_progress||{},pass=Math.max(0,(Number(p.pass)||1)-1);
+  within=p.stage==='probe'?0.3*ratio((Number(p.probe_step)||1)-1,p.probe_steps)
+   :p.stage==='correct'?0.3+0.5*ratio(pass,p.max_passes)
+   :p.stage==='trim'?0.8+0.15*ratio(pass,p.max_passes)
+   :p.stage==='finish'?0.97:0;
+ }else{
+  const f=s.fine_tune||{},round=Number(f.round)||0,read=ratio(f.current,f.total);
+  within=f.stage==='done'?1:f.stage==='measure'?0.5*read:f.stage==='check'?(round>1?0.75:0.5)+0.25*read:(round>1?0.75:0.5);
  }
- const phase=String(status.phase||'').replace(/_/g,' ');
- if(phase){
-  if(String(status.phase||'').toLowerCase()==='drift_anchor'){
-   bits.push('WRGB drift re-anchor (not a profile patch)');
-  } else {
-   bits.push(phase);
+ let done=0,total=0;
+ meterRunLutParts(s,workflow).forEach(p=>{
+  if(p.key===step) done=total+within*p.reads;
+  total+=p.reads;
+ });
+ return total>0?done/total:0;
+}
+
+// The report reads one series after another; set while it does.
+let meterRunReport=null;
+function meterRunReportFraction(status){
+ const r=meterRunReport;
+ if(!r||r.stage!==meterFullAutoCalPhase||!r.series.length) return null;
+ const total=r.series.reduce((n,x)=>n+(Number(x.points)||0),0);
+ if(!(total>0)) return null;
+ const before=r.series.slice(0,r.index).reduce((n,x)=>n+(Number(x.points)||0),0);
+ const now=r.series[r.index],steps=Number(status&&status.total_steps)||0;
+ const read=(r.reading&&now&&steps>0)?Math.min(1,(Number(status.current_step)||0)/steps)*(Number(now.points)||0):0;
+ return Math.min(1,(before+read)/total);
+}
+
+// The five matrix patches by colour; any other profile patch keeps its name.
+function meterRunPatchName(name){
+ const m=String(name||'').match(/^profile ([WRGBK]) (100|0)%$/i);
+ if(!m) return String(name||'');
+ return m[2]==='0'?'Black':({W:'White',R:'Red',G:'Green',B:'Blue',K:'Black'})[m[1].toUpperCase()];
+}
+
+// What is being done now, in one line.
+function meterRunNowText(status,step,fallback){
+ const s=status||{},phase=String(s.phase||'').toLowerCase();
+ const of=(a,b)=>Number(b)>0?', '+Math.max(1,Math.min(Number(a)||1,Number(b)))+' of '+Number(b):'';
+ if(step==='shadow-fix'&&/^postcal_shadow/.test(phase)) return meterShadowFixStageText(s.shadow_fix_progress);
+ if(step==='fine-tune'&&s.fine_tune){
+  const f=s.fine_tune,round=Number(f.round)||1;
+  if(f.restoring) return 'Putting the best LUT back on the TV';
+  if(f.stage==='measure') return 'Measuring colours through the LUT'+of(f.current,f.total);
+  if(f.stage==='correct') return 'Working out correction '+round;
+  if(f.stage==='upload') return 'Loading correction '+round+' on the TV';
+  if(f.stage==='check') return 'Checking correction '+round+of(f.current,f.total);
+ }
+ if(step==='3d-lut'){
+  const fixed={building:'Building the 3D LUT',solving:'Building the 3D LUT',upload_probe:'Checking that the TV accepts the LUT',upload:'Loading the 3D LUT on the TV',
+   tone_map_upload:'Loading the tone map on the TV',drift_anchor:'Reading white again to follow panel drift',dpg_shadow_smoothing:'Smoothing the shadow end of the greyscale curve'}[phase];
+  if(fixed) return fixed;
+  if(phase==='profile') return 'Measuring '+(meterRunPatchName(s.current_name)||'the panel')+of(s.current_step,s.total_steps);
+ }
+ if(step==='first-greyscale'||step==='touchup-greyscale'||step==='post-3d-polish'){
+  const grey=String(s.current_name||'').match(/^Auto Cal\s+([0-9.]+)%/i);
+  if(grey) return 'Adjusting '+grey[1]+'% grey'+of(s.current_step,s.total_steps);
+ }
+ if(meterRunReport&&meterRunReport.stage===step&&meterRunReport.reading){
+  const now=meterRunReport.series[meterRunReport.index];
+  if(now) return 'Reading '+now.label+of(s.current_step,s.total_steps);
+ }
+ return String(fallback||s.current_name||s.message||'Running...');
+}
+
+// The boxes: {label,value,detail,state}. state is 'ok', 'off', 'now' for the
+// one being worked on, or 'prev' for a value from the pass before.
+function meterRunCells(status,step){
+ const s=status||{},num=v=>v!=null&&v!==''&&isFinite(Number(v))?Number(v):null;
+ const light=v=>v>=100?v.toFixed(0):v>=1?v.toFixed(1):v.toFixed(3);
+ if(step==='shadow-fix') return meterShadowFixCells(s.shadow_fix_progress);
+ if(step==='fine-tune'){
+  const f=s.fine_tune||{},scores=Array.isArray(f.scores)?f.scores:[];
+  if(!f.stage) return [];
+  const kept=scores.filter(x=>x.kept).pop();
+  const cells=scores.map(x=>({label:Number(x.round)?'Correction '+Number(x.round):'First LUT',value:Number(x.mean).toFixed(2),
+   detail:'highest '+Number(x.max).toFixed(2)+(Number(x.round)&&!x.kept?', not kept':''),state:x===kept?'ok':'prev'}));
+  const round=Number(f.round)||0;
+  if(f.stage!=='done'&&!scores.some(x=>Number(x.round)===round)) cells.push({label:round?'Correction '+round:'First LUT',value:'–',
+   detail:f.stage==='measure'||f.stage==='check'?'measuring':f.stage==='upload'?'loading':'working it out',state:'now'});
+  if(cells.length) cells[0].unit='average ΔE 2000';
+  return cells;
+ }
+ if(step==='3d-lut'){
+  const total=num(s.profile_total)||num(s.profile_patch_count)||0,readings=Array.isArray(s.readings)?s.readings:[];
+  if(!total) return [];
+  if(total>9){
+   const white=num(s.white_y);
+   return [{label:'Colours measured',value:readings.length+' of '+total,detail:'',state:readings.length>=total?'ok':'now'}]
+    .concat(white?[{label:'Peak white',value:light(white),detail:'cd/m²',state:''}]:[]);
   }
+  const steps=Array.isArray(s.steps)&&s.steps.length===total?s.steps:[];
+  return steps.map((p,i)=>{
+   const rd=readings.find(r=>r&&r.name===p.name),y=rd?num(rd.luminance!=null?rd.luminance:rd.Y):null;
+   const now=!rd&&i===readings.length&&/^(profile|drift_anchor)$/.test(String(s.phase||''));
+   return {label:meterRunPatchName(p.name),value:y==null?'–':light(y),detail:y==null?(now?'measuring':'waiting'):'cd/m²',state:now?'now':''};
+  });
  }
- // NOTE: the patch counter (current_step/total_steps) is already appended to
- // the progress label by meterWorkflowStepText() in meterSetWorkflowProgress,
- // so do NOT repeat it here -- that produced "... | 4/63 patches 4/63".
- if(status.export&&status.export.cube_path) bits.push('export ready');
- if(status.upload_verified) bits.push('upload verified');
- else if(status.upload_supported===false) bits.push('upload unavailable');
- return bits.join(' | ');
+ if(step==='first-greyscale'||step==='touchup-greyscale'||step==='post-3d-polish'){
+  if(!s.autocal) return [];
+  const y=num(s.current_luminance),target=num(s.target_step_luminance),de=num(s.current_delta_e);
+  const limits=s.current_effective_de_limits||{},goal=num(limits.target_delta_e)||num(s.target_delta_e);
+  const done=num(s.hdr20_1d_dpg_anchors_done)!=null?num(s.hdr20_1d_dpg_anchors_done):num(s.sdr_1d_dpg_anchors_done);
+  const form=({deitp:'ΔE ITP',de2000:'ΔE 2000'})[String(s.delta_e_formula||'').toLowerCase()]||'ΔE';
+  const white=num(s.calibrated_white_luminance);
+  const cells=[
+   {label:'Luminance',value:y==null?'–':light(y),detail:target>0?'target '+light(target)+' cd/m²':'cd/m²',state:''},
+   {label:form,value:de==null?'–':de.toFixed(2),detail:goal?'target '+goal.toFixed(2)+' or less':'',state:de==null||!goal?'':de<=goal?'ok':'off'}
+  ];
+  if(white) cells.push({label:'Peak white',value:light(white),detail:'cd/m²',state:''});
+  if(done!=null) cells.push({label:'Greys finished',value:String(done),detail:Number(s.total_steps)>0?'of '+Number(s.total_steps):'',state:''});
+  return cells;
+ }
+ if(meterRunReport&&meterRunReport.stage===step){
+  const r=meterRunReport;
+  return r.series.map((x,i)=>({label:x.label,value:i<r.index?'Done':(i===r.index&&r.reading)?(Number(s.current_step)||0)+' of '+(Number(s.total_steps)||x.points):x.points+' patches',
+   detail:i<r.index?x.points+' patches':(i===r.index&&r.reading)?'reading':'waiting',state:i<r.index?'ok':(i===r.index&&r.reading)?'now':''}));
+ }
+ return [];
+}
+
+function meterRunCardRender(status,workflow,fallback){
+ const card=document.getElementById('meterRunCard');
+ if(!card) return;
+ const on=!!(status&&METER_RUN_TITLES[workflow]);
+ card.classList.toggle('is-run',on);
+ if(!on) return;
+ const el=id=>document.getElementById(id);
+ const step=meterRunCurrentStep(status,workflow),steps=meterRunSteps(status,workflow),at=steps.indexOf(step);
+ const solo=workflow==='3d-lut'&&meterShadowFixStandalone(status)?'Tone Mapping Shadow Fix':(workflow==='3d-lut'&&status.fine_tune&&status.fine_tune.standalone)?'3D LUT fine tune':'';
+ const mode=String(status.signal_mode||(workflow==='full'&&meterFullAutoCalConfig&&meterFullAutoCalConfig.signalMode)||getVal('signal_mode')||'').toLowerCase();
+ el('meterRunTitle').textContent=solo||METER_RUN_TITLES[workflow];
+ el('meterRunMode').textContent=({sdr:'SDR',hdr10:'HDR10',hlg:'HLG',dv:'Dolby Vision'})[mode]||'';
+ // Rebuild only what changed, so a poll does not restart the animation or
+ // make a screen reader repeat the card.
+ const fill=(box,key,build)=>{ if(box.dataset.key!==key){ box.dataset.key=key; box.textContent=''; build(box); } };
+ const add=(parent,tag,cls,text)=>{ const n=document.createElement(tag); n.className=cls; if(text!=null) n.textContent=text; parent.appendChild(n); return n; };
+ const strip=solo||steps.length<2?[]:steps;
+ fill(el('meterRunSteps'),strip.join('|')+'@'+at,box=>strip.forEach((key,i)=>{
+  const state=i<at?'done':i===at?'now':'next';
+  const li=add(box,'li','run-step is-'+state);
+  add(li,'span','run-step-mark',state==='done'?'✓':String(i+1));
+  add(li,'span','run-step-name',METER_RUN_STEPS[key].label);
+  if(state==='now') li.setAttribute('aria-current','step');
+ }));
+ const cells=meterRunCells(status,step);
+ fill(el('meterRunCells'),JSON.stringify(cells),box=>cells.forEach(cell=>{
+  const n=add(box,'div','run-cell'+(cell.state?' is-'+cell.state:''));
+  add(n,'div','run-cell-label',cell.label);
+  add(n,'div','run-cell-value',cell.value);
+  add(n,'div','run-cell-detail',(cell.unit?cell.unit+', ':'')+(cell.detail||'')||' ');
+ }));
+ el('meterRunNote').textContent=(METER_RUN_STEPS[step]||{}).note||'';
+ el('meterProgressLabel').textContent=meterRunNowText(status,step,fallback);
 }
 
 function meterLg3dPostCheckReadings(status){
@@ -12353,13 +12515,10 @@ function meterLg3dApplyStatus(status){
  // profile being read (lattice series or 5-point matrix W/R/G/B/K) instead of
  // leaving the previous colour/ColorChecker run on the chart.
  if(!meterLg3dApplyPostCheckStatus(status)&&!meterLg3dApplyLatticeProfileStatus(status)) meterLg3dApplyProfileStatus(status);
- const summary=meterLg3dAutoCalSummary(status);
  const standaloneShadow=meterShadowFixStandalone(status);
  const fineTune=lgLutFineTuneActive(status);
  if(fineTune&&status.status==='running') lgLutFineTuneRender(status);
- const labelText=fineTune?(status.message||status.current_name||'3D LUT fine tune'):standaloneShadow
-  ? 'Tone Mapping Shadow Fix: '+(status.current_name||status.message||'working')
-  : (status.current_name||status.message||'LG 3D LUT AutoCal')+(summary?' | '+summary:'');
+ const labelText=status.current_name||status.message||'LG 3D LUT AutoCal';
  window._meterShadowFixStandaloneRunning=standaloneShadow&&status.status==='running';
  if(standaloneShadow) meterShadowFixStandaloneStatus(status);
  if(status.status==='running') meterSetWorkflowProgress(status,{workflow:meterFullAutoCalRunning?'full':'3d-lut',label:labelText});
@@ -13930,6 +14089,7 @@ async function meterPollSeries(){
    }
   if(!(meterInternalSeriesWorkflow&&meterFullAutoCalRunning)){
    document.getElementById('meterProgress').style.display='none';
+   meterRunCardRender(null);
   }
   // Completion beep: only for operator-started Read Series / Read Selection
   // (armed at start). AutoCal report series, the Build 3D LUT flow and any
@@ -21991,6 +22151,7 @@ function meterApplyClearedState(showToastMsg){
  _selectedColorReadingName=null;
  _colorDetailPinned=false;
  document.getElementById('meterProgress').style.display='none';
+ meterRunCardRender(null);
  document.getElementById('meterLiveReading').style.display='none';
  document.getElementById('meterExportRow').style.display='none';
  meterResetLiveReadingDisplay();
