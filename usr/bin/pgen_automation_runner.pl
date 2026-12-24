@@ -412,6 +412,15 @@ sub _heartbeat {
     die 'Unable to write automation execution heartbeat' if !_write_execution($saved);
 }
 
+# An OLED reads too high near black for some minutes after bright calibration
+# colours, so it rests before the after readings. A job that asks for no settle
+# time gets none here either.
+sub _panel_rest_seconds {
+    my ($item, $stages) = @_;
+    return 0 if !$stages->{calibration} || !(0+($item->{settle_seconds}//8));
+    return ($item->{display_type}||'') =~ /oled/i ? 180 : 0;
+}
+
 sub _sleep_controlled {
     my ($seconds, $ignore_stop) = @_;
     $seconds = 0 if !defined($seconds) || $seconds < 0;
@@ -5640,6 +5649,12 @@ sub _run_item {
             die('Unable to switch DV to Absolute map') if !_set_dv_map($item, '1');
             my $verified = _read_and_verify_settings($item_number, $item, 'c10')->{verified};
             die($::LAST_ERROR || 'Settings did not verify before post-readings') if !$verified && $verified ne 'unverifiable';
+            my $rest=_panel_rest_seconds($item,$stages);
+            if ($rest) {
+                _log_action('Letting the panel rest on black for '.$rest.' s before the after readings');
+                _api('POST','/api/pattern',{name=>'stop'},10);
+                _sleep_controlled($rest) or die('Automation stopped');
+            }
             die($::LAST_ERROR || 'Post-readings failed') if !_run_series($item_number, $item, 'post');
             my $quality = _quality_stage($item_number, $item);
             die($::LAST_ERROR || 'Unable to persist quality results') if ref($quality) ne 'HASH';

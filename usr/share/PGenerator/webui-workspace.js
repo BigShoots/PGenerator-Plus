@@ -8691,6 +8691,39 @@ function meterFullAutoCalConfirmDialog(options){
  return new Promise(resolve=>{ meterFullAutoCalConfirmResolver=resolve; });
 }
 
+// An OLED that has just shown bright calibration colours reads too high near
+// black for some minutes (5% was 7% high a minute after a 3D LUT run on a C2,
+// and 4.5% high after a longer rest). It rests on black before the after
+// readings; time already spent resting since the calibration ended counts.
+const METER_PANEL_REST_MS=180000;
+let meterPanelRestSince=0;
+let meterPanelRestSkip=false;
+function meterPanelRestNeededMs(now){
+ if(!/oled/i.test(String(getEffectiveDisplayType()||''))) return 0;
+ const rested=meterPanelRestSince>0?Math.max(0,now-meterPanelRestSince):0;
+ return Math.max(0,METER_PANEL_REST_MS-rested);
+}
+async function meterPanelRestBeforePostCal(){
+ const end=Date.now()+meterPanelRestNeededMs(Date.now());
+ if(end-Date.now()<1000) return;
+ meterPanelRestSkip=false;
+ await meterStopCalibrationPattern();
+ const label=document.getElementById('meterProgressLabel');
+ const button=document.createElement('button');
+ button.type='button';button.className='btn btn-sm btn-secondary';button.textContent='Start readings now';button.style.marginLeft='8px';
+ button.title='An OLED reads slightly too bright near black right after calibration patches. The rest lets it recover.';
+ button.onclick=()=>{ meterPanelRestSkip=true; };
+ if(label&&label.parentNode) label.parentNode.insertBefore(button,label.nextSibling);
+ try{
+  while(meterFullAutoCalRunning&&!meterPanelRestSkip&&Date.now()<end){
+   const left=Math.ceil((end-Date.now())/1000);
+   const text='Letting the panel rest on black before the readings, '+Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:1,current_name:text},{workflow:'full',label:text});
+   await meterFullAutoCalSleep(500);
+  }
+ }finally{ button.remove(); }
+}
+
 function meterFullAutoCalSleep(ms){
  return new Promise(resolve=>setTimeout(resolve,ms));
 }
@@ -9119,6 +9152,8 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
+  await meterPanelRestBeforePostCal();
+  if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');
   meterSetWorkflowProgress({status:'running',current_step:1,total_steps:1,current_name:'Generating Full AutoCal report'},{workflow:'full',label:'Generating Full AutoCal report'});
@@ -10138,6 +10173,7 @@ function meterFullAutoCalRestoreCompletedGreyscaleChart(status){
 }
 
 function meterFullAutoCalComplete(touchupStatus,options){
+ meterPanelRestSince=Date.now();
  const skipTouchup=!!(options&&options.skipTouchup);
  const post3dPolish=String(touchupStatus&&touchupStatus.full_autocal_phase||'')==='post-3d-polish';
  const dvProfileComplete=String((meterFullAutoCalConfig&&meterFullAutoCalConfig.signalMode)||'').toLowerCase()==='dv';
