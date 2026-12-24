@@ -8693,12 +8693,15 @@ function meterFullAutoCalConfirmDialog(options){
 // near black. It settles on black right before the after readings, about as
 // long as the greyscale worker's committed-state settle.
 const METER_PANEL_REST_MS=20000;
+// The greyscale series ends on its brightest patches, so the panel settles
+// again before the ColorChecker.
+const METER_COLOUR_REST_MS=25000;
 let meterPanelRestSkip=false;
-function meterPanelRestNeededMs(){
- return /oled/i.test(String(getEffectiveDisplayType()||''))?METER_PANEL_REST_MS:0;
+function meterPanelRestNeededMs(ms){
+ return /oled/i.test(String(getEffectiveDisplayType()||''))?(ms||METER_PANEL_REST_MS):0;
 }
-async function meterPanelRestBeforePostCal(){
- const rest=meterPanelRestNeededMs();
+async function meterPanelRest(ms,before){
+ const rest=meterPanelRestNeededMs(ms);
  if(!rest) return;
  meterPanelRestSkip=false;
  await meterStopCalibrationPattern();
@@ -8706,13 +8709,13 @@ async function meterPanelRestBeforePostCal(){
  const label=document.getElementById('meterProgressLabel');
  const button=document.createElement('button');
  button.type='button';button.className='btn btn-sm btn-secondary';button.textContent='Start readings now';button.style.marginLeft='8px';
- button.title='An OLED reads slightly too bright near black right after calibration patches. Settling on black lets it recover.';
+ button.title='An OLED reads slightly too bright right after bright patches. Settling on black lets it recover.';
  button.onclick=()=>{ meterPanelRestSkip=true; };
  if(label&&label.parentNode) label.parentNode.insertBefore(button,label.nextSibling);
  try{
   while(meterFullAutoCalRunning&&!meterPanelRestSkip&&Date.now()<end){
    const left=Math.ceil((end-Date.now())/1000);
-   const text='Settling the panel on black before the readings, '+left+' s';
+   const text='Settling the panel on black before '+before+', '+left+' s';
    meterSetWorkflowProgress({status:'running',current_step:0,total_steps:1,current_name:text},{workflow:'full',label:text});
    await meterFullAutoCalSleep(500);
   }
@@ -8822,6 +8825,10 @@ async function meterFullAutoCalCaptureReportSet(stage){
   const prefix=isPre?'Pre-Cal':'Post-Cal';
   const reportLabel=prefix+' '+item.label;
   meterRunReport={stage:phase,series:series,index:i,reading:false};
+  if(i&&item.type==='colors'&&series[i-1].type==='greyscale'){
+   await meterPanelRest(METER_COLOUR_REST_MS,'the '+item.label);
+   if(!meterFullAutoCalRunning) return false;
+  }
   meterSetWorkflowProgress({status:'running',current_step:i,total_steps:series.length,current_name:reportLabel},{workflow:'full',label:reportLabel});
   let status=null;
   meterInternalSeriesWorkflow={workflow:'full',label:reportLabel};
@@ -9152,7 +9159,7 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
-  await meterPanelRestBeforePostCal();
+  await meterPanelRest(METER_PANEL_REST_MS,'the readings');
   if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');
