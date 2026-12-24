@@ -926,18 +926,18 @@ __PG_LOGO_DARK__
   </div>
 
   <!-- Series Status -->
-  <div id="meterProgress" class="meter-workflow-progress-wrap" style="display:none;margin-bottom:6px">
-   <div class="meter-workflow-progress-label">
-    <span id="meterProgressLabel">Ready</span>
+  <div id="meterRunCard" class="run-card">
+   <div class="run-head"><span id="meterRunTitle" class="run-title"></span><span id="meterRunMode" class="run-mode"></span></div>
+   <ol id="meterRunSteps" class="run-steps"></ol>
+   <div id="meterProgress" class="meter-workflow-progress-wrap" style="display:none;margin-bottom:6px">
+    <div class="meter-workflow-progress-label">
+     <span id="meterProgressLabel">Ready</span>
+    </div>
+    <div id="meterWorkflowProgressBar" class="meter-workflow-progress"><div id="meterWorkflowProgressFill" class="meter-workflow-progress-fill"></div></div>
+    <span id="meterProgressPercent" class="meter-workflow-progress-percent"></span>
    </div>
-   <div id="meterWorkflowProgressBar" class="meter-workflow-progress"><div id="meterWorkflowProgressFill" class="meter-workflow-progress-fill"></div></div>
-   <span id="meterProgressPercent" class="meter-workflow-progress-percent"></span>
-  </div>
-  <div id="meterShadowFixPanel" class="shadow-fix-panel" style="display:none" aria-live="polite">
-   <div class="shadow-fix-head"><span class="shadow-fix-title">Tone Mapping Shadow Fix</span><span id="meterShadowFixStage" class="shadow-fix-stage"></span></div>
-   <div class="shadow-fix-note">The 3D LUT is uploaded. This stage measures the 5 to 30% greys and trims the HDR tone curve so shadows land on target, then does the same for the mid-tones up to where the TV's highlight roll-off starts. Dark patches read slowly, so it adds roughly 20 minutes, and the charts do not change while it runs.</div>
-   <div id="meterShadowFixCells" class="shadow-fix-cells"></div>
-   <div id="meterShadowFixActivity" class="shadow-fix-activity"></div>
+   <div id="meterRunCells" class="run-cells"></div>
+   <div id="meterRunNote" class="run-note"></div>
   </div>
 
   <div id="meterGreyProfileModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10000;align-items:center;justify-content:center;padding:18px;box-sizing:border-box">
@@ -1129,11 +1129,11 @@ __PG_LOGO_DARK__
   </div>
 
   <div id="lutSolveProgressModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:100050;align-items:center;justify-content:center;padding:18px;box-sizing:border-box">
-   <div style="width:min(440px,100%);background:#111723;border:1px solid #2a3140;border-radius:10px;padding:20px;box-sizing:border-box;text-align:center">
+   <div style="width:min(440px,100%);background:var(--surface-modal);border:1px solid var(--border);border-radius:8px;padding:20px;box-sizing:border-box;text-align:center">
     <div class="apply-settings-spinner" style="margin:0 auto 14px"></div>
-    <div id="lutSolveProgressTitle" style="font-size:.95rem;font-weight:700;color:#eee;margin-bottom:8px">Building 3D LUT</div>
+    <div id="lutSolveProgressTitle" style="font-size:.95rem;font-weight:700;color:var(--text);margin-bottom:8px">Building 3D LUT</div>
     <div id="lutSolveProgressMsg" style="font-size:.8rem;color:var(--text2);line-height:1.5;margin-bottom:12px">Starting solve&hellip;</div>
-    <div style="height:10px;border-radius:3px;background:#0d0f18;border:1px solid rgba(255,255,255,.12);overflow:hidden;text-align:left">
+    <div style="height:8px;border-radius:999px;background:var(--surface-field);border:1px solid var(--border);overflow:hidden;text-align:left">
      <div id="lutSolveProgressFill" class="meter-workflow-progress-fill active" style="width:8%;height:100%"></div>
     </div>
     <div id="lutSolveProgressDetail" style="font-size:.7rem;color:var(--text2);margin-top:10px;line-height:1.4">&nbsp;</div>
