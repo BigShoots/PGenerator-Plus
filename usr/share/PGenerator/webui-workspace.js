@@ -8378,8 +8378,16 @@ function meterFullAutoCalLevelChanged(){
  const rows={meterFullAutoCalDarkDetailRow:opts.showDarkDetailChoice,meterFullAutoCalShadowFixRow:opts.showShadowFixChoice,
   meterFullAutoCalHdrBuilderRow:opts.showHdrBuilderChoice,meterFullAutoCalProfilingRow:opts.showProfilingChoice};
  Object.keys(rows).forEach(id=>{ const row=el(id); if(row) row.style.display=(rows[id]&&!preset)?'':'none'; });
+ meterFullAutoCalAdvancedLayout(!preset);
  const hint=el('meterFullAutoCalLevelHint');
  if(hint) hint.textContent=preset?METER_CAL_LEVEL_HINTS[mode][level]:METER_CAL_LEVEL_HINTS.advanced;
+}
+// Advanced settings take a second column, so the popup is wider with them.
+function meterFullAutoCalAdvancedLayout(on){
+ const block=document.getElementById('meterFullAutoCalAdvancedBlock');
+ if(block) block.style.display=on?'':'none';
+ const card=document.querySelector('#meterAutoCalOverlay .meter-autocal-card');
+ if(card) card.classList.toggle('fac-wide',on);
 }
 // Last hand-picked SDR profiling. Default Matrix + Fine tune.
 function meterFullAutoCalRestoreProfiling(){
@@ -8639,6 +8647,7 @@ function meterFullAutoCalResolveConfirm(accepted){
  }
  meterFullAutoCalConfirmResolver=null;
  meterFullAutoCalConfirmOptions=null;
+ meterFullAutoCalAdvancedLayout(false);
  const overlay=document.getElementById('meterAutoCalOverlay');
  if(overlay) overlay.setAttribute('aria-hidden','true');
  document.body.classList.remove('meter-autocal-active');
@@ -8750,6 +8759,7 @@ function meterFullAutoCalConfirmDialog(options){
 	 // is Advanced.
 	 const levelRow=document.getElementById('meterFullAutoCalLevelRow');
 	 if(levelRow) levelRow.style.display=opts.showLevelChoice?'':'none';
+	 meterFullAutoCalAdvancedLayout(false);
 	 if(opts.showLevelChoice){
 	  const mode=meterCalLevelMode();
 	  meterCalLevelFillSelect(document.getElementById('meterFullAutoCalLevel'),mode,meterCalLevelPref(mode));

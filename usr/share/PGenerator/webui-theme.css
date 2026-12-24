@@ -216,6 +216,14 @@ body.ui-offline .offline-mask{display:flex}
 body.meter-autocal-active .dashboard,body.meter-autocal-active .site-footer{filter:grayscale(.25);opacity:.42;pointer-events:none;user-select:none}
 body.meter-autocal-active .meter-autocal-mask{display:flex}
 .meter-autocal-card{width:min(480px,calc(100vw - 36px));max-width:100%;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 22px 70px rgba(0,0,0,.48);padding:16px;box-sizing:border-box}
+/* A step taller than the window scrolls inside the popup. */
+#meterAutoCalOverlay .meter-autocal-card{max-height:calc(100vh - 36px);overflow-y:auto}
+/* Advanced settings of Full Auto Cal sit beside the workflow, not under it. */
+#meterAutoCalOverlay .meter-autocal-card.fac-wide{width:min(980px,calc(100vw - 36px))}
+@media(min-width:821px){
+.fac-wide #meterFullAutoCalConfirmBox{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:28px}
+.fac-wide .fac-advanced{margin-top:0;border-top:0;padding-top:0;border-left:1px solid var(--border);padding-left:28px}
+}
 .meter-autocal-step-box{background:var(--surface-inset)}
 /* Full Auto Cal confirm step. The step previously rendered as a title, one
    dense run-on paragraph, and option rows whose hints were crammed inline

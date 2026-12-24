@@ -2311,6 +2311,7 @@ __PG_AUTOMATION_CARD__
 	   <div id="meterAutoCalUploadRetryDetail" style="font-size:.72rem;color:var(--text2);line-height:1.45;margin-top:8px"></div>
 	  </div>
 	  <div id="meterFullAutoCalConfirmBox" class="meter-autocal-step-box" style="display:none;margin:-2px 0 12px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15">
+	  <div class="fac-main">
 	   <div id="meterFullAutoCalConfirmTitle" style="font-size:.9rem;color:var(--text);font-weight:700;margin-bottom:6px">Full Auto Cal</div>
 		   <div id="meterFullAutoCalConfirmMessage" class="fac-summary">Resets the active LG greyscale DDC state and 3D LUT baseline, then runs the full calibration in one pass:
 		    <ol class="fac-stages">
@@ -2345,13 +2346,6 @@ __PG_AUTOMATION_CARD__
 		     </span>
 		     <span class="fac-option-hint" id="meterFullAutoCalLevelHint"></span>
 		    </div>
-		    <label id="meterFullAutoCalDarkDetailRow" class="fac-option" style="display:none">
-		     <span class="fac-option-main">
-		      <input type="checkbox" id="meterFullAutoCalDarkDetailEnabled">
-		      Dark Detail
-		     </span>
-		     <span class="fac-option-hint" id="meterFullAutoCalDarkDetailHint">Calibrates additional patches between the standard points, concentrated in the dark end, so those levels are measured instead of interpolated. Adds roughly 20 minutes to the run.</span>
-		    </label>
 		    <div id="meterFullAutoCalDvPatchRangeRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">DV patch range</span>
 		     <span class="fac-option-controls">
@@ -2363,6 +2357,17 @@ __PG_AUTOMATION_CARD__
 		     </span>
 		     <span class="fac-option-hint">Code range for the greyscale and DV Config patches, read while the TV is in Relative mode. Pre-cal and post-cal reports always use legal range. Auto measures the TV at the start of the greyscale stage. If the measurement is unclear and the TV has no earlier result, Auto picks full range for a 2026 LG TV and legal range for any other TV.</span>
 		    </div>
+		   </div>
+	  </div>
+		   <div class="fac-options fac-advanced" id="meterFullAutoCalAdvancedBlock" style="display:none">
+		    <div class="fac-options-title">Advanced settings</div>
+		    <label id="meterFullAutoCalDarkDetailRow" class="fac-option" style="display:none">
+		     <span class="fac-option-main">
+		      <input type="checkbox" id="meterFullAutoCalDarkDetailEnabled">
+		      Dark Detail
+		     </span>
+		     <span class="fac-option-hint" id="meterFullAutoCalDarkDetailHint">Calibrates additional patches between the standard points, concentrated in the dark end, so those levels are measured instead of interpolated. Adds roughly 20 minutes to the run.</span>
+		    </label>
 		    <label id="meterFullAutoCalShadowFixRow" class="fac-option" style="display:none">
 		     <span class="fac-option-main">
 		      <input type="checkbox" id="meterFullAutoCalShadowFixEnabled">
