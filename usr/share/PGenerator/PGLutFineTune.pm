@@ -141,24 +141,48 @@ sub row_response {
  return ($fit->{level} && defined($row->{level}) && $fit->{level}{$row->{level}}) || $fit->{all};
 }
 
-# Change in drive that brings one colour to its target. A colour the panel
-# cannot reach (a channel would go below off or above fully on) gets the
-# change that ends closest to the target instead, so aiming for it never makes
-# it worse.
+# Change in drive that brings one colour to its target. When a channel would
+# have to go above fully on, the colour is too bright for the panel: it aims for
+# the same colour as bright as it can be. Going for the lowest error instead adds
+# another channel to make up brightness, which turns a bright orange yellow, and
+# the colours around it that the panel can show would follow. When a channel
+# would have to go below off, the change that ends closest is used.
+# With $limit_later the first of these is left to the LUT, which stops at fully
+# on by itself (see apply_hdr_correction). Colours a little less bright take
+# part of this change, and a change cut short here would leave them short too.
+# A colour that is already fully on keeps the rule above.
 sub _needed_change {
- my ($p,$inv,$row,$white)=@_;
- my $need=matrix3_vector_multiply($inv,[ map { $row->{target}[$_]-$row->{measured}[$_] } (0..2) ]);
+ my ($p,$inv,$row,$white,$limit_later)=@_;
  my $now=$row->{drive};
- return $need if(!$white || !grep { $now->[$_]+$need->[$_] < -0.002 || $now->[$_]+$need->[$_] > 1.002 } (0..2));
+ my $target=$row->{target};
+ my $need=matrix3_vector_multiply($inv,[ map { $target->[$_]-$row->{measured}[$_] } (0..2) ]);
+ # Drive is a straight line in the brightness of the target, so the brightest
+ # one that fits follows directly.
+ my $share=1;
+ my $per=matrix3_vector_multiply($inv,$target);
+ foreach my $c (0..2) {
+  my $full=$now->[$c]+$need->[$c];
+  next if($full <= 1.002 || $per->[$c] <= 0);
+  my $fits=1-($full-1)/$per->[$c];
+  $share=$fits if($fits < $share);
+ }
+ my ($top)=sort { $b <=> $a } @{$now};
+ my $most=($limit_later && $top < 0.95) ? 4 : 1;
+ if($share < 1 && $most == 1) {
+  $share=0.5 if($share < 0.5);
+  $target=[ map { $_*$share } @{$target} ];
+  $need=matrix3_vector_multiply($inv,[ map { $target->[$_]-$row->{measured}[$_] } (0..2) ]);
+ }
+ return $need if(!$white || !grep { $now->[$_]+$need->[$_] < -0.002 || $now->[$_]+$need->[$_] > $most+0.002 } (0..2));
  my $error=sub {
   my ($drive)=@_;
   my $xyz=matrix3_vector_multiply($p,[ map { $drive->[$_]-$now->[$_] } (0..2) ]);
-  my $de=delta_e_2000_xyz([ map { my $v=$row->{measured}[$_]+$xyz->[$_]; $v > 1e-6 ? $v : 1e-6 } (0..2) ],$row->{target},$white);
+  my $de=delta_e_2000_xyz([ map { my $v=$row->{measured}[$_]+$xyz->[$_]; $v > 1e-6 ? $v : 1e-6 } (0..2) ],$target,$white);
   return defined($de) ? $de : 1e9;
  };
- my @best=map { _clamp($_,0,1) } @{$now};
+ my @best=map { _clamp($_,0,$most) } @{$now};
  my $lowest=$error->(\@best);
- my @start=map { _clamp($now->[$_]+$need->[$_],0,1) } (0..2);
+ my @start=map { _clamp($now->[$_]+$need->[$_],0,$most) } (0..2);
  my $e=$error->(\@start);
  if($e < $lowest) { @best=@start; $lowest=$e; }
  for(my $step=0.1;$step > 0.0004;$step/=2) {
@@ -168,7 +192,7 @@ sub _needed_change {
    $moved=0;
    for my $c (0..2) { for my $sign (1,-1) {
     my @try=@best;
-    $try[$c]=_clamp($try[$c]+$sign*$step,0,1);
+    $try[$c]=_clamp($try[$c]+$sign*$step,0,$most);
     next if($try[$c] == $best[$c]);
     my $new=$error->(\@try);
     if($new < $lowest-1e-6) { @best=@try; $lowest=$new; $moved=1; }
@@ -316,7 +340,7 @@ sub hdr_correction {
   my ($primary,$secondary,$between,$sat)=hdr_colour_position($row->{light},$to_target);
   my $p=row_response($fit,$row);
   my $inv=matrix3_inverse($p) or return undef;
-  my $need=_needed_change($p,$inv,$row,$white);
+  my $need=_needed_change($p,$inv,$row,$white,1);
   my $level=$levels[$row->{level}]||={log=>log($row->{peak}),hues=>[ map { [] } (0..5) ]};
   my $weight=$gain*($row->{weight}//1)*_hdr_error_weight($row,$white);
   my $point=[_hdr_saturation_scale($sat),map { $weight*$_/$y } @{$need}];
