@@ -8799,8 +8799,9 @@ function meterFullAutoCalConfirmDialog(options){
 
 // An OLED that has just shown bright calibration colours reads high near black:
 // 5% grey by up to 13%, halving about every 100 s. It cools on black right
-// before the after readings.
+// before the after readings, longer in HDR, where the colours are brighter.
 const METER_PANEL_REST_MS=90000;
+const METER_PANEL_REST_HDR_MS=120000;
 // The greyscale series ends on its brightest patches, so the panel settles
 // again before the ColorChecker.
 const METER_COLOUR_REST_MS=25000;
@@ -9268,7 +9269,7 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
-  await meterPanelRest(METER_PANEL_REST_MS,'the readings');
+  await meterPanelRest(String(getVal('signal_mode')||'sdr').toLowerCase()==='sdr'?METER_PANEL_REST_MS:METER_PANEL_REST_HDR_MS,'the readings');
   if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');
