@@ -8803,8 +8803,10 @@ const METER_PANEL_REST_MS=20000;
 // The thorough HDR10 fine tune shows bright colours for half an hour. After it
 // 5% grey reads 13% high, and that halves about every 100 s.
 const METER_THOROUGH_REST_MS=90000;
-function meterAfterReadingsRestMs(cfg){
- return cfg&&String(cfg.signalMode||'').toLowerCase()==='hdr10'&&cfg.hdrLutBuilder==='thorough'?METER_THOROUGH_REST_MS:METER_PANEL_REST_MS;
+// A finished run has cleared its settings by the time the report is asked for,
+// so the 3D LUT result says what was run.
+function meterAfterReadingsRestMs(lut3d){
+ return lut3d&&String(lut3d.signal_mode||'').toLowerCase()==='hdr10'&&lut3d.fine_tune_after&&lut3d.fine_tune_thorough?METER_THOROUGH_REST_MS:METER_PANEL_REST_MS;
 }
 // The greyscale series ends on its brightest patches, so the panel settles
 // again before the ColorChecker.
@@ -8828,11 +8830,12 @@ async function meterPanelRest(ms,before){
  try{
   while(meterFullAutoCalRunning&&!meterPanelRestSkip&&Date.now()<end){
    const left=Math.ceil((end-Date.now())/1000);
-   const text='Settling the panel on black before '+before+', '+left+' s';
+   const text='Letting the panel cool on black before '+before+', '+left+' s left';
+   if(meterRunReport) meterRunReport.rest=left;
    meterSetWorkflowProgress({status:'running',current_step:0,total_steps:1,current_name:text},{workflow:'full',label:text});
    await meterFullAutoCalSleep(500);
   }
- }finally{ button.remove(); }
+ }finally{ button.remove(); if(meterRunReport) delete meterRunReport.rest; }
 }
 
 function meterFullAutoCalSleep(ms){
@@ -9272,7 +9275,7 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
-  await meterPanelRest(meterAfterReadingsRestMs(meterFullAutoCalConfig),'the readings');
+  await meterPanelRest(meterAfterReadingsRestMs(meterFullAutoCalResults.lut3d),'the readings');
   if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');
@@ -11791,8 +11794,9 @@ function meterRunCells(status,step){
  }
  if(meterRunReport&&meterRunReport.stage===step){
   const r=meterRunReport;
-  return r.series.map((x,i)=>({label:x.label,value:i<r.index?'Done':(i===r.index&&r.reading)?(Number(s.current_step)||0)+' of '+(Number(s.total_steps)||x.points):x.points+' patches',
-   detail:i<r.index?x.points+' patches':(i===r.index&&r.reading)?'reading':'waiting',state:i<r.index?'ok':(i===r.index&&r.reading)?'now':''}));
+  const rest=r.rest>0?[{label:'Panel cooldown',value:r.rest+' s',detail:'so dark greys read true',state:'now'}]:[];
+  return rest.concat(r.series.map((x,i)=>({label:x.label,value:i<r.index?'Done':(i===r.index&&r.reading)?(Number(s.current_step)||0)+' of '+(Number(s.total_steps)||x.points):x.points+' patches',
+   detail:i<r.index?x.points+' patches':(i===r.index&&r.reading)?'reading':'waiting',state:i<r.index?'ok':(i===r.index&&r.reading)?'now':''})));
  }
  return [];
 }
