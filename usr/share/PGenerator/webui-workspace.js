@@ -984,14 +984,15 @@ function meterLutCubeDotSizeChange(){
  meterLutCubeDraw();
 }
 
-function lutCubeProject(fr,fg,fb,layout){
+function lutCubeProject(fr,fg,fb,layout,view){
+ const cam=view||_lutCube3d;
  const px=fr-0.5,py=fg-0.5,pz=fb-0.5;
- const cy=Math.cos(_lutCube3d.yaw),sy=Math.sin(_lutCube3d.yaw);
- const cp=Math.cos(_lutCube3d.pitch),sp=Math.sin(_lutCube3d.pitch);
+ const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw);
+ const cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch);
  const x1=px*cy-pz*sy,z1=px*sy+pz*cy,y1=py;
  const y2=y1*cp+z1*sp,z2=-y1*sp+z1*cp;
- const persp=_lutCube3d.dist/(_lutCube3d.dist+z2);
- const base=Math.min(layout.w,layout.h)*0.36*_lutCube3d.scale;
+ const persp=cam.dist/(cam.dist+z2);
+ const base=Math.min(layout.w,layout.h)*0.36*cam.scale;
  return {sx:layout.cx+x1*base*persp,sy:layout.cy-y2*base*persp,z:z2,persp:persp};
 }
 
@@ -11793,11 +11794,145 @@ function meterRunCells(status,step){
  return [];
 }
 
+// --- The 3D LUT being built, in place of the CIE chart -----------------------
+// Faint dots are the grid of the LUT that is on the TV. They slide to their new
+// place when a LUT is solved or corrected, with a line from where the colour
+// goes in to where the LUT sends it. Larger dots are the measured colours; once
+// a colour is read through the LUT its ring shows its dE2000.
+const METER_RUN_CUBE_STEPS=9,METER_RUN_CUBE_MOVE_MS=1600;
+const meterRunCubeHome=()=>({yaw:0.9,pitch:0.5,scale:1.4,dist:3.2});
+let meterRunCube={view:meterRunCubeHome(),key:'',from:null,to:null,moveAt:0,points:[],now:-1,raf:0,drawnAt:0};
+
+function meterRunCubeIdentity(){
+ const n=METER_RUN_CUBE_STEPS,grid=[];
+ for(let b=0;b<n;b++) for(let g=0;g<n;g++) for(let r=0;r<n;r++) grid.push(r/(n-1),g/(n-1),b/(n-1));
+ return grid;
+}
+function meterRunCubeGrid(hex){
+ const text=String(hex||''),count=Math.pow(METER_RUN_CUBE_STEPS,3)*3;
+ if(text.length!==count*3||!/^[0-9a-f]+$/.test(text)) return meterRunCubeIdentity();
+ const grid=[];
+ for(let i=0;i<count;i++) grid.push(parseInt(text.substr(i*3,3),16)/4095);
+ return grid;
+}
+// The grid at this moment: part way while it slides.
+function meterRunCubeNow(cube,at){
+ if(!cube.from||at>=cube.moveAt+METER_RUN_CUBE_MOVE_MS) return cube.to;
+ const t=Math.max(0,Math.min(1,(at-cube.moveAt)/METER_RUN_CUBE_MOVE_MS)),k=t*t*(3-2*t);
+ return cube.to.map((v,i)=>cube.from[i]+(v-cube.from[i])*k);
+}
+
+function meterRunCubeRender(status,step){
+ const canvas=document.getElementById('meterRunCube'),charts=document.getElementById('meterCharts');
+ if(!canvas||!charts) return;
+ const build=status&&status.lut_build,cube=meterRunCube;
+ const on=!!(build&&(step==='3d-lut'||(step==='fine-tune'&&!(status.fine_tune&&status.fine_tune.standalone)))&&Array.isArray(build.points)&&build.points.length);
+ const was=charts.classList.contains('lut-live');
+ charts.classList.toggle('lut-live',on);
+ if(on&&!was){ meterSetMeterChartsVisible(true); meterApplyCie3dLayout(); }
+ if(!on){
+  if(cube.raf) cancelAnimationFrame(cube.raf);
+  meterRunCube={...cube,key:'',from:null,to:null,points:[],now:-1,raf:0};
+  return;
+ }
+ const key=String(build.grid||''),at=performance.now();
+ if(!cube.to||cube.key!==key){
+  const still=!cube.to||(typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion:reduce)').matches);
+  cube.from=still?null:meterRunCubeNow(cube,at);
+  cube.to=meterRunCubeGrid(key);
+  cube.key=key;
+  cube.moveAt=at;
+ }
+ cube.points=build.points;
+ cube.now=Number.isInteger(build.now)?build.now:-1;
+ if(!canvas._runCubeBound) meterRunCubeBind(canvas);
+ meterRunCubeSchedule();
+}
+
+// Drawn again only while something moves: the grid, or the ring around the
+// colour being read.
+function meterRunCubeSchedule(){
+ const cube=meterRunCube;
+ if(cube.raf) return;
+ cube.raf=requestAnimationFrame(at=>{
+  cube.raf=0;
+  if(meterRunCube!==cube||!cube.to) return;
+  const wait=at-cube.drawnAt<30;
+  if(!wait){ cube.drawnAt=at; meterRunCubeDraw(performance.now()); }
+  const calm=typeof window.matchMedia==='function'&&window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+  if(wait||(cube.from&&performance.now()<cube.moveAt+METER_RUN_CUBE_MOVE_MS+60)||(cube.now>=0&&!calm)) meterRunCubeSchedule();
+ });
+}
+
+function meterRunCubeBind(canvas){
+ canvas._runCubeBound=true;
+ let last=null;
+ canvas.addEventListener('pointerdown',e=>{ last={x:e.clientX,y:e.clientY}; canvas.setPointerCapture(e.pointerId); canvas.style.cursor='grabbing'; });
+ canvas.addEventListener('pointermove',e=>{
+  if(!last) return;
+  const view=meterRunCube.view;
+  view.yaw+=(e.clientX-last.x)*0.01;
+  view.pitch=Math.max(-1.2,Math.min(1.2,view.pitch+(e.clientY-last.y)*0.01));
+  last={x:e.clientX,y:e.clientY};
+  meterRunCubeSchedule();
+ });
+ const drop=()=>{ last=null; canvas.style.cursor=''; };
+ canvas.addEventListener('pointerup',drop);
+ canvas.addEventListener('pointercancel',drop);
+ canvas.addEventListener('dblclick',()=>{ meterRunCube.view=meterRunCubeHome(); meterRunCubeSchedule(); });
+}
+
+function meterRunCubeDraw(at){
+ const cube=meterRunCube,ctx=getChartCtx('meterRunCube');
+ if(!ctx||!cube.to) return;
+ const layout={w:ctx.w,h:ctx.h,cx:ctx.w*0.5,cy:ctx.h*0.49};
+ const put=(r,g,b)=>lutCubeProject(r,g,b,layout,cube.view);
+ const line=pgThemeColor('--chart-axis','#3a3a4a'),label=pgThemeColor('--chart-label','#888898'),ink=pgThemeColor('--text','#e0e0e8');
+ const dot=(p,size)=>{ ctx.beginPath();ctx.arc(p.sx,p.sy,size,0,Math.PI*2); };
+ const rgb=(r,g,b)=>'rgb('+[r,g,b].map(v=>Math.round(Math.max(0,Math.min(1,v))*255)).join(',')+')';
+ const unit=Math.max(0.7,Math.min(2,Math.min(ctx.w,ctx.h)/300));
+ ctx.fillStyle=pgThemeColor('--chart-bg','#0d0d15');ctx.fillRect(0,0,ctx.w,ctx.h);
+ const corner=i=>put(i&1,i>>1&1,i>>2),middle=put(0.5,0.5,0.5);
+ ctx.strokeStyle=line;ctx.lineWidth=1;
+ for(let a=0;a<8;a++) for(let bit=1;bit<8;bit<<=1) if(!(a&bit)){
+  const p=corner(a),q=corner(a|bit);
+  ctx.beginPath();ctx.moveTo(p.sx,p.sy);ctx.lineTo(q.sx,q.sy);ctx.stroke();
+ }
+ ctx.font='600 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=label;
+ ['K','R','G','Y','B','M','C','W'].forEach((name,i)=>{
+  const p=corner(i),dx=p.sx-middle.sx,dy=p.sy-middle.sy,far=Math.max(1,Math.hypot(dx,dy));
+  ctx.fillText(name,p.sx+dx/far*12,p.sy+dy/far*12);
+ });
+ const grid=meterRunCubeNow(cube,at),home=meterRunCubeIdentity(),nodes=[];
+ for(let i=0;i<home.length;i+=3) nodes.push({i:i,a:put(home[i],home[i+1],home[i+2]),b:put(grid[i],grid[i+1],grid[i+2])});
+ nodes.sort((p,q)=>q.a.z-p.a.z);
+ nodes.forEach(n=>{
+  const i=n.i,moved=Math.abs(grid[i]-home[i])+Math.abs(grid[i+1]-home[i+1])+Math.abs(grid[i+2]-home[i+2])>0.004;
+  if(moved){ ctx.globalAlpha=0.7;ctx.strokeStyle=line;ctx.lineWidth=0.8*unit;ctx.beginPath();ctx.moveTo(n.a.sx,n.a.sy);ctx.lineTo(n.b.sx,n.b.sy);ctx.stroke(); }
+  ctx.globalAlpha=moved?0.86:0.43;
+  ctx.fillStyle=rgb(home[i],home[i+1],home[i+2]);dot(n.b,1.5*unit*n.b.persp);ctx.fill();
+ });
+ cube.points.map((p,i)=>({p:p,now:i===cube.now,at:put(p[0],p[1],p[2])})).sort((a,b)=>b.at.z-a.at.z||a.now-b.now).forEach(d=>{
+  const de=d.p.length>4?Number(d.p[4]):null,size=3.6*unit*d.at.persp;
+  ctx.globalAlpha=1;
+  if(d.p[3]){ ctx.fillStyle=rgb(d.p[0],d.p[1],d.p[2]);dot(d.at,size);ctx.fill(); }
+  ctx.globalAlpha=de!=null||d.p[3]?1:0.5;
+  ctx.strokeStyle=de==null?ink:pgThemeColor(de<1?'--status-success':de<3?'--status-warning':'--status-error',de<1?'#4caf50':de<3?'#ff9800':'#f44');
+  ctx.lineWidth=(de==null?1:2)*unit;dot(d.at,size);ctx.stroke();
+  if(d.now){
+   const beat=0.5+0.5*Math.sin(at/200);
+   ctx.globalAlpha=0.5+0.5*beat;ctx.strokeStyle=ink;ctx.lineWidth=1.6*unit;dot(d.at,size+(3+3*beat)*unit);ctx.stroke();
+  }
+ });
+ ctx.globalAlpha=1;
+}
+
 function meterRunCardRender(status,workflow,fallback){
  const card=document.getElementById('meterRunCard');
  if(!card) return;
  const on=!!(status&&METER_RUN_TITLES[workflow]);
  card.classList.toggle('is-run',on);
+ meterRunCubeRender(on?status:null,on?meterRunCurrentStep(status,workflow):'');
  if(!on) return;
  const el=id=>document.getElementById(id);
  const step=meterRunCurrentStep(status,workflow),steps=meterRunSteps(status,workflow),at=steps.indexOf(step);

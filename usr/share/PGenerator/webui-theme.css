@@ -337,6 +337,16 @@ body.meter-autocal-active .meter-autocal-mask{display:flex}
 .run-card.is-run .meter-workflow-progress-fill{border-radius:999px;box-shadow:none}
 .run-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:8px;margin-top:12px}
 .run-cells:empty{display:none}
+/* While an Auto Cal makes its 3D LUT the cube takes the place of the CIE chart.
+   The chart keeps its box, so every size the layout gives it fits the cube. */
+#meterRunCube,#meterRunCubeLabel{display:none}
+#meterCharts.lut-live #chartsGreyscaleWrap,#meterCharts.lut-live #meterCubeViewWrap,
+#meterCharts.lut-live .cie-row>div:first-child>:not(#meterRunCubeLabel){display:none!important}
+#meterCharts.lut-live #chartsColorWrap{display:block!important}
+#meterCharts.lut-live #chartCIE{visibility:hidden}
+#meterCharts.lut-live #meterRunCubeLabel{display:block;font-size:.65rem;color:var(--text2);text-transform:uppercase}
+#meterCharts.lut-live #meterRunCube{display:block;position:absolute;inset:0;z-index:2;width:100%;height:100%;border-radius:6px;background:var(--chart-bg);cursor:grab;touch-action:pan-y}
+#meterCharts.lut-live #chartCIEExpandBtn{z-index:3}
 .run-cell{min-width:0;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface-card)}
 .run-cell.is-now{border-color:var(--accent)}
 .run-cell-label,.run-cell-detail{font-size:.7rem;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

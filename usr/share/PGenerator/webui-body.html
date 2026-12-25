@@ -1612,6 +1612,9 @@ __PG_LOGO_DARK__
    <div id="chartsColorWrap" style="display:none">
     <div class="cie-row" style="margin-bottom:10px">
      <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap">
+      <div id="meterRunCubeLabel">3D LUT being built
+       <span class="meter-help-tip" title="Small dots are the grid of the LUT on the TV; a line shows how far the LUT moves each one. Larger dots are the measured colours. Their ring shows the &Delta;E 2000 through the LUT: green under 1, orange under 3, red beyond. Drag = rotate &middot; Double-click = reset." aria-label="3D LUT cube help">?</span>
+      </div>
       <div id="chartCIELabel" style="font-size:.65rem;color:var(--text2);text-transform:uppercase">CIE 1931 Chromaticity</div>
       <label id="meterCie3dViewLabel" style="font-size:.7rem;color:var(--text2);cursor:pointer;user-select:none;display:inline-flex;align-items:center;gap:4px">
        <input type="checkbox" id="meterCie3dView" onchange="meterOnCie3dViewChange()" style="vertical-align:middle"> 3D View
@@ -1652,6 +1655,7 @@ __PG_LOGO_DARK__
       <span id="meterBuild3dLutCieHome" hidden></span>
       <div id="chartCIEBox" style="position:relative;flex:0 0 600px;max-width:100%">
        <canvas id="chartCIE" width="640" height="600" style="width:100%;height:450px;max-width:100%;background:#0d0d15;border-radius:6px;display:block"></canvas>
+       <canvas id="meterRunCube" role="img" aria-label="The 3D LUT being built"></canvas>
        <button type="button" id="chartCIEExpandBtn" class="chart-expand-btn" title="Expand to full width" aria-label="Expand CIE chart to full width" onclick="meterToggleChartExpand('cie')"></button>
       </div>
       <div id="meterRGBColorWrap" style="flex:0 0 180px;width:180px;height:450px;background:#0d0d15;border-radius:6px;padding:10px;display:flex;flex-direction:column;box-sizing:border-box">
