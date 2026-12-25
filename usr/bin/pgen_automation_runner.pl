@@ -412,18 +412,13 @@ sub _heartbeat {
     die 'Unable to write automation execution heartbeat' if !_write_execution($saved);
 }
 
-# An OLED reads a little high near black right after bright calibration
-# colours, so it settles on black before the after readings. A job that asks for no settle
-# time gets none here either. The thorough HDR10 fine tune shows bright colours
-# for half an hour. After it 5% grey reads 13% high, and that halves about every
-# 100 s.
+# An OLED reads high near black right after bright calibration colours: 5% grey
+# by up to 13%, halving about every 100 s. It cools on black before the after
+# readings. A job that asks for no settle time gets none here either.
 sub _panel_rest_seconds {
     my ($item, $stages) = @_;
     return 0 if !$stages->{calibration} || !(0+($item->{settle_seconds}//8));
-    return 0 if ($item->{display_type}||'') !~ /oled/i;
-    my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
-    return 90 if ($item->{signal_format}||$item->{signal_mode}||'') =~ /^hdr(?:10)?$/i && $cal->{fine_tune_after} && $cal->{fine_tune_thorough};
-    return 20;
+    return ($item->{display_type}||'') =~ /oled/i ? 90 : 0;
 }
 
 # The greyscale series ends on its brightest patches, so an OLED settles again

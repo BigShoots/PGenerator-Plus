@@ -8796,18 +8796,10 @@ function meterFullAutoCalConfirmDialog(options){
  return new Promise(resolve=>{ meterFullAutoCalConfirmResolver=resolve; });
 }
 
-// An OLED that has just shown bright calibration colours reads a little high
-// near black. It settles on black right before the after readings, about as
-// long as the greyscale worker's committed-state settle.
-const METER_PANEL_REST_MS=20000;
-// The thorough HDR10 fine tune shows bright colours for half an hour. After it
-// 5% grey reads 13% high, and that halves about every 100 s.
-const METER_THOROUGH_REST_MS=90000;
-// A finished run has cleared its settings by the time the report is asked for,
-// so the 3D LUT result says what was run.
-function meterAfterReadingsRestMs(lut3d){
- return lut3d&&String(lut3d.signal_mode||'').toLowerCase()==='hdr10'&&lut3d.fine_tune_after&&lut3d.fine_tune_thorough?METER_THOROUGH_REST_MS:METER_PANEL_REST_MS;
-}
+// An OLED that has just shown bright calibration colours reads high near black:
+// 5% grey by up to 13%, halving about every 100 s. It cools on black right
+// before the after readings.
+const METER_PANEL_REST_MS=90000;
 // The greyscale series ends on its brightest patches, so the panel settles
 // again before the ColorChecker.
 const METER_COLOUR_REST_MS=25000;
@@ -9275,7 +9267,7 @@ async function meterFullAutoCalGeneratePostReport(){
   meterSetWorkflowProgress({status:'running',current_step:0,total_steps:series.length,current_name:'Ending LG calibration mode'},{workflow:'full',label:'Ending LG calibration mode'});
   const calibrationOff=await meterFullAutoCalEnsureCalibrationModeOff('post-cal report');
   if(!calibrationOff) throw new Error('LG calibration mode must be off before post-cal report measurements');
-  await meterPanelRest(meterAfterReadingsRestMs(meterFullAutoCalResults.lut3d),'the readings');
+  await meterPanelRest(METER_PANEL_REST_MS,'the readings');
   if(!meterFullAutoCalRunning) throw new Error('Post-cal report measurements were cancelled');
   const ok=await meterFullAutoCalCaptureReportSet('post');
   if(!ok) throw new Error('Post-cal report measurements were cancelled');
