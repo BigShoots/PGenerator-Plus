@@ -4159,6 +4159,16 @@ sub fine_tune_steps {
   $levels[$_]{"golden"}=1 foreach(0,1);
  }
  push @levels,{ nits=>$bright, name=>" bright", sat=>[50,100], ($thorough ? (between=>[50,100],golden=>1) : ()) } if($hdr && $bright > 1.5*$middle);
+ # Some sets (seen on a C2) lose a quarter of the light at once when a red or an
+ # orange reaches the edge of the gamut. Just inside it they behave like the
+ # colours before, and nearly all real colours lie there. So red and orange are
+ # also read at 97%, or everything on the way to the edge would be raised by
+ # what only the edge needs.
+ my $edge=sub {
+  my ($name,$sats)=@_;
+  return @{$sats} if(!$hdr || $name !~ /^(?:Red|Orange)$/ || !grep { $_ == 100 } @{$sats});
+  return sort { $a <=> $b } (@{$sats},97);
+ };
  my $code_step=sub {
   my ($name,$kind,$linear)=@_;
   my @pct=map {
@@ -4184,7 +4194,7 @@ sub fine_tune_steps {
   my ($name,@on)=@{$c};
   my $xyz=matrix3_vector_multiply($primaries,\@on);
   my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-  for my $l (0..$#levels) { foreach my $sat (@{$levels[$l]{"sat"}}) {
+  for my $l (0..$#levels) { foreach my $sat ($levels[$l]{"name"} eq " dim" ? @{$levels[$l]{"sat"}} : $edge->($name,$levels[$l]{"sat"})) {
    my $x=$wx+($xyz->[0]/$sum-$wx)*$sat/100;
    my $y=$wy+($xyz->[1]/$sum-$wy)*$sat/100;
    my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
@@ -4204,7 +4214,7 @@ sub fine_tune_steps {
    my ($name,@on)=@{$c};
    my $xyz=matrix3_vector_multiply($primaries,\@on);
    my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
-   for my $l (0..$#levels) { foreach my $sat (@{$levels[$l]{"between"}||[]}) {
+   for my $l (0..$#levels) { foreach my $sat ($edge->($name,$levels[$l]{"between"}||[])) {
     my ($x,$y)=($wx+($xyz->[0]/$sum-$wx)*$sat/100,$wy+($xyz->[1]/$sum-$wy)*$sat/100);
     my $linear=matrix3_vector_multiply($inv,[$x/$y,1,(1-$x-$y)/$y]);
     my ($top)=sort { $b <=> $a } @{$linear};
