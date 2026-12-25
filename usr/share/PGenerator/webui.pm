@@ -4558,6 +4558,48 @@ sub webui_hlg_retarget_colour_steps (@) {
  } @{$steps||[]};
 }
 
+# HDR10 and Dolby Vision colour-series targets from the codes sent. A coloured
+# patch asks for the light its codes decode to, so that is its target, as on
+# the page. HDR10 and absolute Dolby Vision carry PQ in the BT.2020 container.
+# Relative Dolby Vision carries gamma 2.2 in the target gamut ($relative_key),
+# relative to the display's white. The builders author
+# some patches with their strongest container channel at the reference white,
+# which is brighter than the gamut corner itself: a P3 red sent that way asks
+# for 30.4 cd/m2, not 22.9. target_nits keeps the absolute value, because
+# target_Yn is relative to a white that may only be measured later. White and
+# black, the greys that follow the measured white, and custom series keep
+# their own targets.
+sub webui_hdr_retarget_colour_steps (@) {
+ my ($steps,$min_code,$span_code,$white_ref,$white,$relative_key)=@_;
+ return @{$steps||[]} if(!defined($span_code) || $span_code <= 0 || !defined($white_ref) || ($white_ref+0) <= 0);
+ my $gamut=&webui_meter_gamut_definitions()->{$relative_key||"bt2020"} or return @{$steps||[]};
+ my @row=@{$gamut->{RGB_TO_XYZ}[1]};
+ if(ref($white) eq "ARRAY" && ($relative_key||"") ne "p3dci") {
+  my (undef,$adapted)=&webui_meter_gamut_matrices_for_white($gamut,@{$white});
+  @row=@{$adapted->[1]};
+ }
+ my $num=qr/-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/;
+ return map {
+  my $step=$_;
+  my %code;
+  for my $channel (qw(r g b)) { $code{$channel}=$1+0 if($step=~/"$channel"\s*:\s*($num)/); }
+  if(defined($code{r}) && defined($code{g}) && defined($code{b}) && $step=~/"target_Yn"\s*:/
+   && $step!~/"colorchecker_rebase_white"/
+   && !($code{r}==$code{g} && $code{g}==$code{b} && ($code{r}<=$min_code || $code{r}>=$min_code+$span_code))) {
+   my @nits=map {
+    my $v=($code{$_}-$min_code)/$span_code;
+    $v=$v<0?0:$v>1?1:$v;
+    $relative_key ? ($v**2.2)*$white_ref : &webui_pattern_pq_decode_normalized($v);
+   } qw(r g b);
+   my $y=$row[0]*$nits[0]+$row[1]*$nits[1]+$row[2]*$nits[2];
+   my $yn=$y/$white_ref;
+   my $nits_json=$relative_key?"":",\"target_nits\":$y";
+   $step=~s/"target_Yn"\s*:\s*$num/"target_Yn":$yn$nits_json/;
+  }
+  $step;
+ } @{$steps||[]};
+}
+
 # Bradford-adapt a D65 ColorChecker reference to the selected target white.
 # This is intentionally scoped to the meter reference-color builders.
 sub webui_meter_bradford_adapt_xyz (@) {
@@ -5313,6 +5355,9 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
  $series_primaries=$1 if($body=~/"primaries"\s*:\s*"?(\d+)"?/);
  $series_primaries=int($pgenerator_conf{"primaries"} || 0) if($series_primaries eq "");
  $series_color_format=int($pgenerator_conf{"color_format"} || 0) if($series_color_format eq "");
+ # P3-DCI has a white of its own, so a custom white is not in force there.
+ $custom_target_white=undef if($target_gamut eq "p3dci"
+  || ($target_gamut eq "" && ($signal_mode eq "hdr10" || $signal_mode eq "hlg") && int($series_primaries)==3));
  my $patch_limited=(int($signal_range)==1) ? 1 : 0;
  $greyscale_patch_limited=$patch_limited;
  if($type eq "greyscale" && $signal_mode eq "sdr" && $pattern_signal_range=~/^[12]$/) {
@@ -6058,8 +6103,16 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
      my $mx=$rl;$mx=$gl if($gl>$mx);$mx=$bl if($bl>$mx);
      my $stimulus_scale=1;
      if($mx>1+1e-6){$rl/=$mx;$gl/=$mx;$bl/=$mx;$stimulus_scale=1/$mx;}
+     my $outside=($rl<-1e-9 || $gl<-1e-9 || $bl<-1e-9) ? 1 : 0;
      $rl=0 if($rl<0);$gl=0 if($gl<0);$bl=0 if($bl<0);
      my $scaled_Yn=$Yn*$stimulus_scale;
+     # An SDR reference outside the target gamut (ColorChecker Cyan in BT.709)
+     # is sent as the nearest colour the gamut has, so that is its target.
+     if($outside && $signal_mode eq "sdr") {
+      my @xyz=map { $SOLVE_RGB_TO_XYZ[$_][0]*$rl+$SOLVE_RGB_TO_XYZ[$_][1]*$gl+$SOLVE_RGB_TO_XYZ[$_][2]*$bl } (0..2);
+      my $xyz_sum=$xyz[0]+$xyz[1]+$xyz[2];
+      ($target_x,$target_y,$scaled_Yn)=($xyz[0]/$xyz_sum,$xyz[1]/$xyz_sum,$xyz[1]) if($xyz_sum>0 && $xyz[1]>0);
+     }
      my $target_Yn=$scaled_Yn;
      my ($r,$g,$b);
      if($signal_mode eq "hdr10" || ($signal_mode eq "dv" && $dv_map_mode eq "1")) {
@@ -6496,7 +6549,7 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 		      if($stimulus) {
 		       ($rl,$gl,$bl)=@{$stimulus->{rgb}};
 		       my $target_Y=$stimulus->{target_y};
-		       $target_Yn_for_step=$target_Y*(($signal_mode eq "sdr") ? 1 : (($sat_white_ref>0)?(10000/$sat_white_ref):1));
+		       $target_Yn_for_step=$target_Y*(($signal_mode eq "sdr" || ($signal_mode eq "dv" && $dv_map_mode ne "1")) ? 1 : (($sat_white_ref>0)?(10000/$sat_white_ref):1));
 		      }
 	     }
 	     $rl=0 if $rl<0;$gl=0 if $gl<0;$bl=0 if $bl<0;
@@ -6520,6 +6573,12 @@ my $dv_interface=($signal_mode eq "dv") ? &pg_dv_transport_interface($request_dv
 	 if($signal_mode eq "hlg" && !scalar(@custom_series_steps)
 	  && ($type eq "colors" || $type eq "saturations")) {
 	  @steps=&webui_hlg_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$max_luma,$custom_target_white);
+	 }
+	 if(($signal_mode eq "hdr10" || $signal_mode eq "dv") && !scalar(@custom_series_steps)
+	  && ($type eq "colors" || $type eq "saturations")) {
+	  my $pq_white_ref=($series_target_white_y_num>0)?$series_target_white_y_num:((($max_luma+0)>0)?($max_luma+0):100);
+	  my $relative_key=($signal_mode eq "dv" && $dv_map_mode ne "1")?($target_gamut ne "" ? $target_gamut : "p3d65"):"";
+	  @steps=&webui_hdr_retarget_colour_steps(\@steps,$chroma_min_code,$chroma_span_code,$pq_white_ref,$custom_target_white,$relative_key);
 	 }
 
 	 # Colour, saturation, and profiling series do not necessarily contain

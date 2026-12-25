@@ -9573,6 +9573,14 @@ function meterBuildColorCheckerEndpointStepRgb(colorName){
  return coeffs.map(v=>meterEncodeSaturationLinear(Math.max(0,v/maxCoeff)*level,colorName));
 }
 
+// The endpoints are sent with their strongest container channel at 100 cd/m2,
+// so a P3 red asks for 100/0.754 times the luminance of the P3 corner.
+function meterColorCheckerEndpointNits(colorName){
+ const rgb=meterBuildFullGamutTargetLinearRgb(colorName);
+ const xyz=linRgbToXyz(rgb[0],rgb[1],rgb[2],meterTargetSolveGamut().rgbToXyz);
+ const wire=xyzToLinRgb(xyz.X,xyz.Y,xyz.Z,meterSaturationSolveGamut().xyzToRgb);
+ return 100/Math.max(wire[0],wire[1],wire[2],1e-9);
+}
 function meterBuildColorCheckerEndpointTargetStepMeta(colorName){
  const absolutePq=meterChartIsPq()&&(!meterChartIsDv()||meterDvMapModeValue()==='1');
  const level=absolutePq?1:meterGamutStimulusLinearLevel();
@@ -9584,7 +9592,7 @@ function meterBuildColorCheckerEndpointTargetStepMeta(colorName){
  return {
   target_x:sum>0?xyz.X/sum:wp.x,
   target_y:sum>0?xyz.Y/sum:wp.y,
-  target_Yn:Math.max(0,(absolutePq?xyz.Y*100/seriesWhite:xyz.Y)||0)
+  target_Yn:Math.max(0,(absolutePq?xyz.Y*meterColorCheckerEndpointNits(colorName)/seriesWhite:xyz.Y)||0)
  };
 }
 
@@ -9691,7 +9699,8 @@ function meterColorCheckerFullSatTargetXYZ(colorName){
  if(meterChartIsPq()&&(!meterChartIsDv()||meterDvMapModeValue()==='1')){
   const rgb=meterBuildFullGamutTargetLinearRgb(colorName);
   const xyz=linRgbToXyz(rgb[0],rgb[1],rgb[2],meterTargetSolveGamut().rgbToXyz);
-  return {X:xyz.X*100,Y:xyz.Y*100,Z:xyz.Z*100};
+  const nits=meterColorCheckerEndpointNits(colorName);
+  return {X:xyz.X*nits,Y:xyz.Y*nits,Z:xyz.Z*nits};
  }
  return meterSaturationTargetXYZ(colorName,100);
 }
@@ -10954,6 +10963,13 @@ function meterHcfrGcdColorCheckerSource(){
  ];
 }
 
+// An SDR reference outside the target gamut (ColorChecker Cyan in BT.709) is
+// sent as the nearest colour the gamut has, so that is its target.
+function meterSdrShownTarget(outside,rgb,gamut){
+ if(!outside||meterChartIsHdr()) return null;
+ const xyz=linRgbToXyz(rgb[0],rgb[1],rgb[2],gamut.rgbToXyz),sum=xyz.X+xyz.Y+xyz.Z;
+ return sum>0&&xyz.Y>0?{x:xyz.X/sum,y:xyz.Y/sum,Y:xyz.Y}:null;
+}
 function meterSolveD65ReferenceLinear(X,Y,Z,solveGamut){
  const adapted=meterAdaptReferenceXyzToTargetWhite(X,Y,Z);
  const sum=adapted.X+adapted.Y+adapted.Z;
@@ -10964,8 +10980,10 @@ function meterSolveD65ReferenceLinear(X,Y,Z,solveGamut){
  const mx=Math.max(rgb[0],rgb[1],rgb[2]);
  let scale=1;
  if(mx>1+1e-6){rgb=rgb.map(v=>v/mx);scale=1/mx;}
+ const outside=rgb.some(v=>v<-1e-9);
  rgb=rgb.map(v=>Math.max(0,v));
- return {rgb:rgb,target_x:targetX,target_y:targetY,target_Yn:Math.max(0,adapted.Y)*scale,reference_Yn:Math.max(0,adapted.Y)};
+ const shown=meterSdrShownTarget(outside,rgb,solveGamut);
+ return {rgb:rgb,target_x:shown?shown.x:targetX,target_y:shown?shown.y:targetY,target_Yn:shown?shown.Y:Math.max(0,adapted.Y)*scale,reference_Yn:Math.max(0,adapted.Y)};
 }
 
 function meterBuildFixedVideoCodeColorSteps(rows,seriesMode){
@@ -11144,15 +11162,17 @@ function meterBuildColorCheckerStepsJS(includePrimaries){
   const mx=Math.max(rl,gl,bl);
   let stimulusScale=1;
   if(mx>1+1e-6){rl/=mx;gl/=mx;bl/=mx;stimulusScale=1/mx;}
+  const outside=rl<-1e-9||gl<-1e-9||bl<-1e-9;
   rl=Math.max(0,rl);
   gl=Math.max(0,gl);
   bl=Math.max(0,bl);
+  const shown=meterSdrShownTarget(outside,[rl,gl,bl],wireSolveGamut);
 	  const colorRef=absoluteHdrColorChecker?hdrColorCheckerRefNits:undefined;
 	  const rCode=meterEncodeColorCheckerLinear(rl,colorRef);
 	  const gCode=meterEncodeColorCheckerLinear(gl,colorRef);
 	  const bCode=meterEncodeColorCheckerLinear(bl,colorRef);
 	  const scaledYn=adaptedYn*stimulusScale;
-	  let targetYn=absoluteHdrColorChecker?(scaledYn*hdrColorCheckerRefNits/seriesWhite):scaledYn;
+	  let targetYn=absoluteHdrColorChecker?(scaledYn*hdrColorCheckerRefNits/seriesWhite):(shown?shown.Y:scaledYn);
 	  if(meterChartIsDv()&&!dvAbsolute){
     const min=meterChromaPatchRangeMin();
     const span=meterChromaPatchRangeSpan();
@@ -11175,8 +11195,8 @@ function meterBuildColorCheckerStepsJS(includePrimaries){
    g:gCode,
    b:bCode,
    name:src.name,
-   target_x:targetX,
-   target_y:targetY,
+   target_x:shown?shown.x:targetX,
+   target_y:shown?shown.y:targetY,
    target_Yn:targetYn,
 	   input_max:inputMax
 	  });

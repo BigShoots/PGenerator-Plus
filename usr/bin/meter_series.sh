@@ -969,6 +969,10 @@ for step in steps:
     rebase = step.get("colorchecker_rebase_white") is True
     if rebase or ("series_target_white_y" not in step and "lg_target_white_y" not in step):
         step["series_target_white_y"] = white_y
+        # An absolute target stays the same light whatever the white measures.
+        target_nits = number(step.get("target_nits"))
+        if target_nits is not None and target_nits >= 0:
+            step["target_Yn"] = target_nits / white_y
         changed = True
     if not rebase or not (signal_mode == "hdr10" or (signal_mode == "dv" and dv_map_mode == "1")):
         continue
