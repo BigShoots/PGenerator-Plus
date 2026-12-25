@@ -4288,6 +4288,58 @@ sub fine_tune_choose_white {
  return 1;
 }
 
+# --- The live cube on the page ------------------------------------------------
+# lut_build is all the page needs to draw the 3D LUT while it is made:
+# grid   the LUT that is on the TV or on its way there, 9 points per axis, red
+#        fastest, three hex digits per channel; empty means an untouched cube
+# points the measured colours at their place in the cube (0 to 1 per channel),
+#        then 1 once read and its dE2000 through the LUT where there is one
+# now    index of the colour being read, or -1
+our $LUT_BUILD_STEPS=9;
+our %FINE_TUNE_SHOWN;
+sub lut_build_grid {
+ my ($payload)=@_;
+ return "" if(ref($payload) ne "ARRAY");
+ my $n=int((@{$payload}/3)**(1/3)+0.5);
+ return "" if($n < 2 || $n**3*3 != @{$payload});
+ my @at=map { int($_*($n-1)/($LUT_BUILD_STEPS-1)+0.5) } (0..$LUT_BUILD_STEPS-1);
+ my $grid="";
+ foreach my $b (@at) { foreach my $g (@at) { foreach my $r (@at) {
+  my $i=(($b*$n+$g)*$n+$r)*3;
+  $grid.=sprintf("%03x%03x%03x",map { clamp(int($_||0),0,4095) } @{$payload}[$i..$i+2]);
+ }}}
+ return $grid;
+}
+
+# $done maps the names of colours already read to their dE2000, or to undef for
+# one that has none (a profile reading, white or a grey).
+sub lut_build_points {
+ my ($state,$steps,$position,$done,$now)=@_;
+ my $cube=($state->{"lut_build"}||={ grid=>"" });
+ my @points;
+ $cube->{"now"}=-1;
+ foreach my $step (@{$steps}) {
+  my $name=$step->{"name"};
+  $cube->{"now"}=scalar(@points) if(defined($now) && $name eq $now);
+  my @point=map { sprintf("%.3f",clamp($_,0,1))+0 } @{$position->($step)};
+  push @point,exists($done->{$name}) ? 1 : 0;
+  push @point,sprintf("%.2f",$done->{$name})+0 if(defined($done->{$name}));
+  push @points,\@point;
+ }
+ $cube->{"points"}=\@points;
+}
+
+sub lut_build_signal { return [ map { ($_[0]->{$_}||0)/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]; }
+
+# What reaches the LUT: the signal itself in SDR, and in HDR10 the light after
+# the TV's tone curve, on a 2.2 power curve that ends at its white.
+sub fine_tune_lut_signal {
+ my ($config,$step)=@_;
+ return lut_build_signal($step) if(lc($config->{"signal_mode"}||"") ne "hdr10");
+ my $white_y=$config->{"fine_tune_white_y"}||690;
+ return [ map { clamp($_/$white_y,0,1)**(1/2.2) } @{$step->{"linear"}} ];
+}
+
 # Measure the set through the LUT now on the TV and score it.
 # $keep holds rows by name that this LUT cannot have moved. They are carried
 # over with their last reading; white and grey are always read.
@@ -4303,6 +4355,8 @@ sub fine_tune_measure {
  my ($white_y,$grey_y)=(0,0);
  my %level_scale;
  my @rows;
+ # Colours keep the result they had until they are read again.
+ my $shown=\%FINE_TUNE_SHOWN;
  my $count=0;
  for(my $i=0;$i<@steps;$i++) {
   die "cancelled\n" if(cancelled());
@@ -4333,11 +4387,13 @@ sub fine_tune_measure {
   $ft->{"current"}=$count;
   $ft->{"total"}=$total;
   $ft->{"patch"}=$step->{"name"};
+  lut_build_points($state,\@steps,sub { fine_tune_lut_signal($config,$_[0]) },$shown,$step->{"name"});
   write_state($state);
   my ($reading,$error)=read_step($config,$step,$state);
   die "$error\n" if($error);
   my $xyz=reading_xyz($reading);
   die "The reading for ".$step->{"name"}." is not usable\n" if(!$xyz || ($xyz->[1]||0) <= 0);
+  $shown->{$step->{"name"}}=undef;
   if($step->{"kind"} eq "white" || $step->{"kind"} eq "grey") {
    my $sum=$xyz->[0]+$xyz->[1]+$xyz->[2];
    my ($x,$y)=($xyz->[0]/$sum,$xyz->[1]/$sum);
@@ -4378,14 +4434,13 @@ sub fine_tune_measure {
   # sits slightly high or low is not mistaken for a colour error.
   my $scale=$hdr ? ($level_scale{$step->{"level_index"}} || $grey_y/(pq_decode_normalized(0.5)*10000)) : $white_y;
   push @rows,{ name=>$step->{"name"}, measured=>[@{$xyz}],
-   # What reaches the LUT: the signal itself in SDR, and in HDR10 the light
-   # after the TV's tone curve, on a 2.2 power curve that ends at its white.
-   signal=>($hdr ? [ map { clamp($_/$config->{"fine_tune_white_y"},0,1)**(1/2.2) } @{$step->{"linear"}} ]
-    : [ map { $step->{$_}/100 } qw(signal_r_pct signal_g_pct signal_b_pct) ]),
+   signal=>fine_tune_lut_signal($config,$step),
    level=>$step->{"level_index"}, ($hdr ? (light=>$step->{"linear"},peak=>$step->{"level_nits"}) : ()),
    pale=>$step->{"pale"} ? 1 : 0, ($step->{"accent"} ? (accent=>1) : ()),
    target=>[ map { $_*$scale } @{matrix3_vector_multiply($m,$step->{"linear"})} ] };
+  $shown->{$step->{"name"}}=delta_e_2000_xyz($xyz,$rows[-1]{"target"},[ map { $_*$white_y } @{$unit} ]);
  }
+ lut_build_points($state,\@steps,sub { fine_tune_lut_signal($config,$_[0]) },$shown);
  my $white=[ map { $_*$white_y } @{$unit} ];
  $_->{"white"}||=$white foreach(@rows);
  my $score=PGLutFineTune::score_readings(\@rows,$white);
@@ -4545,6 +4600,8 @@ sub run_fine_tune {
   gexp=>(($gamma eq "2.2" || $gamma eq "srgb") ? 2.2 : 2.4) };
  if($hdr) { $lut->{"hdr"}=1; $lut->{"gexp"}=2.2; }
  my $best={ lut=>$lut, export=>$export, round=>0 };
+ %FINE_TUNE_SHOWN=();
+ ($state->{"lut_build"}||={})->{"grid"}=lut_build_grid($payload_u16);
  $best->{"measured"}=fine_tune_measure($config,$state,0,$standalone ? "Measuring the saved LUT" : "Measuring colours through the first LUT");
  my $first=$best->{"measured"}{"score"};
  $ft->{"before"}=$first;
@@ -4579,6 +4636,7 @@ sub run_fine_tune {
     neutral_neighborhood_identity_enabled=>$config->{"fine_tune_neutral_guard"} ? 1 : 0 };
    $tried={ lut=>$next, round=>$round, export=>export_lut($next->{"cube"},$next->{"payload"},$model,$config,$cube_size) };
    $on_tv=$round;
+   $state->{"lut_build"}{"grid"}=lut_build_grid($next->{"payload"});
    fine_tune_upload($config,$state,$tried->{"export"}{"payload_path"},"Loading correction $round on the TV");
    my $keep=fine_tune_unmoved($best->{"measured"},$next);
    my $colours=scalar(@{$best->{"measured"}{"rows"}});
@@ -4607,6 +4665,8 @@ sub run_fine_tune {
   write_state($state);
   if(!$better) {
    fine_tune_discard($tried);
+   # The next correction starts from the best LUT, so show its results again.
+   $FINE_TUNE_SHOWN{$_->{"name"}}=$_->{"delta_e_2000"} foreach(@{$best->{"measured"}{"rows"}});
    last if($held || $gain <= 0.02);
    my %was=map { $_->{"name"} => $_->{"delta_e_2000"} } @{$best->{"measured"}{"rows"}};
    my %now=map { $_->{"name"} => $_->{"delta_e_2000"} } @{$tried->{"measured"}{"rows"}};
@@ -4627,6 +4687,9 @@ sub run_fine_tune {
  # Put the best measured LUT back when something else is on the TV.
  if($on_tv != $best->{"round"}) {
   $ft->{"restoring"}=json_true();
+  $FINE_TUNE_SHOWN{$_->{"name"}}=$_->{"delta_e_2000"} foreach(@{$best->{"measured"}{"rows"}});
+  $state->{"lut_build"}{"grid"}=lut_build_grid($best->{"lut"}{"payload"});
+  lut_build_points($state,[fine_tune_steps($config)],sub { fine_tune_lut_signal($config,$_[0]) },\%FINE_TUNE_SHOWN);
   fine_tune_upload($config,$state,$best->{"export"}{"payload_path"},
    $best->{"round"} ? "Putting back correction ".$best->{"round"} : "Putting back the $original");
   $ft->{"restoring"}=json_false();
@@ -7222,6 +7285,8 @@ eval {
   }
  }
 
+ my %lut_build_read;
+ lut_build_points($state,\@steps,\&lut_build_signal,\%lut_build_read) if(@steps);
  if($volume_drift_on && @steps) {
   $take_volume_anchor->("start",-1);
  }
@@ -7229,6 +7294,7 @@ eval {
  for(my $i=0;$i<@steps;$i++) {
   die "cancelled\n" if(cancelled());
   my $step=$steps[$i];
+  lut_build_points($state,\@steps,\&lut_build_signal,\%lut_build_read,$step->{"name"});
   # The unity reset set phase=unity_reset; without this the UI's summary
   # line keeps saying "unity reset" for the entire profiling read.
   $state->{"phase"}="profile";
@@ -7250,6 +7316,8 @@ eval {
   }
   my $entry={ step=>$step, reading=>$reading, read_time=>time() };
   push @profile_readings,$entry if(($step->{"phase"}||"") ne "post_check");
+  $lut_build_read{$step->{"name"}}=undef;
+  lut_build_points($state,\@steps,\&lut_build_signal,\%lut_build_read);
   push @{$state->{"readings"}},{ %{$reading}, name=>$step->{"name"}, phase=>$step->{"phase"}, kind=>$step->{"kind"}, level=>$step->{"level"} };
   # Refresh black reference once we measure a black patch.
   if(($step->{"kind"}||"") eq "black") {
@@ -7418,6 +7486,7 @@ eval {
  $state->{"solve_progress_pct"}=70;
  write_state($state);
  $payload_u16=generate_lut_lg_payload($model,$payload_grid);
+ $state->{"lut_build"}{"grid"}=lut_build_grid($payload_u16) if(ref($state->{"lut_build"}) eq "HASH");
  }
  my $export=export_lut($cube_u16,$payload_u16,$model,$config,$cube_size);
  # A standalone shadow fix reloads a LUT that is already in Calibration
