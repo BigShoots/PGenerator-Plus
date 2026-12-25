@@ -24619,7 +24619,6 @@ async function loadMeterSettings(attempt){
 	    s.patch_insert_time_enabled!=null||s.patch_insert_time_frequency!=null||s.patch_insert_time_duration!=null||s.patch_insert_time_level!=null){
 	  meterMarkPatternInsertionControlsUserSet();
 	  meterPatternInsertionFamily=meterPatternInsertionSavedFamily(s);
-	  meterSyncPatternInsertionFamily();
 	 }
 	 setChk('meterStabilizationEnabled',s.stabilization_pattern_enabled);
 	 setVal('meterStabilizationStimulus',s.stabilization_pattern_stimulus,'25');
@@ -24650,6 +24649,7 @@ async function loadMeterSettings(attempt){
  // ST 2084 never survives into SDR.
  try{ if(typeof meterSyncTargetGammaOptionsForSignal==='function') meterSyncTargetGammaOptionsForSignal(); }catch(e){}
  meterSyncTargetGammaControl();
+ meterSyncPatternInsertionFamily();
  setChk('meterCustomD65Enabled', s.custom_d65_enabled);
  setVal('meterTargetWhiteX', s.target_white_x);
  setVal('meterTargetWhiteY', s.target_white_y);

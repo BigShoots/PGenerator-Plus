@@ -1003,7 +1003,11 @@ function meterPatternInsertionSavedFamily(s){
 function meterSyncPatternInsertionFamily(){
  // Until the output's own settings are in, its signal is not known.
  if(!meterPatternInsertionFamily||!window._remoteConfigSnapshot) return;
- if(meterPatternInsertionFamily!==meterPatternInsertionCurrentFamily()) meterApplyPatternInsertionDefaults(true);
+ if(meterPatternInsertionFamily===meterPatternInsertionCurrentFamily()) return;
+ // The target curve and colour space were chosen for the other signal as well.
+ meterApplyPatternInsertionDefaults(true);
+ applyMeterTargetGamutDefault(true);
+ applyMeterTargetGammaDefault(true);
 }
 
 function meterApplyPatternInsertionDefaults(force){
