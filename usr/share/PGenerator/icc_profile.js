@@ -2294,13 +2294,25 @@ async function meterIccFineTuneOffer(profile,button){
  const tuneColor=profile.tune_color!==false;
  const tuneMhc2=profile.has_mhc2===true;
  if(!(profile.has_mhc2&&profile.has_clut)){
-  return meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2);
+  return meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2,profile);
  }
  const source=await meterIccLoadClosedLoopSource(file);
  const hasMeasurements=source.readings.length>=16&&meterIccReadingsHaveRequiredAnchors(source.readings)&&source.mhc2_readings.length>=48;
  const choice=await meterIccAskFineTuneMode(file,profile,hasMeasurements);
  if(choice==='closed-loop') return meterIccStartClosedLoopFineTune(file,button,profile,source);
- if(choice==='grey-color') return meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2);
+ if(choice==='grey-color') return meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2,profile);
+}
+
+// The white a stored profile was made for, as request fields. A profile with a
+// build record but no white in it was made for D65. Only a profile without any
+// record (an imported one) follows the White Point setting.
+function meterIccProfileTargetWhite(profile,build){
+ const records=[build,profile&&profile.validation,profile&&profile.finetune].filter(record=>record&&typeof record==='object');
+ for(const record of records){
+  const white=record.target_white,x=Number(white&&white.x),y=Number(white&&white.y);
+  if(x>0&&y>0&&x+y<1) return {target_white_x:x,target_white_y:y};
+ }
+ return records.length?{}:meterIccTargetWhiteRequest();
 }
 
 async function meterIccStartClosedLoopFineTune(file,button,profile,source){
@@ -2349,7 +2361,9 @@ async function meterIccStartClosedLoopFineTune(file,button,profile,source){
   mhc2_readings:mhc2,
   closed_loop_finetune:true,
   closed_loop_parent:file,
-  icc_target_white:meterIccTargetWhiteRequest()
+  // The refined profile keeps the white its parent was made for, whatever the
+  // White Point setting is now.
+  icc_target_white:meterIccProfileTargetWhite(profile,source.build_config)
  };
  if(build.avg_deviation) meterIccRunConfig.avg_deviation=build.avg_deviation;
  const status=document.getElementById('meterIccStatus');
@@ -2390,7 +2404,7 @@ function meterIccFineTuneHdrProbes(readings,steps,mastering,baseline){
  return {nits};
 }
 
-async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
+async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2,profile){
  if(!meterIccCompanionConnected){ toast('Start Patch Companion on the target computer first',true); return; }
  if(meterIccRunning||meterSeriesRunning){ toast('Wait for the active meter work to finish first',true); return; }
  const original=button?button.textContent:'Fine tune';
@@ -2405,7 +2419,7 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  // them for a bounded residual matrix correction that keeps the target white.
  const TUNE_COLOR=tuneColor!==false;
  // One calibration white for the whole session, so passes cannot mix whites.
- const tuneWhite=meterIccTargetWhiteRequest();
+ const tuneWhite=meterIccProfileTargetWhite(profile);
  const outStem=file.replace(/\.icc$/i,'').replace(/-FineTuned(?:-\d+)?$/,'')+'-FineTuned';
  const session=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,14);
  const passes=[];
@@ -2416,7 +2430,10 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
  const hdrTune=(tuneMode||'hdr10')==='hdr10';
  const mhc2Path=tuneMhc2===true;
  const tuneWindowOverride=mhc2Path?'fullscreen':undefined;
- const tuneCorrectionOverride=mhc2Path?'system':undefined;
+ // An HDR profile with a cLUT but no MHC2 is not applied by the system's HDR
+ // path, so it is measured through the Companion's own use of its cLUT.
+ const ownClut=hdrTune&&!mhc2Path&&!!(profile&&profile.has_clut);
+ const tuneCorrectionOverride=mhc2Path?'system':(ownClut?'clut':undefined);
  // Sessions may follow an exit-fullscreen from a previous run; re-assert the
  // measurement path before the first apply and read. Windows MHC2 must be
  // graded through Windows system handling on a fullscreen HDR swapchain.
@@ -2431,7 +2448,11 @@ async function meterIccFineTuneProfile(file,button,tuneMode,tuneColor,tuneMhc2){
   for(let i=0;i<40;i++){
    await new Promise(resolve=>setTimeout(resolve,1500));
    const state=await fetchJSON('/api/icc/companion/profile-install-status?job='+encodeURIComponent(queued.job),{_quiet:true,_timeoutMs:5000});
-   if(state&&state.status==='ok'&&/applied/i.test(String(state.message||''))) return;
+   if(state&&state.status==='ok'&&/applied/i.test(String(state.message||''))){
+    // Installing hands the display to system handling; ask for the cLUT again.
+    if(ownClut) await meterIccPushCompanionDisplaySettings(false,'clut',tuneWindowOverride);
+    return;
+   }
    if(state&&state.status==='error') throw new Error(state.message||'Profile installation failed');
   }
   throw new Error('Profile installation timed out');
@@ -3223,6 +3244,14 @@ function meterIccBasePeakCandidateSteps(){
  ]);
 }
 
+// The white a closed-loop run builds against, as captured when it started.
+function meterIccRunTargetWhiteXy(){
+ const run=meterIccRunConfig&&meterIccRunConfig.icc_target_white;
+ if(!run||typeof run!=='object') return meterIccTargetWhiteXy();
+ const x=Number(run.target_white_x),y=Number(run.target_white_y);
+ return x>0&&y>0&&x+y<1?{x,y,custom:true}:{x:0.3127,y:0.3290,custom:false};
+}
+
 function meterIccMhc2PeakRefineSteps(readings){
  const rows=meterIccProfileReadings(readings);
  const byName=name=>rows.find(row=>String(row.name||'')===name);
@@ -3237,7 +3266,7 @@ function meterIccMhc2PeakRefineSteps(readings){
  });
  if(!center||pairs.some(pair=>!pair)) throw new Error('The MHC2 peak candidate measurements are incomplete');
  const origin=['X','Y','Z'].map(axis=>Number(center[axis]));
- const white=meterIccTargetWhiteXy();
+ const white=meterIccRunTargetWhiteXy();
  let best={error:Infinity,delta:[0,0,0]};
  for(let dr=-16;dr<=16;dr++) for(let dg=-16;dg<=16;dg++) for(let db=-16;db<=16;db++){
   const delta=[dr,dg,db];
@@ -3394,6 +3423,41 @@ async function meterIccVerifyInstalledTransformSettled(){
  }
 }
 
+// Leave the display on the right profile when a closed-loop run ends: the
+// refined one when it was built, otherwise the profile the run started from.
+// The probe profiles installed on the way must not stay applied.
+async function meterIccFinishAppliedProfile(file){
+ const config=meterIccRunConfig;
+ if(!config||!config.profile_installed) return '';
+ const target=file||config.closed_loop_parent||'';
+ config.profile_installed=false;
+ if(!target) return '';
+ try{
+  await meterIccPushCompanionDisplaySettings(false,'system','fullscreen');
+  const queued=await fetchJSON('/api/icc/companion/profile-install',{
+   method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({file:target}),_timeoutMs:10000
+  });
+  if(!queued||queued.status!=='ok'||!queued.job) throw new Error(queued&&queued.message?queued.message:'the installation could not be queued');
+  const deadline=Date.now()+120000;
+  while(Date.now()<deadline){
+   await new Promise(resolve=>setTimeout(resolve,750));
+   const state=await fetchJSON('/api/icc/companion/profile-install-status?job='+encodeURIComponent(queued.job),{_quiet:true,_timeoutMs:5000});
+   if(state&&state.status==='ok'&&/applied/i.test(String(state.message||''))) return target;
+   if(state&&state.status==='error') throw new Error(state.message||'the installation failed');
+  }
+  throw new Error('the installation timed out');
+ }catch(error){
+  toast(target+' could not be applied again: '+(error&&error.message?error.message:'installation failed')+'. Install it from the profile list.',true);
+  // The refined profile did not go on, so go back to the one it came from.
+  if(file&&config.closed_loop_parent&&config.closed_loop_parent!==file){
+   config.profile_installed=true;
+   return meterIccFinishAppliedProfile('');
+  }
+  return '';
+ }
+}
+
 async function meterIccApplyProfileForActiveMhc2(file,correctionMode='system'){
  await meterIccPushCompanionDisplaySettings(false,correctionMode,'fullscreen');
  const baseline=await meterIccCompanionStatusSnapshot();
@@ -3405,6 +3469,7 @@ async function meterIccApplyProfileForActiveMhc2(file,correctionMode='system'){
  });
  if(!queued||queued.status!=='ok'||!queued.job)
   throw new Error(queued&&queued.message?queued.message:'Could not queue the MHC2 seed profile installation');
+ if(meterIccRunConfig) meterIccRunConfig.profile_installed=true;
  const deadline=Date.now()+120000;
  while(Date.now()<deadline){
   await new Promise(resolve=>setTimeout(resolve,750));
@@ -4025,6 +4090,7 @@ async function meterIccPoll(){
    }
  }else{
    if(status) status.textContent=state.status==='error'?('Measurement failed: '+(state.current_name||'meter error')):'ICC profiling stopped.';
+   await meterIccFinishAppliedProfile('');
    await meterIccRestoreCompanionCorrectionAfterProfile();
   // The session is over: hand the desktop back instead of leaving the patch
   // window covering the display until the next run re-applies fullscreen.
@@ -4041,6 +4107,7 @@ async function meterIccPoll(){
    meterSeriesRunning=false;
    meterIccSetRunning(false);
    toast(error&&error.message?error.message:'Could not create the display-aware patch set',true);
+   await meterIccFinishAppliedProfile('');
   }
  }finally{
   meterIccPollPending=false;
@@ -4103,6 +4170,7 @@ async function meterIccBuild(readings){
   delete payload.mhc2_feedback_profiles;
   delete payload.closed_loop_finetune;
   delete payload.closed_loop_parent;
+  delete payload.profile_installed;
   // Every stage of one run builds against the White Point setting captured
   // when the run started, so a change mid-run cannot mix two whites in one
   // profile. Drop any white a remembered or reused run config still carries.
@@ -4197,6 +4265,12 @@ async function meterIccBuild(readings){
   // so the completed measurements can be reused without another meter run.
   if(retry) retry.style.display='';
   toast('ICC profile created');
+  if(meterIccRunConfig&&meterIccRunConfig.profile_installed){
+   const built=status?status.textContent:'';
+   if(status) status.textContent='Applying '+response.file+'...';
+   const appliedFile=await meterIccFinishAppliedProfile(response.file);
+   if(status) status.textContent=built+(appliedFile?' '+appliedFile+' is applied.':'');
+  }
   await meterIccLoadProfiles();
   // Refresh the rebuild button from the measurements just saved with this
   // profile. Without this the button keeps the count captured when the
@@ -4236,6 +4310,7 @@ async function meterIccBuild(readings){
   // rebuild would actually use rather than a count from before this run.
   meterIccRefreshRecoveryAvailability();
   toast(error&&error.message?error.message:'ICC profile build failed',true);
+  await meterIccFinishAppliedProfile('');
  }finally{
   meterIccStopBuildClock(buildClock,false);
   meterIccBuildPending=false;

@@ -113,7 +113,7 @@ static int reap_profile_loader(void *opaque)
 }
 #endif
 
-#define APP_VERSION "1.4.29"
+#define APP_VERSION "1.4.30"
 #define APP_BUILD "1"
 #define APP_TITLE "PGenerator+ Patch Companion " APP_VERSION " (build " APP_BUILD ")"
 #define RESPONSE_CAPACITY 32768
@@ -974,14 +974,14 @@ static bool windows_active_profile(SDL_Window *window, char *output, size_t outp
     } while (result == ERROR_INSUFFICIENT_BUFFER);
     if (result != ERROR_SUCCESS) goto done;
     mscms = LoadLibraryW(L"mscms.dll");
-    if (!mscms) goto done;
-    {
+    if (mscms) {
         FARPROC proc = GetProcAddress(mscms, "ColorProfileGetDisplayDefault");
         memcpy(&get_default, &proc, sizeof(get_default));
         proc = GetProcAddress(mscms, "ColorProfileGetDisplayUserScope");
         memcpy(&get_scope, &proc, sizeof(get_scope));
     }
-    if (!get_default) goto done;
+    /* Windows 10 22H2 lacks the display profile API. Still resolve the monitor
+     * for startup recovery and let SDR use GetICMProfileW below. */
     for (UINT32 index = 0; index < path_count && !found; index++) {
         DISPLAYCONFIG_SOURCE_DEVICE_NAME source;
         DISPLAYCONFIG_TARGET_DEVICE_NAME target;
@@ -1009,25 +1009,27 @@ static bool windows_active_profile(SDL_Window *window, char *output, size_t outp
             wcsncpy(monitor_path, target.monitorDevicePath, monitor_path_count - 1);
             monitor_path[monitor_path_count - 1] = L'\0';
         }
-        if (get_scope && FAILED(get_scope(paths[index].sourceInfo.adapterId,
-                                          paths[index].sourceInfo.id, &scope)))
-            scope = WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
-        hr = get_default(scope, paths[index].sourceInfo.adapterId,
-                         paths[index].sourceInfo.id, CPT_ICC, subtype, &profile);
-        if (FAILED(hr)) {
-            alternate = scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER
-                      ? WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE
-                      : WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
-            hr = get_default(alternate, paths[index].sourceInfo.adapterId,
+        if (get_default) {
+            if (get_scope && FAILED(get_scope(paths[index].sourceInfo.adapterId,
+                                              paths[index].sourceInfo.id, &scope)))
+                scope = WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
+            hr = get_default(scope, paths[index].sourceInfo.adapterId,
                              paths[index].sourceInfo.id, CPT_ICC, subtype, &profile);
-        }
-        if (SUCCEEDED(hr) && profile) {
-            const wchar_t *name = windows_profile_basename(profile);
-            int converted = WideCharToMultiByte(CP_UTF8, 0, name, -1, output,
-                                                (int)output_size, NULL, NULL);
-            if (converted > 1) {
-                found = windows_installed_profile_path(profile, profile_path,
-                                                       profile_path_count);
+            if (FAILED(hr)) {
+                alternate = scope == WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER
+                          ? WCS_PROFILE_MANAGEMENT_SCOPE_SYSTEM_WIDE
+                          : WCS_PROFILE_MANAGEMENT_SCOPE_CURRENT_USER;
+                hr = get_default(alternate, paths[index].sourceInfo.adapterId,
+                                 paths[index].sourceInfo.id, CPT_ICC, subtype, &profile);
+            }
+            if (SUCCEEDED(hr) && profile) {
+                const wchar_t *name = windows_profile_basename(profile);
+                int converted = WideCharToMultiByte(CP_UTF8, 0, name, -1, output,
+                                                    (int)output_size, NULL, NULL);
+                if (converted > 1) {
+                    found = windows_installed_profile_path(profile, profile_path,
+                                                           profile_path_count);
+                }
             }
         }
         if (!found && !hdr_mode) {
@@ -1264,6 +1266,61 @@ static bool token_is_valid(const char *token)
     return true;
 }
 
+/* SDL paths and protocol strings are UTF-8. Windows ANSI calls would
+ * reinterpret those bytes using the user's system code page. */
+#ifdef _WIN32
+static bool windows_wide(const char *text, WCHAR *out, int capacity)
+{
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, -1, out, capacity) != 0;
+}
+
+static bool windows_launch_loader(const char *loader, const char *command, PROCESS_INFORMATION *process)
+{
+    WCHAR exe[1200], args[5000];
+    STARTUPINFOW startup = {0};
+    startup.cb = sizeof(startup);
+    if (!windows_wide(loader, exe, SDL_arraysize(exe)) ||
+        !windows_wide(command, args, SDL_arraysize(args))) return false;
+    return CreateProcessW(exe, args, NULL, NULL, FALSE, 0, NULL, NULL, &startup, process) != 0;
+}
+
+static FILE *windows_tool_probe(const char *command)
+{
+    WCHAR args[1200];
+    if (!windows_wide(command, args, SDL_arraysize(args))) return NULL;
+    return _wpopen(args, L"r");
+}
+
+static FILE *companion_open(const char *path, const char *mode)
+{
+    WCHAR file[4096], access[8];
+    if (!windows_wide(path, file, SDL_arraysize(file)) ||
+        !windows_wide(mode, access, SDL_arraysize(access))) {
+        errno = EINVAL;
+        return NULL;
+    }
+    return _wfopen(file, access);
+}
+
+static int companion_remove(const char *path)
+{
+    WCHAR file[4096];
+    if (!windows_wide(path, file, SDL_arraysize(file))) return -1;
+    return _wremove(file);
+}
+
+static int companion_system(const char *command)
+{
+    WCHAR args[8192];
+    if (!windows_wide(command, args, SDL_arraysize(args))) return -1;
+    return _wsystem(args);
+}
+#else
+#define companion_open fopen
+#define companion_remove remove
+#define companion_system system
+#endif
+
 /* Reads one conf file and fills in whichever of SERVER/TOKEN/DISPLAY it
  * defines. Fields the file does not mention are left untouched, so a caller
  * can read the beside-the-binary copy and the pref-path copy into separate
@@ -1273,7 +1330,7 @@ static bool load_conf_fields(const char *path, char *server, size_t server_size,
                              char *token, size_t token_size,
                              char *display, size_t display_size)
 {
-    FILE *file = fopen(path, "rb");
+    FILE *file = companion_open(path, "rb");
     char line[512];
     if (!file) return false;
     while (fgets(line, sizeof(line), file)) {
@@ -1428,13 +1485,13 @@ static bool save_config(const CompanionConfig *config)
 
     if (base) {
         SDL_snprintf(path, sizeof(path), "%s" PGEN_CONF_NAME, base);
-        file = fopen(path, "wb");
+        file = companion_open(path, "wb");
     }
     if (!file) {
         pref = SDL_GetPrefPath("PGeneratorPlus", "PatchCompanion");
         if (pref) {
             SDL_snprintf(path, sizeof(path), "%s" PGEN_CONF_NAME, pref);
-            file = fopen(path, "wb");
+            file = companion_open(path, "wb");
         }
     }
     if (!file) return false;
@@ -1687,7 +1744,6 @@ static bool windows_set_correction_isolation_internal(bool isolate, bool force)
 {
     char loader[1200], command[5000], monitor_utf8[1024] = "";
     char profile_utf8[32768] = "", result_path[1500];
-    STARTUPINFOA startup;
     PROCESS_INFORMATION process;
     FILE *result;
     bool accepted = false;
@@ -1706,7 +1762,7 @@ static bool windows_set_correction_isolation_internal(bool isolate, bool force)
     if (!directory) return false;
     SDL_snprintf(result_path, sizeof(result_path), "%scorrection-stage.result",
                  directory);
-    remove(result_path);
+    companion_remove(result_path);
     SDL_snprintf(command, sizeof(command),
                  "\"%s\" %s --profile \"%s\" --monitor \"%s\" --owner-pid %lu --result \"%s\"",
                  loader,
@@ -1714,16 +1770,13 @@ static bool windows_set_correction_isolation_internal(bool isolate, bool force)
                          : "--restore-after-correction",
                  profile_utf8, monitor_utf8,
                  (unsigned long)GetCurrentProcessId(), result_path);
-    ZeroMemory(&startup, sizeof(startup));
-    startup.cb = sizeof(startup);
     ZeroMemory(&process, sizeof(process));
-    if (!CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL,
-                        &startup, &process))
+    if (!windows_launch_loader(loader, command, &process))
         return false;
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     for (int attempt = 0; attempt < 480; attempt++) {
-        result = fopen(result_path, "rb");
+        result = companion_open(result_path, "rb");
         if (result) {
             char text[16] = "";
             fread(text, 1, sizeof(text) - 1, result);
@@ -1733,7 +1786,7 @@ static bool windows_set_correction_isolation_internal(bool isolate, bool force)
         }
         SDL_Delay(250);
     }
-    remove(result_path);
+    companion_remove(result_path);
     if (!accepted) return false;
     app.windows_correction_isolated = isolate;
     SDL_SetAtomicInt(&app.presentation_recovery_pending, 1);
@@ -1781,13 +1834,13 @@ static const char *companion_argyll_version(void)
     cached[0] = '\0';
     if (!companion_tool_path("colprof", path, sizeof(path))) return cached;
     {   /* Presence check without platform access(): the tool either opens or it does not. */
-        FILE *probe = fopen(path, "rb");
+        FILE *probe = companion_open(path, "rb");
         if (!probe) return cached;
         fclose(probe);
     }
 #ifdef _WIN32
     SDL_snprintf(command, sizeof(command), "\"\"%s\"\" 2>&1", path);
-    pipe = _popen(command, "r");
+    pipe = windows_tool_probe(command);
 #else
     SDL_snprintf(command, sizeof(command), "\"%s\" 2>&1", path);
     pipe = popen(command, "r");
@@ -1827,13 +1880,13 @@ static bool companion_targen_available(void)
     cached = 0;
     if (!companion_tool_path("targen", path, sizeof(path))) return false;
     {
-        FILE *probe = fopen(path, "rb");
+        FILE *probe = companion_open(path, "rb");
         if (!probe) return false;
         fclose(probe);
     }
 #ifdef _WIN32
     SDL_snprintf(command, sizeof(command), "\"\"%s\"\" 2>&1", path);
-    pipe = _popen(command, "r");
+    pipe = windows_tool_probe(command);
 #else
     SDL_snprintf(command, sizeof(command), "\"%s\" 2>&1", path);
     pipe = popen(command, "r");
@@ -2265,7 +2318,7 @@ static bool load_correction_lut(uint64_t revision)
                     sizeof(app.correction_error));
         return false;
     }
-    file=fopen(app.macos_profile_path,"rb");
+    file=companion_open(app.macos_profile_path,"rb");
 #else
     /* Same file, different way of finding it: DXGI names it on Windows, KWin
      * names it here. Everything after the open is identical, so the profile
@@ -2278,7 +2331,7 @@ static bool load_correction_lut(uint64_t revision)
                     sizeof(app.correction_error));
         return false;
     }
-    file=fopen(app.linux_profile_path,"rb");
+    file=companion_open(app.linux_profile_path,"rb");
 #endif
     if(!file||fseek(file,0,SEEK_END)!=0||(length=ftell(file))<132||length>16*1024*1024||fseek(file,0,SEEK_SET)!=0){if(file)fclose(file);if(system_mode){app.correction_lut_revision=revision;app.correction_error[0]='\0';return true;}SDL_strlcpy(app.correction_error,"Could not open the display's active ICC profile",sizeof(app.correction_error));return false;}
     SDL_free(app.correction_profile_data); app.correction_profile_data=SDL_malloc((size_t)length); app.correction_profile_size=0;
@@ -4053,8 +4106,8 @@ static void companion_run_targen(const char *poll_response)
         SDL_snprintf(ti1_path, sizeof(ti1_path), "%schart.ti1", directory);
         SDL_snprintf(input_path, sizeof(input_path), "%sprecondition.icc", directory);
     }
-    remove(ti1_path);
-    remove(input_path);
+    companion_remove(ti1_path);
+    companion_remove(input_path);
 
     {   /* Fetching even an empty input claims the synchronous chart job. */
         char path[512];
@@ -4075,7 +4128,7 @@ static void companion_run_targen(const char *poll_response)
             companion_report_build_error("the preconditioning profile is invalid");
             return;
         }
-        handle = fopen(input_path, "wb");
+        handle = companion_open(input_path, "wb");
         if (!handle || fwrite(input, 1, input_length, handle) != input_length) {
             if (handle) fclose(handle);
             SDL_free(input);
@@ -4112,7 +4165,7 @@ static void companion_run_targen(const char *poll_response)
         }
         if (!out) {
             companion_report_build_error("the chart arguments could not be read");
-            remove(input_path);
+            companion_remove(input_path);
             return;
         }
         cleaned[out] = '\0';
@@ -4142,13 +4195,13 @@ static void companion_run_targen(const char *poll_response)
      * and presenting the last harmless "Re-seeding" progress line as the
      * cause of the failure. */
     for (attempt = 1; attempt <= 3 && !built; attempt++) {
-        remove(ti1_path);
+        companion_remove(ti1_path);
         if (attempt > 1)
             queue_status("PGenerator+ Patch Companion | Retrying ICC chart optimization...");
-        status = system(command);
+        status = companion_system(command);
         (void)status;
 
-        handle = fopen(ti1_path, "rb");
+        handle = companion_open(ti1_path, "rb");
         if (handle) {
             long size;
             fseek(handle, 0, SEEK_END);
@@ -4175,8 +4228,8 @@ static void companion_run_targen(const char *poll_response)
             fclose(handle);
         }
     }
-    remove(ti1_path);
-    remove(input_path);
+    companion_remove(ti1_path);
+    companion_remove(input_path);
     if (!built) companion_report_build_error("targen failed after three chart optimization attempts");
 }
 
@@ -4221,7 +4274,7 @@ static void companion_run_build(const char *poll_response)
         SDL_snprintf(ti3_path, sizeof(ti3_path), "%sfit.ti3", directory);
         SDL_snprintf(icc_path, sizeof(icc_path), "%sfit.icc", directory);
     }
-    remove(icc_path);
+    companion_remove(icc_path);
 #ifdef _WIN32
     companion_build_console_open(&build_console);
 #endif
@@ -4239,7 +4292,7 @@ static void companion_run_build(const char *poll_response)
             return;
         }
     }
-    handle = fopen(ti3_path, "wb");
+    handle = companion_open(ti3_path, "wb");
     if (!handle || fwrite(ti3, 1, ti3_length, handle) != ti3_length) {
         if (handle) fclose(handle);
         SDL_free(ti3);
@@ -4311,13 +4364,13 @@ static void companion_run_build(const char *poll_response)
 #endif
     }
     queue_status("PGenerator+ Patch Companion | Building ICC profile...");
-    status = system(command);
+    status = companion_system(command);
     (void)status;
 #ifdef _WIN32
     companion_build_console_close(&build_console);
 #endif
 
-    handle = fopen(icc_path, "rb");
+    handle = companion_open(icc_path, "rb");
     if (handle) {
         long size;
         fseek(handle, 0, SEEK_END);
@@ -4340,8 +4393,8 @@ static void companion_run_build(const char *poll_response)
         }
         fclose(handle);
     }
-    remove(ti3_path);
-    remove(icc_path);
+    companion_remove(ti3_path);
+    companion_remove(icc_path);
     if (!built) companion_report_build_error("colprof did not produce a profile");
 }
 
@@ -4408,7 +4461,7 @@ static void companion_run_install(const char *poll_response)
         SDL_strlcpy(directory, base, sizeof(directory));
     }
     SDL_snprintf(profile_path, sizeof(profile_path), "%s%s", directory, file);
-    handle = fopen(profile_path, "wb");
+    handle = companion_open(profile_path, "wb");
     if (!handle || fwrite(profile, 1, profile_length, handle) != profile_length) {
         if (handle) fclose(handle);
         SDL_free(profile);
@@ -4425,7 +4478,6 @@ static void companion_run_install(const char *poll_response)
 #ifdef _WIN32
     {
         char loader[1200], command[5000], monitor_utf8[1024] = "", result_path[1500];
-        STARTUPINFOA startup;
         PROCESS_INFORMATION process;
         if (!companion_tool_path("PGenProfileLoader", loader, sizeof(loader))) {
             companion_report_install(job, false, "PGenerator+ Profile Loader is not installed beside Patch Companion");
@@ -4434,18 +4486,16 @@ static void companion_run_install(const char *poll_response)
         WideCharToMultiByte(CP_UTF8, 0, app.windows_monitor_path, -1,
                             monitor_utf8, sizeof(monitor_utf8), NULL, NULL);
         SDL_snprintf(result_path, sizeof(result_path), "%sinstall-%s.result", directory, job);
-        remove(result_path);
+        companion_remove(result_path);
         SDL_snprintf(command, sizeof(command),
                      "\"%s\" --apply-from-companion --profile \"%s\" --monitor \"%s\" --result \"%s\"",
                      loader, profile_path, monitor_utf8, result_path);
-        ZeroMemory(&startup, sizeof(startup)); startup.cb = sizeof(startup);
         ZeroMemory(&process, sizeof(process));
-        if (CreateProcessA(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL,
-                           &startup, &process)) {
+        if (windows_launch_loader(loader, command, &process)) {
             CloseHandle(process.hThread);
             CloseHandle(process.hProcess);
             for (int attempt = 0; attempt < 480; attempt++) {
-                FILE *result = fopen(result_path, "rb");
+                FILE *result = companion_open(result_path, "rb");
                 if (result) {
                     char text[16] = "";
                     fread(text, 1, sizeof(text) - 1, result);
@@ -4455,7 +4505,7 @@ static void companion_run_install(const char *poll_response)
                 }
                 SDL_Delay(250);
             }
-            remove(result_path);
+            companion_remove(result_path);
             /* The loader has just cycled Advanced Color under our swapchain.
              * Recover foreground before the next HDR patch, but keep this
              * renderer alive: destroying the new HDR path here detaches the
@@ -4492,7 +4542,7 @@ static void companion_run_install(const char *poll_response)
             }
         }
         SDL_snprintf(result_path, sizeof(result_path), "%sinstall-%s.result", directory, job);
-        remove(result_path);
+        companion_remove(result_path);
         SDL_snprintf(display_argument, sizeof(display_argument), "--display=%s", app.selected_display);
         SDL_snprintf(uuid_argument, sizeof(uuid_argument), "--display-uuid=%s", uuid_text);
         SDL_snprintf(result_argument, sizeof(result_argument), "--result=%s", result_path);
@@ -4515,7 +4565,7 @@ static void companion_run_install(const char *poll_response)
              * otherwise turn an instantly diagnosable error into two minutes
              * of silence while this loop waits out its full timeout. */
             for (int attempt = 0; attempt < 480; attempt++) {
-                FILE *result = fopen(result_path, "rb");
+                FILE *result = companion_open(result_path, "rb");
                 if (result) {
                     char text[16] = "";
                     fread(text, 1, sizeof(text) - 1, result);
@@ -4526,7 +4576,7 @@ static void companion_run_install(const char *poll_response)
                 if (waitpid(child, &child_status, WNOHANG) == child) {
                     /* One last look: it may have written the file in its final
                      * moments, after this iteration's check. */
-                    result = fopen(result_path, "rb");
+                    result = companion_open(result_path, "rb");
                     if (result) {
                         char text[16] = "";
                         fread(text, 1, sizeof(text) - 1, result);
@@ -4538,7 +4588,7 @@ static void companion_run_install(const char *poll_response)
                 }
                 SDL_Delay(250);
             }
-            remove(result_path);
+            companion_remove(result_path);
             if (child_exited && !accepted) {
                 if (WIFSIGNALED(child_status))
                     SDL_Log("Profile Loader died on signal %d without reporting "

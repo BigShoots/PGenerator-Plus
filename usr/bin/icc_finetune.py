@@ -449,7 +449,7 @@ def median(values):
     return 0.5 * (ordered[middle - 1] + ordered[middle])
 
 
-def isotonic_values(values):
+def isotonic_values(values, ceiling=1.0):
     """Pool adjacent violations without turning a local dip into a tail.
 
     MHC2 is required to be monotonic. Independent residual edits can otherwise
@@ -469,7 +469,7 @@ def isotonic_values(values):
                            left[3] + right[3]])
     fitted = [0.0] * len(values)
     for start, end, total, weight in blocks:
-        value = max(0.0, min(1.0, total / weight))
+        value = max(0.0, min(ceiling, total / weight))
         for index in range(start, end + 1):
             fitted[index] = value
     return fitted
@@ -486,7 +486,10 @@ def isotonic_channel_samples(samples):
     collapsed = [(code, median(responses)) for code, responses in grouped]
     if len(collapsed) < 5:
         return None
-    fitted = isotonic_values([response for _code, response in collapsed])
+    # Where white is brighter than red, green and blue together the responses
+    # run above 1; the division by the peak brings the top back to 1.
+    fitted = isotonic_values([response for _code, response in collapsed],
+                             ceiling=float("inf"))
     peak = fitted[-1]
     if peak <= 1e-9:
         return None
@@ -1409,8 +1412,10 @@ def finetune(payload, output_dir):
         # in R, G and B.
         # A neutral source enters MHC2 as wire D65 whatever the calibration
         # target, because Windows converts with the D65 wire matrix.
+        inverse_wire = (XYZ_TO_RGB2020 if is_hdr else mat_inv(
+            primaries_matrix(BT709_PRIMARIES, (D65_X, D65_Y))))
         mhc2_neutral_gains = mat_vec(
-            XYZ_TO_RGB2020, mat_vec(current_matrix, d65_xyz(1.0)))
+            inverse_wire, mat_vec(current_matrix, d65_xyz(1.0)))
         if min(mhc2_neutral_gains) <= 1e-6:
             mhc2_neutral_gains = [1.0, 1.0, 1.0]
         updated_luts = []
@@ -1435,7 +1440,11 @@ def finetune(payload, output_dir):
                     request = source_nits
                     eff = mhc2_residual_gains(source_code)[ch]
                 else:
-                    request = sdr_target(position)
+                    # The SDR wire is sRGB encoded around the matrix.
+                    source_linear = (srgb_eotf(position)
+                                     / mhc2_neutral_gains[ch])
+                    request = sdr_target(max(0.0, min(1.0, srgb_inverse(
+                        max(0.0, min(1.0, source_linear))))))
                     eff = residual_gains(min(request, 0.995 * ymax))[ch]
                 if request < 0.02:
                     continue
