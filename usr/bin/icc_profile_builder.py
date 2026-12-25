@@ -67,7 +67,9 @@ PROFILE_MODELS = {
     "clut": {"label": "XYZ cLUT + matrix", "argyll": "X", "family": "clut", "matrix_fallback": True},
     "xyz_clut": {"label": "XYZ cLUT only", "argyll": "x", "family": "clut", "matrix_fallback": False},
     "lab_clut": {"label": "L*a*b* cLUT only", "argyll": "l", "family": "clut", "matrix_fallback": False},
+    "xyz_clut_debug_matrix": {"label": "XYZ cLUT + debug matrix", "argyll": "Y", "family": "clut", "matrix_fallback": False},
     "matrix": {"label": "Curves + matrix", "argyll": "s", "family": "matrix", "matrix_fallback": True},
+    "matrix_only": {"label": "Matrix only", "argyll": "m", "family": "matrix", "matrix_fallback": False},
     "single_curve_matrix": {"label": "Single curve + matrix", "argyll": "S", "family": "matrix", "matrix_fallback": True},
     "gamma_matrix": {"label": "Gamma + matrix", "argyll": "g", "family": "matrix", "matrix_fallback": True},
     "single_gamma_matrix": {"label": "Single gamma + matrix", "argyll": "G", "family": "matrix", "matrix_fallback": True},
@@ -813,7 +815,10 @@ def isotonic_channel_samples(samples):
             blocks.append([left[0], right[1], left[2] + right[2], left[3] + right[3]])
     fitted = [0.0] * len(samples)
     for start, end, total, weight in blocks:
-        value = max(0.0, min(1.0, total / weight))
+        # Not capped at 1: where white is brighter than red, green and blue
+        # together (WRGB panels), the neutral responses run above it. The
+        # division by the peak below brings the top to 1.
+        value = max(0.0, total / weight)
         for index in range(start, end + 1):
             fitted[index] = value
     monotonic = [(samples[index][0], fitted[index]) for index in range(len(samples))]
@@ -6082,8 +6087,13 @@ def run_colprof(payload, ti3, output_path, profile_model, patch_set, icc_version
             # targen -V controls where the characterization patches are
             # measured. colprof -V separately controls the inverse cLUT grid.
             # Both use Argyll's 1.0 to 4.0 dark-region concentration scale.
+            # Builds carry the control inside their patch-set settings.
+            patch_settings = payload.get("patch_settings")
+            if not isinstance(patch_settings, dict):
+                patch_settings = {}
             dark = max(0.0, min(1.0, finite_number(
-                payload.get("dark_emphasis", 0.2), "dark-region emphasis")))
+                payload.get("dark_emphasis", patch_settings.get("dark_emphasis", 0.2)),
+                "dark-region emphasis")))
             command[-3:-3] = ["-V{:.3f}".format(1.0 + dark * 3.0)]
         average_deviation = payload.get("avg_deviation")
         if average_deviation not in (None, ""):
@@ -6245,8 +6255,11 @@ def inject_hdr_neutral_jacobian_probes(patches, payload, total):
         if key not in existing:
             additions.append(probe)
             existing.add(key)
+    # The single-channel ramps stay: the low-light calibration needs them.
     optimized = [index for index, patch in enumerate(patches)
-                 if str(patch.get("name", "")).startswith("ICC Optimized ")]
+                 if str(patch.get("name", "")).startswith("ICC Optimized ")
+                 and sum(float(patch[channel]) > 1e-9
+                         for channel in ("r", "g", "b")) > 1]
     # Custom charts can devote every row to explicitly requested ramps. Add
     # only complete six-probe level groups that fit by replacing optimized
     # rows; never increase the user's requested measurement count.
@@ -6274,16 +6287,31 @@ def generate_patches(payload, output_dir):
     gray = bounded_integer(payload.get("gray_steps", 49), "grayscale steps", 2, 257)
     neutral = max(0.0, min(1.0, finite_number(payload.get("neutral_emphasis", 0.5), "neutral-axis emphasis")))
     dark = max(0.0, min(1.0, finite_number(payload.get("dark_emphasis", 0.2), "dark-region emphasis")))
+    cube = bounded_integer(payload.get("cube_steps") or 0, "cube steps", 0, 21)
+    surface = bounded_integer(payload.get("cube_surface_steps") or 0, "cube surface steps", 0, 21)
+    centred = bounded_integer(payload.get("bcc_steps") or 0, "body-centred cubic steps", 0, 21)
     base_minimum = white + black + gray + max(0, single - 2) * 3
+    if cube >= 2:
+        base_minimum += cube ** 3
+    if surface >= 2:
+        base_minimum += surface ** 3 - max(0, surface - 2) ** 3
+    if centred >= 2:
+        base_minimum += centred ** 3 + (centred - 1) ** 3
     if total < base_minimum:
-        fail("Patch count is too small for the selected grayscale and single-channel coverage")
+        fail("Patch count is too small for the selected grey, single-channel and cube coverage")
     temp_dir = tempfile.mkdtemp(prefix="pgen_icc_chart_")
     try:
         base = os.path.join(temp_dir, "patches")
         command = [
             targen, "-v", "-d3", "-e{}".format(white), "-B{}".format(black),
-            "-s{}".format(single), "-g{}".format(gray), "-m0", "-f{}".format(total),
-            "-A1.0", "-N{:.3f}".format(neutral), "-V{:.3f}".format(1.0 + dark * 3.0), "-p1.0",
+            "-s{}".format(single), "-g{}".format(gray), "-m{}".format(cube),
+        ]
+        if surface > 0:
+            command.append("-M{}".format(surface))
+        if centred > 0:
+            command.append("-b{}".format(centred))
+        command += [
+            "-f{}".format(total), "-A1.0", "-N{:.3f}".format(neutral), "-V{:.3f}".format(1.0 + dark * 3.0), "-p1.0",
         ]
         if payload.get("good_optimization", True):
             command.append("-G")
@@ -7368,6 +7396,7 @@ def build(payload, output_dir):
                 "mhc2_feedback_contract": (
                     str(payload.get("mhc2_feedback_contract", "")) or None),
                 "b2a_grid": b2a_grid,
+                "target_white": target_white_report(),
             },
             "status": "ok",
             "readings": reusable_rows,

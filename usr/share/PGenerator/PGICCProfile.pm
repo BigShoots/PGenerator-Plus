@@ -37,7 +37,7 @@ sub webui_icc_profile_list (@) {
    # edit: the BToA corridor for cLUT profiles or the MHC2 adjustment curves
    # for Windows-class profiles. Decide from the tag table, not the file
    # name. tune_mode tells the browser which signal to measure the ladder
-   # in: cicp marks HDR authoritatively; an MHC2 profile without cicp is HDR
+   # in: a PQ or HLG cicp marks HDR authoritatively; an MHC2 profile without cicp is HDR
    # when its adjustment curves top out well below full drive, which is the
    # PQ request-to-achievable mapping shape.
    my $tunable="false";
@@ -52,10 +52,11 @@ sub webui_icc_profile_list (@) {
      my $tag_count=unpack("N",substr($head,128,4));
      if($tag_count>0 && $tag_count<200 && length($head)>=132+$tag_count*12) {
       my %tags;
-      my ($mhc2_off,$mhc2_size)=(0,0);
+      my ($mhc2_off,$mhc2_size,$cicp_off)=(0,0,0);
       for my $i (0..$tag_count-1) {
        my $sig=substr($head,132+$i*12,4);
        $tags{$sig}=1;
+       $cicp_off=unpack("N",substr($head,132+$i*12+4,4)) if($sig eq "cicp");
        if($sig eq "MHC2") {
         $mhc2_off=unpack("N",substr($head,132+$i*12+4,4));
         $mhc2_size=unpack("N",substr($head,132+$i*12+8,4));
@@ -68,7 +69,7 @@ sub webui_icc_profile_list (@) {
       # evidence for a constrained residual 3x3 matrix correction.
       $tune_color=($tunable eq "true")?"true":"false";
       if($tags{"cicp"}) {
-       $tune_mode="hdr10";
+       $tune_mode="hdr10" if(_icc_cicp_is_hdr($ph,$cicp_off));
       } elsif($tags{"MHC2"} && $mhc2_off>0 && $mhc2_size>44) {
        # No cicp: decide from the correction's own peak luminance. The tag
        # records the calibrated peak in cd/m2, and an SDR calibration target
@@ -96,10 +97,20 @@ sub webui_icc_profile_list (@) {
  return "{\"status\":\"ok\",\"profiles\":[".join(",",@out)."]}";
 }
 
+# A cicp tag names the transfer. SDR profiles saved as ICC 4.4 carry one too, so
+# only PQ (16) and HLG (18) mean HDR.
+sub _icc_cicp_is_hdr {
+ my ($ph,$offset)=@_;
+ my $cicp="";
+ return 0 unless($offset>0 && seek($ph,$offset,0) && read($ph,$cicp,12)==12);
+ my $transfer=ord(substr($cicp,9,1));
+ return ($transfer==16 || $transfer==18) ? 1 : 0;
+}
+
 # Convert a stored ICC profile's BToA correction into a standard .cube 3D LUT
 # written straight into the solved-LUT directory, so the 3D LUT workspace
 # lists it like any solved LUT. The signal mode reuses the listing's tag
-# heuristics (cicp marks HDR authoritatively; an MHC2 profile without cicp is
+# heuristics (a PQ or HLG cicp marks HDR; an MHC2 profile without cicp is
 # HDR when its calibrated peak reaches 250 cd/m2). ICC names legally contain
 # parentheses but the solved-LUT routes whitelist [A-Za-z0-9._-], so the
 # output stem is sanitized before writing. The optional directory argument
@@ -125,10 +136,11 @@ sub webui_icc_profile_to_cube (@) {
    my $tag_count=unpack("N",substr($head,128,4));
    if($tag_count>0 && $tag_count<200 && length($head)>=132+$tag_count*12) {
     my %tags;
-    my ($mhc2_off,$mhc2_size)=(0,0);
+    my ($mhc2_off,$mhc2_size,$cicp_off)=(0,0,0);
     for my $i (0..$tag_count-1) {
      my $sig=substr($head,132+$i*12,4);
      $tags{$sig}=1;
+     $cicp_off=unpack("N",substr($head,132+$i*12+4,4)) if($sig eq "cicp");
      if($sig eq "MHC2") {
       $mhc2_off=unpack("N",substr($head,132+$i*12+4,4));
       $mhc2_size=unpack("N",substr($head,132+$i*12+8,4));
@@ -138,7 +150,7 @@ sub webui_icc_profile_to_cube (@) {
     # through the converter's matrix fallback.
     $method=$tags{"B2A0"} ? "clut" : (($tags{"rXYZ"} && $tags{"gXYZ"} && $tags{"bXYZ"}) ? "matrix" : "");
     if($tags{"cicp"}) {
-     $mode="hdr10";
+     $mode="hdr10" if(_icc_cicp_is_hdr($ph,$cicp_off));
     } elsif($tags{"MHC2"} && $mhc2_off>0 && $mhc2_size>44) {
      my $mhc2="";
      if(seek($ph,$mhc2_off,0) && read($ph,$mhc2,20)==20) {
