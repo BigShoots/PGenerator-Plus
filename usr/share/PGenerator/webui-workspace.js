@@ -8299,7 +8299,7 @@ function meterFullAutoCalCaptureProfilingChoice(){
 // Dolby Vision has no 3D LUT, so only Dark Detail separates its levels.
 const METER_CAL_LEVELS={
  sdr:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:false},thorough:{source:'thorough',dark:true,shadow:false}},
- hdr10:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'matrix',dark:false,shadow:true},thorough:{source:'thorough',dark:true,shadow:true}},
+ hdr10:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:true},thorough:{source:'thorough',dark:true,shadow:true}},
  dv:{standard:{source:'',dark:false,shadow:false},thorough:{source:'',dark:true,shadow:false}}
 };
 const METER_CAL_LEVEL_HINTS={
@@ -8309,8 +8309,8 @@ const METER_CAL_LEVEL_HINTS={
   thorough:'Greyscale with Dark Detail, then a 3D LUT fine tuned with 96 colours at 25%, 50% and 75% stimulus. About 30 minutes longer than Standard.'},
  hdr10:{
   fast:'Greyscale, then a matrix 3D LUT from 5 patches. The shortest run.',
-  standard:'The same as Fast plus the Tone Mapping Shadow Fix, which corrects the brightness error the TV\u2019s tone mapping adds. About 5 minutes longer.',
-  thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 93 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About an hour longer than Standard.'},
+  standard:'Greyscale, the Tone Mapping Shadow Fix, then a matrix 3D LUT that is fine tuned with 50 colours measured on the TV. About 20 minutes longer than Fast.',
+  thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 93 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
  dv:{
   standard:'Greyscale and the Dolby Vision profile.',
   thorough:'The same as Standard with Dark Detail. About 20 minutes longer.'},
