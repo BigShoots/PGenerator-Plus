@@ -3914,22 +3914,6 @@ function meterGreyTvFormatLiveValue(entry){
  return prefix+numeric.toFixed(2)+'%';
 }
 
-function meterGreyTvHalfRange(spec){
- if(!spec||!Array.isArray(spec.entries)||!spec.entries.length) return 5;
- const niceHalfRange=(value)=>{
-  if(!(value>0)) return 1;
-  const magnitude=Math.pow(10,Math.floor(Math.log10(value)));
-  const normalized=value/magnitude;
-  const step=normalized<=1?1:(normalized<=2?2:(normalized<=5?5:10));
-  return step*magnitude;
- };
- const minHalfRange=Math.max(1e-6,spec.minHalfRange||1);
- let maxAbs=0;
- spec.entries.forEach(entry=>{ if(entry&&entry.v!=null) maxAbs=Math.max(maxAbs,Math.abs(entry.v)); });
- const headroom=(spec.scaleHeadroom!=null)?spec.scaleHeadroom:1.6;
- return Math.max(minHalfRange,niceHalfRange(maxAbs*headroom));
-}
-
 function meterGreyTvLiveEntry(spec,key){
  if(!spec||!Array.isArray(spec.entries)) return null;
  return spec.entries.find(entry=>entry&&entry.key===key)||null;
@@ -4005,9 +3989,9 @@ function syncMeterLgRgbBusyIndicator(){
 	 box.style.display=active?'flex':'none';
 	}
 
-function meterGreyTvColumnHtml(channelKey,label,color,tvValue,liveEntry,halfRange,disabled,readOnly){
+function meterGreyTvColumnHtml(channelKey,label,color,tvValue,liveEntry,disabled,readOnly){
 	 const delta=(liveEntry&&liveEntry.v!=null)?Number(liveEntry.v):null;
- const magnitude=(delta!=null&&halfRange>0)?Math.min(50,Math.abs(delta)/halfRange*50):0;
+ const magnitude=delta!=null?meterDeviationBarShare(delta)*50:0;
 	 // liveEntry.noise: the channel sits inside its meter-noise half-width
 	 // (meterRgbBalanceNoiseBand) — dim the fill so it reads as "not a real
 	 // error", same convention as the canvas live-RGB bars, and carry a hover
@@ -4135,11 +4119,10 @@ function meterRenderGreyRgbReadOnly(reading,metaText){
  const panelReading=meterGreyscaleRgbPanelReading(reading);
  const liveRgb=panelReading?meterLiveRgbData(panelReading):null;
  const spec=meterRgbDeltasForLive(panelReading,liveRgb);
- const halfRange=meterGreyTvHalfRange(spec);
  const columns=[
-  meterGreyTvColumnHtml('r','R','#f44',null,meterGreyTvLiveEntry(spec,'R'),halfRange,true,true),
-  meterGreyTvColumnHtml('g','G','#4caf50',null,meterGreyTvLiveEntry(spec,'G'),halfRange,true,true),
-  meterGreyTvColumnHtml('b','B','#42a5f5',null,meterGreyTvLiveEntry(spec,'B'),halfRange,true,true)
+  meterGreyTvColumnHtml('r','R','#f44',null,meterGreyTvLiveEntry(spec,'R'),true,true),
+  meterGreyTvColumnHtml('g','G','#4caf50',null,meterGreyTvLiveEntry(spec,'G'),true,true),
+  meterGreyTvColumnHtml('b','B','#42a5f5',null,meterGreyTvLiveEntry(spec,'B'),true,true)
  ];
  host.innerHTML='<div class="meter-lg-rgb-host meter-lg-rgb-readonly-host">'+columns.join('')+'</div>';
  if(meta){
@@ -4211,7 +4194,6 @@ function meterRenderGreyTvControls(reading){
  const selected=seriesReadOnly?null:meterGreyTvSelectedValues(state);
 	 const liveRgb=meterLiveRgbData(reading);
 	 const spec=meterRgbDeltasForLive(reading,liveRgb);
-	 const halfRange=meterGreyTvHalfRange(spec);
  const busy=meterGreyTvBusyActive();
  const disabled=busy||state.status!=='ok';
  const ddcReadOnly=!!(
@@ -4223,9 +4205,9 @@ function meterRenderGreyTvControls(reading){
   (meterCurrentPatchStep&&(meterCurrentPatchStep.ddc_slot_locked||meterCurrentPatchStep.autocal_slot_locked||String(meterCurrentPatchStep.series_mode||'')==='lg-autocal-26'))
  );
 		 const columns=[
-		  meterGreyTvColumnHtml('r','R','#f44',selected?selected.r:null,meterGreyTvLiveEntry(spec,'R'),halfRange,disabled,ddcReadOnly),
-		  meterGreyTvColumnHtml('g','G','#4caf50',selected?selected.g:null,meterGreyTvLiveEntry(spec,'G'),halfRange,disabled,ddcReadOnly),
-		  meterGreyTvColumnHtml('b','B','#42a5f5',selected?selected.b:null,meterGreyTvLiveEntry(spec,'B'),halfRange,disabled,ddcReadOnly)
+		  meterGreyTvColumnHtml('r','R','#f44',selected?selected.r:null,meterGreyTvLiveEntry(spec,'R'),disabled,ddcReadOnly),
+		  meterGreyTvColumnHtml('g','G','#4caf50',selected?selected.g:null,meterGreyTvLiveEntry(spec,'G'),disabled,ddcReadOnly),
+		  meterGreyTvColumnHtml('b','B','#42a5f5',selected?selected.b:null,meterGreyTvLiveEntry(spec,'B'),disabled,ddcReadOnly)
 		 ];
 			 const lumaHtml=meterGreyTvSupportsLuminance(state)?meterGreyTvLuminanceHtml(selected?selected.lum:null,disabled,ddcReadOnly):'';
 			 host.innerHTML='<div class="meter-lg-rgb-host'+(busy?' has-busy':'')+'">'+meterGreyTvBusyHtml()+columns.join('')+lumaHtml+'</div>';
@@ -11635,7 +11617,7 @@ const METER_RUN_STEPS={
  'touchup-greyscale':{label:'Touch-up',note:'Goes over the greys once more with the 3D LUT loaded.'},
  '3d-lut':{label:'3D LUT',note:'Measures the colours of the panel, builds the 3D LUT and loads it on the TV.'},
  'shadow-fix':{label:'Tone mapping',note:"Corrects the brightness error the TV's HDR tone mapping adds, from 5% grey up to where its highlight roll-off starts. Takes about 5 minutes. The charts do not change while it runs."},
- 'fine-tune':{label:'Fine tune',note:'Measures colours through the LUT and corrects what is still off, up to twice. The LUT that measures best stays on the TV.'},
+ 'fine-tune':{label:'Fine tune',note:'Measures colours through the LUT and corrects what is still off, up to twice. The LUT that measures best is kept.'},
  'dv-profile':{label:'Dolby Vision profile',note:'Measures the panel and loads its Dolby Vision profile on the TV.'},
  'post-3d-polish':{label:'Polish',note:'Corrects the greys that moved once the calibration was saved.'},
  'postcal-report':{label:'Post-cal',note:'Reads the finished calibration, for the report.'}
@@ -18542,6 +18524,22 @@ function meterFocusColorReading(rd,opts){
   else if(meterSeriesSteps&&meterSeriesSteps.length) drawAllChartsPreset(meterSeriesSteps);
  }
 }
+// The same figures as a target, measured and difference table, for the column
+// beside the enlarged CIE chart. CSS shows whichever of the two fits.
+function meterColorDetailWide(d){
+ const signed=(v,digits,unit)=>v==null?'--':(v>=0?'+':'')+Number(v).toFixed(digits)+(unit||'');
+ const coord=v=>v==null?'--':Number(v).toFixed(4),lum=v=>v==null?'--':Number(v).toFixed(1);
+ const row=(label,target,measured,diff,colour)=>'<tr><td>'+label+'</td><td style="color:#bbb">'+target+'</td><td>'+measured+'</td><td style="color:'+colour+'">'+diff+'</td></tr>';
+ const swatch=(colour,label,dim)=>'<div><div style="background:'+colour+(dim?';opacity:.35':'')+'"></div><span>'+label+'</span></div>';
+ return '<div class="cie-detail-wide"><div style="text-align:center;color:#eee;font-weight:700;font-size:14px;margin-bottom:8px">'+d.name+'</div>'
+  +'<div class="cie-swatches">'+swatch(d.targetColor,'Target')+swatch(d.measuredColor,d.isUnread?'Not measured':'Measured',!d.hasMeasuredXYZ)+'</div>'
+  +'<table><thead><tr><th></th><th>Target</th><th>Measured</th><th>Difference</th></tr></thead><tbody>'
+  +row(d.axis.x,coord(d.tgt&&d.tgt.x),coord(d.mx),signed(d.dx,4),d.dxCol)
+  +row(d.axis.y,coord(d.tgt&&d.tgt.y),coord(d.my),signed(d.dy,4),d.dyCol)
+  +row('Y',lum(d.lum.targetY),lum(d.lum.measuredY),signed(d.lum.deltaPct,1,'%'),d.dYCol)
+  +'</tbody></table><div class="cie-detail-foot"><span title="The exact per-channel codes the renderer emits for this patch">RGB '+d.wire+'</span>'
+  +'<span>'+d.deLabel+' <b style="font-size:18px;color:'+d.deCol+'">'+d.de+'</b></span></div></div>';
+}
 function showColorReadingDetail(rd,opts){
  const el=document.getElementById('colorDetailContent');
  if(!el) return;
@@ -18598,7 +18596,7 @@ function showColorReadingDetail(rd,opts){
  const dxCol=dx==null?'#888':(Math.abs(dx)<0.005?'#4caf50':Math.abs(dx)<0.01?'#ff9800':'#f44');
  const dyCol=dy==null?'#888':(Math.abs(dy)<0.005?'#4caf50':Math.abs(dy)<0.01?'#ff9800':'#f44');
 
- let h='<div style="margin-bottom:10px;text-align:center">';
+ let h='<div class="cie-detail-narrow"><div style="margin-bottom:10px;text-align:center">';
  h+='<span style="display:inline-block;width:18px;height:18px;border-radius:3px;background:'+targetColor+';vertical-align:middle;margin-right:6px"></span>';
  h+='<span style="color:#eee;font-weight:700;font-size:14px">'+(view.name||'')+'</span></div>';
  h+='<div style="display:flex;gap:8px;margin-bottom:10px;justify-content:center">';
@@ -18618,7 +18616,9 @@ function showColorReadingDetail(rd,opts){
  h+='<tr style="border-top:1px solid #1a1a28"><td style="padding:3px 0;color:#777">\u0394'+chartAxis.x+'</td><td style="text-align:right;padding:3px 0;color:'+dxCol+'">'+(dx==null?'--':(dx>=0?'+':'')+dx.toFixed(4))+'</td></tr>';
  h+='<tr><td style="padding:3px 0;color:#777">\u0394'+chartAxis.y+'</td><td style="text-align:right;padding:3px 0;color:'+dyCol+'">'+(dy==null?'--':(dy>=0?'+':'')+dy.toFixed(4))+'</td></tr>';
  h+='<tr style="border-top:1px solid #1a1a28"><td style="padding:3px 0;color:#888;font-weight:600;white-space:nowrap">'+deLabel+(colorInclLum?' + Y':'')+'</td><td style="text-align:right;padding:3px 0;color:'+deCol+';font-weight:700;font-size:16px">'+(hasDe?de.toFixed(2):'--')+'</td></tr>';
- h+='</table>';
+ h+='</table></div>';
+ h+=meterColorDetailWide({name:view.name||'',targetColor,measuredColor,hasMeasuredXYZ,isUnread,axis:chartAxis,tgt,mx,my,dx,dy,dxCol,dyCol,dYCol,lum:lumInfo,
+  wire:(typeof meterLiveWireRgbMarkup==='function')?meterLiveWireRgbMarkup(view):'--',deLabel:deLabel+(colorInclLum?' + Y':''),de:hasDe?de.toFixed(2):'--',deCol});
  el.innerHTML=h;
  // Showing the latest measurement is informational. Do not paint it as a
  // blue user selection unless a patch is actually pinned/current.
@@ -19708,7 +19708,8 @@ function meterRedrawCubeView(){
 }
 
 // Expand toggle for RGB cube + CIE (2D or 3D). Collapsed = fixed ~600px;
-// expanded = full card width (side panels hidden), taller canvas.
+// expanded = full card width, taller canvas. The panels beside the CIE chart
+// stay while there is room for them (see .cie-row in webui-theme.css).
 let meterChartExpanded={cie:false,cube:false};
 function meterChartExpandIcon(expanded){
  const points=expanded
@@ -19732,7 +19733,7 @@ function meterApplyChartExpand(which){
   if(btn){ btn.innerHTML=glyph; btn.title=expanded?'Collapse':'Expand to full width'; btn.setAttribute('aria-label',expanded?'Collapse RGB cube chart':'Expand RGB cube chart to full width'); }
   meterRedrawCubeView();
  } else {
-  // Class-driven layout (works for 2D and 3D CIE); hides RGB/XyY/detail.
+  // Class-driven layout (works for 2D and 3D CIE).
   const layout=document.getElementById('colorTopLayout');
   const btn=document.getElementById('chartCIEExpandBtn');
   if(layout) layout.classList.toggle('cie-expanded',expanded);

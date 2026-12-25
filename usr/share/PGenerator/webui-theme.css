@@ -155,7 +155,12 @@ body.modal-open{position:fixed;left:0;right:0;width:100%;overflow:hidden;overscr
  body.layout-tablet #colorTopLayout:not(.cie-3d-layout):not(.cie-expanded) #meterXYYColorWrap,
  body.layout-tablet #colorTopLayout:not(.cie-3d-layout):not(.cie-expanded) #colorReadingDetail{width:auto!important;min-width:0!important}
 }
-/* Expand (2D or 3D): hide side panels, CIE fills the row, taller canvas */
+/* Expand (2D or 3D): taller canvas that fills the row. With room to spare the
+   readings stay beside it in one column as tall as the chart: the RGB and xyY
+   bars next to each other, and the patch details below at the same width. On a
+   narrower page only the details stay, and then nothing. */
+.cie-row{container:cie-row/inline-size}
+.cie-detail-wide{display:none}
 #colorTopLayout.cie-expanded{
  width:100%;align-items:stretch;flex-wrap:nowrap!important
 }
@@ -174,6 +179,36 @@ body.modal-open{position:fixed;left:0;right:0;width:100%;overflow:hidden;overscr
 #colorTopLayout.cie-expanded #chartCIE{
  width:100%!important;height:min(78vh,760px)!important;max-width:none
 }
+@container cie-row (min-width:800px) and (max-width:1029.98px){
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded #colorReadingDetail{
+  display:block!important;height:min(78vh,760px)!important
+ }
+}
+@container cie-row (min-width:1030px){
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded{
+  display:grid!important;grid-template-columns:minmax(0,1fr) 190px 190px;grid-template-rows:minmax(0,1fr) auto;
+  gap:10px;height:min(78vh,760px);align-items:stretch!important
+ }
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded #chartCIEBox{grid-column:1;grid-row:1/3}
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded #meterRGBColorWrap,
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded #meterXYYColorWrap{
+  display:flex!important;grid-row:1;width:auto!important;height:auto!important;min-height:0
+ }
+ #colorTopLayout.cie-expanded.cie-expanded.cie-expanded #colorReadingDetail{
+  display:block!important;grid-column:2/4;grid-row:2;width:auto!important;height:auto!important
+ }
+ #colorTopLayout.cie-expanded #colorDetailContent{padding:0!important}
+ #colorTopLayout.cie-expanded .cie-detail-narrow{display:none}
+ #colorTopLayout.cie-expanded .cie-detail-wide{display:block}
+}
+.cie-detail-wide .cie-swatches{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0 0 8px}
+.cie-detail-wide .cie-swatches div div{height:38px;border-radius:4px;border:1px solid #333}
+.cie-detail-wide .cie-swatches span{display:block;font-size:10px;color:#777;margin-top:3px;text-align:center}
+.cie-detail-wide table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
+.cie-detail-wide th{font-weight:400;font-size:10px;color:#777;padding:2px 0}
+.cie-detail-wide td{padding:4px 0;border-top:1px solid #1a1a28;color:#ddd}
+.cie-detail-wide td:first-child,.cie-detail-wide th:first-child{width:34px;color:#777;text-align:left}
+.cie-detail-wide .cie-detail-foot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;border-top:1px solid #1a1a28;padding-top:6px;color:#888;white-space:nowrap}
 .header{background:linear-gradient(135deg,#1a1a2e 0%,#16213e 100%);
 padding:10px 16px;border-bottom:1px solid var(--border);display:flex;
 align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;

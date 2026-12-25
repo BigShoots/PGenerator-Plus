@@ -17695,7 +17695,7 @@ function meterRgbDeltasForLive(reading,bal,includeDeltaE){
   if(Number.isFinite(de)) entries.push({key:'DE',label:'ΔE',color:de<1?'#4caf50':de<3?'#ff9800':'#ff4444',v:de,labelV:de,showPlus:false,unit:'',decimals:2});
   else entries.push({key:'DE',label:'ΔE',color:'#888',v:null,labelV:null,showPlus:false,unit:'',decimals:2});
  }
- return {kind:'rgb',title:'RGB Δ',unit:'%',entries,decimals:2,minHalfRange:5,scaleHeadroom:1.6};
+ return {kind:'rgb',title:'RGB Δ',unit:'%',entries,decimals:2};
 }
 
 // Build xy/Y deltas vs. the active target for the live bar chart. Uses the
@@ -17759,13 +17759,24 @@ function meterXYYDeltasForLive(reading){
   {key:'y',label:'y',color:'#fd4',v:dy,labelV:dy==null?null:100+dy,unit:'%',showPlus:false},
   {key:'Y',label:'Y',color:'#8df',v:dY,labelV:dY==null?null:100+dY,unit:'%',showPlus:false}
  ];
- return {title:'xyY',unit:'',entries,decimals:2,minHalfRange:5,scaleHeadroom:1.6};
+ return {title:'xyY',unit:'',entries,decimals:2};
 }
+
+// Length of a deviation bar as a share of its half of the track, 0 to 1. The
+// scale is fixed: an error always has the same length, whatever the other bars
+// show, and a larger one is always longer. It is close to a straight line for the
+// first few percent and then flattens, so 1% can still be seen and 50% still fits.
+const METER_BAR_KNEE=15;
+function meterDeviationBarShare(deviation){
+ const v=Math.min(100,Math.abs(Number(deviation)||0));
+ return v/(v+METER_BAR_KNEE)*(100+METER_BAR_KNEE)/100;
+}
+// Marks on the tracks, in percent.
+const METER_BAR_MARKS=[5,20];
 
 // Generic vertical delta-bar chart. Every bar extends up/down from a
 // center line that represents the target (delta = 0). Positive bars
-// above, negative bars below. Each entry has its own autoscale based on
-// the data magnitude so bars stay readable.
+// above, negative bars below, all on the scale of meterDeviationBarShare.
 function drawDeltaBarsVertical(canvasId,spec){
  const c=document.getElementById(canvasId);
  if(!c) return;
@@ -17813,26 +17824,13 @@ function drawDeltaBarsVertical(canvasId,spec){
  const plotH=H-padTop-padBot;
  const plotW=W-padL-padR;
  const labelColor=pgThemeColor('--chart-label','#d7e1f3');
- // Shared autoscale across all entries so the center-line is visually consistent.
- const niceDeltaHalfRange=(value)=>{
-  if(!(value>0)) return 1;
-  const magnitude=Math.pow(10,Math.floor(Math.log10(value)));
-  const normalized=value/magnitude;
-  const step=normalized<=1?1:(normalized<=2?2:(normalized<=5?5:10));
-  return step*magnitude;
- };
- const minHalfRange=Math.max(1e-6,spec.minHalfRange||1);
- let maxAbs=0;
- spec.entries.forEach(e=>{ if(e.v!=null) maxAbs=Math.max(maxAbs,Math.abs(e.v)); });
- const headroom=(spec.scaleHeadroom!=null)?spec.scaleHeadroom:1.6;
- const halfRange=Math.max(minHalfRange,niceDeltaHalfRange(maxAbs*headroom));
- const lo=-halfRange,hi=halfRange;
+ const place=v=>(v<0?-1:1)*meterDeviationBarShare(v);
  if(useHorizontal){
   const rowH=plotH/spec.entries.length;
   const padLabel=16;
   const x0=padL+padLabel;
   const x1=W-padR-30;
-  const cx=x0+(0-lo)/(hi-lo)*(x1-x0);
+  const cx=(x0+x1)/2;
   const cxPx=Math.round(cx)+0.5;
   ctx.strokeStyle=labelColor;ctx.lineWidth=1.2;
   ctx.beginPath();ctx.moveTo(cxPx,padTop);ctx.lineTo(cxPx,H-padBot);ctx.stroke();
@@ -17845,7 +17843,7 @@ function drawDeltaBarsVertical(canvasId,spec){
     ctx.fillText('--',W-padR,cy);
     return;
    }
-   const xV=x0+(e.v-lo)/(hi-lo)*(x1-x0);
+   const xV=cx+place(e.v)*(x1-x0)/2;
    const left=Math.round(Math.min(cx,xV));
    const width=Math.max(Math.round(Math.abs(xV-cx)),1);
    const barH=Math.max(6,Math.min(14,rowH*0.42));
@@ -17863,7 +17861,7 @@ function drawDeltaBarsVertical(canvasId,spec){
   });
   return;
  }
- function valToY(v){return padTop+(hi-v)/(hi-lo)*plotH;}
+ function valToY(v){return padTop+(1-place(v))/2*plotH;}
  const cy=valToY(0);
  const cyPx=Math.round(cy)+0.5;
  // Bars
@@ -17888,6 +17886,9 @@ function drawDeltaBarsVertical(canvasId,spec){
    roundedRect(trackLeft,padTop,trackW,plotH,6);ctx.fill();
    ctx.fillStyle=pgThemeColor('--meter-bar-zero','rgba(255,255,255,.28)');
    ctx.fillRect(trackLeft+6,Math.round(cy),trackW-12,1);
+   ctx.globalAlpha=.4;
+   METER_BAR_MARKS.forEach(m=>[m,-m].forEach(v=>{const y=Math.round(valToY(v));ctx.fillRect(trackLeft+2,y,6,1);ctx.fillRect(trackLeft+trackW-8,y,6,1);}));
+   ctx.globalAlpha=1;
    ctx.fillStyle=e.color;ctx.font='bold 11px sans-serif';ctx.textAlign='center';ctx.textBaseline='alphabetic';
    ctx.fillText(e.label,Math.round(cx),14);
   }
