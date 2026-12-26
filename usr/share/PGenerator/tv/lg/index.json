@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "vendor": "lg",
-  "library_version": "2026.09.18.1",
+  "library_version": "2026.12.26.1",
   "base": "base/conservative.json",
   "profile_files": [
     "picture-modes/catalogue.json",
@@ -10,6 +10,7 @@
     "settings/legacy-best-available.json",
     "models/oled-2020-2026.json",
     "platforms/webos-2020-2026.json",
+    "platforms/projectors.json",
     "firmware/known-oled-catalogues.json",
     "firmware/known-oled-values.json",
     "series/g3.json"

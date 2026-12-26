@@ -145,6 +145,28 @@ are retained. The previous combined cache is migrated once; each subsequent
 read or update loads only the selected context. Per-control read times and
 context isolation are preserved.
 
+## LG projectors
+
+`lg/platforms/projectors.json` covers LG's webOS projectors from 2020 on. It is
+matched with `device_classes: ["projector"]`: `lg_device_class` recognises the
+`HE_PJT_` platform names, the `WxxZ` platform tokens and the projector model names
+(HU810PW, AU810PB). A model name alone is not enough to write; the platform must
+carry a 2020 or newer token.
+
+No projector has been tested. What is inferred is marked:
+
+- The 17-point 3D LUT has `size_assumed`. Before the first write the helper asks
+  the projector for the LUT it holds. Another size stops the run with
+  `lg-3d-lut-size-mismatch` and nothing is written. No answer lets it continue.
+- The laser level and Energy Saving (`best_available.manual_keys`) are set by the
+  user in the projector menu.
+- A refused picture control does not fail a reset, and a refused HDR tone map does
+  not fail a run. A refused LUT or matrix still does.
+- Dolby Vision and OLED panel protection are marked unsupported.
+
+The diagnostic log records `projector:3d_lut_size`, `projector:reset` and
+`projector:tone_map_refused`. Use them to replace the inferred values.
+
 ## Best available settings on readback-limited TVs
 
 `lg/settings/legacy-best-available.json` supplies policy data to the same resolver

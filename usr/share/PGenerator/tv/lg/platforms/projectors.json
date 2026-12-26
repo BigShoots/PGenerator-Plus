@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "profile_id": "lg/platform/projector",
+      "priority": 25,
+      "match": { "device_classes": ["projector"], "year_min": 2020 },
+      "data": {
+        "identity": { "device_class": "projector", "compatibility_name": "LG projector" },
+        "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true },
+        "calibration": {
+          "session": { "support_state": "inventory" },
+          "one_d_lut": { "support_state": "inventory" },
+          "three_d_lut": { "support_state": "inventory", "grid_size": 17, "size_assumed": true }
+        }
+      },
+      "evidence": [
+        { "source_id": "lg-projector-platform-names", "strength": "firmware_inventory", "scope": "HE_PJT_W20Z is the internal platform of the HU810PW. The Z platforms are LG's projector line." },
+        { "source_id": "lg-projector-class-inference", "strength": "proposed", "scope": "A 17-point 3D LUT is inferred from LG's LCD platforms of the same years and has not been seen on a projector. It is compared with the LUT the projector returns, when it returns one, before anything is written." }
+      ]
+    },
+    {
+      "profile_id": "lg/settings/projector",
+      "priority": 37,
+      "match": { "device_classes": ["projector"], "year_min": 2020 },
+      "data": {
+        "calibration": { "dolby_vision_configuration": { "support_state": "unsupported", "format_generation": null } },
+        "picture_modes": {
+          "dv": {
+            "dolbyVisionCinema": { "calibration": { "support_state": "unsupported" } },
+            "dolbyVisionCinemaBright": { "calibration": { "support_state": "unsupported" } },
+            "dolbyVisionFilmMaker": { "calibration": { "support_state": "unsupported" } },
+            "dolbyVisionGame": { "calibration": { "support_state": "unsupported" } }
+          }
+        },
+        "operations": { "panel_protection": { "support_state": "unsupported" } },
+        "settings": {
+          "best_available": {
+            "enabled": true,
+            "label": "Best available settings for LG projectors",
+            "manual_on_unavailable_read": true,
+            "manual_keys": ["backlight", "energySaving", "oledLight", "oledPixelBrightness"],
+            "unverified_write_signals": ["sdr", "hdr10"],
+            "note": "The laser level and Energy Saving are set in the projector's own menu. Brightness, contrast and colour may be sent without readback; those writes stay unverified."
+          },
+          "controls": {
+            "brightness": { "write": { "allow_unverified_readback": true } },
+            "color": { "write": { "allow_unverified_readback": true } },
+            "contrast": { "write": { "allow_unverified_readback": true } }
+          }
+        }
+      },
+      "evidence": [
+        { "source_id": "lg-projector-specifications", "strength": "official", "scope": "The HU810P and AU810P list HDR10 and HLG, not Dolby Vision. Their light source is a laser, so OLED panel protection does not apply." },
+        { "source_id": "lg-projector-class-inference", "strength": "implementation_policy", "scope": "No projector has been tested. Settings a projector refuses become manual instructions; refused LUT writes stay errors." }
+      ]
+    }
+  ]
+}

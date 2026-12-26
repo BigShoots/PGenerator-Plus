@@ -4864,7 +4864,7 @@ sub autocal3d_commit_error {
   return "3D LUT upload was not verified$attempt_text: $detail";
  }
  my $full_hdr=autocal3d_full_workflow_requires_hdr_tone_map($config);
- if($full_hdr && (($state->{"tone_map_upload_status"}||"") ne "ok" || !$state->{"tone_map_uploaded"})) {
+ if($full_hdr && (($state->{"tone_map_upload_status"}||"") ne "ok" || (!$state->{"tone_map_uploaded"} && !$state->{"tone_map_skipped"}))) {
   return "HDR tone-map finalisation failed because no measured peak luminance reached the 3D worker. The calibration session remains held; restart the TV before another calibration."
    if(($state->{"tone_map_upload_error_code"}||"") eq "lg-tone-map-peak-missing");
   my $detail=$state->{"tone_map_upload_message"}||"the HDR tone-map commit was not confirmed";
@@ -7809,7 +7809,8 @@ eval {
       $state->{"tone_map_upload_status"}=$tone_status;
       $state->{"tone_map_upload_message"}=$tone_message;
       $state->{"tone_map_upload_error_code"}=(ref($tone_resp) eq "HASH") ? ($tone_resp->{error_code}//"") : "";
-      $state->{"tone_map_uploaded"}=($tone_status eq "ok") ? json_true() : json_false();
+      $state->{"tone_map_uploaded"}=($tone_status eq "ok" && !$tone_resp->{"tone_map_skipped"}) ? json_true() : json_false();
+      $state->{"tone_map_skipped"}=json_true() if($tone_status eq "ok" && $tone_resp->{"tone_map_skipped"});
       $state->{"tone_map_upload_peak_luminance"}=$tone_peak+0;
       log_line("3D LUT stage: tone map upload response status=".$tone_status.", message=".$tone_message);
       write_state($state);

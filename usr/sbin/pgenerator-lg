@@ -21,6 +21,7 @@ use PGCalibrationLog ();
 use PGMath qw(matrix3_inverse matrix3_multiply);
 use PGCalibrationMath qw(calibration_rgb_to_xyz_matrix);
 use PGLGCapabilities qw(
+ lg_device_class
  lg_recipe
  lg_readback_unavailable_reason
  lg_picture_mode_read_forbidden
@@ -3938,6 +3939,10 @@ sub lg_log_stored_luts (@) {
    my $info=($kind eq "3d") ? &lg_decode_3d_lut_payload_info($payload) : undef;
    my $lut=($kind eq "3d") ? (ref($info) eq "HASH" ? $info->{"lut"} : undef) : &lg_decode_1d_lut_payload($payload);
    $found{$kind}=&lg_lut_log_summary($lut);
+   if(ref($lut) ne "ARRAY") {
+    $found{$kind}{$_}=$payload->{$_} foreach(grep {defined($payload->{$_}) && !ref($payload->{$_})} qw(command dataType dataCount));
+    $found{$kind}{"data_bytes"}=length($payload->{"data"}||"");
+   }
   }
   1;
  } or $found{"error"}=substr("$@",0,200);
@@ -3950,6 +3955,57 @@ sub lg_log_stored_luts (@) {
   1;
  };
  return;
+}
+
+sub lg_generation_is_projector (@) {
+ my $g=shift;
+ return 0 if(ref($g) ne "HASH");
+ return lg_device_class($g->{"platform_model"},$g->{"model_name"}) eq "projector" ? 1 : 0;
+}
+
+# The 3D LUT size of a projector is inferred, so before the first write the
+# device is asked for the LUT it holds. A different size stops the write; no
+# answer lets it go ahead, because the write carries its own size and sets from
+# 2020 and 2021 do not answer. Returns a message, or "" to continue. Each helper
+# process serves one request, so one check per process is enough.
+our $LG_ASSUMED_LUT_SIZE_CHECKED=0;
+sub lg_assumed_lut_size_problem (@) {
+ my ($session,$generation,$expected,$timeout)=@_;
+ return "" if($LG_ASSUMED_LUT_SIZE_CHECKED || ref($session) ne "HASH");
+ my $contract=&lg_generation_profile($generation)->{"calibration_capabilities"}{"three_d_lut"};
+ return "" if(ref($contract) ne "HASH" || !$contract->{"size_assumed"});
+ my $response=&lg_request($session,"assumed_3d_lut_size","externalpq/getExternalPqData",{ command => "GET_3D_LUT_DATA" },$timeout);
+ my ($failed,$message)=&response_is_app_failure($response);
+ my $payload=(!$failed && ref($response) eq "HASH" && ref($response->{"payload"}) eq "HASH") ? $response->{"payload"} : {};
+ my $values=($payload->{"dataCount"}||"") =~ /^(\d+)$/ ? int($1) : 0;
+ if(!$values && ($payload->{"data"}||"") ne "") {
+  my $raw=eval { decode_base64($payload->{"data"}) };
+  $values=int(length($raw)/2) if(defined($raw));
+ }
+ my ($size)=grep { $_*$_*$_*3 == $values } (5..65);
+ $LG_ASSUMED_LUT_SIZE_CHECKED=1;
+ &diag_log_append("projector:3d_lut_size",{
+  model_name => $generation->{"model_name"}||"", platform_model => $generation->{"platform_model"}||"", webos_release => $generation->{"webos_release"}||"",
+  expected => $expected, reported => $size||0, values => $values, data_type => $payload->{"dataType"}||"", message => $message||"",
+ });
+ return "" if(!$size || $size == $expected);
+ return "This projector holds a ${size}-point 3D LUT, but PGenerator+ expected ${expected} points. No LUT was written. Send the diagnostic log to the developer so this size can be added.";
+}
+
+# Picture controls a projector may not have. A refusal of one of these does not
+# spoil the reset; a refused LUT or matrix still does.
+sub lg_reset_failed_steps (@) {
+ my ($generation,$steps,$signal)=@_;
+ my @failed=grep { $_->{"failed"} } @{$steps};
+ return @failed if(!&lg_generation_is_projector($generation));
+ my %optional=map {$_=>1} qw(1D_2_2_EN 1D_0_45_EN BRIGHTNESS_UI_DATA CONTRAST_UI_DATA BACKLIGHT_UI_DATA COLOR_UI_DATA dynamicContrast);
+ &diag_log_append("projector:reset",{
+  signal_mode => $signal, model_name => $generation->{"model_name"}||"", platform_model => $generation->{"platform_model"}||"",
+  webos_release => $generation->{"webos_release"}||"", software_version => $generation->{"software_version"}||"",
+  steps => [map { +{ command => $_->{"command"}, failed => $_->{"failed"}, message => $_->{"message"}||"" } } @{$steps}],
+ });
+ $_->{"optional"}=&json_true() foreach(grep {$optional{$_->{"command"}||""}} @failed);
+ return grep { !$optional{$_->{"command"}||""} } @failed;
 }
 
 sub lg_read_3d_lut_file (@) {
@@ -4270,6 +4326,12 @@ sub lg_3d_lut_upload_workflow_inner (@) {
    &lg_calibration_request($session,$id,$command,[$value],1,$cal_mode,$connect_timeout + 4);
   }
  }
+ my $size_problem=&lg_assumed_lut_size_problem($session,$generation,$expected_lut_size,$connect_timeout + 6);
+ if($size_problem ne "") {
+  my $size_end=(!$calibration_mode_active && $start_confirmed) ? &lg_calibration_request($session,"3d_lut_upload_cal_end","CAL_END",undef,1,$cal_mode,$connect_timeout + 4) : undef;
+  &websocket_close($session);
+  return &json_error($size_problem,{ ip => $ip, error_code => "lg-3d-lut-size-mismatch", active_picture_mode => $active_picture_mode, expected_lut_size => $expected_lut_size, (defined($size_end) ? (cal_end_response => $size_end) : ()) });
+ }
  my @attempts=();
  my @bt2020_matrix_steps=();
  my $uploaded=0;
@@ -4522,7 +4584,7 @@ sub lg_3d_lut_upload_retryable_failure (@) {
  return 1 if(ref($result) ne "HASH");
  return 0 if(($result->{"status"}||"") eq "ok" && $result->{"upload_verified"});
  return 0 if($result->{"needs_pin_pairing"} || $result->{"needs_repair"});
- return 0 if(($result->{"error_code"}||"") =~ /^lg-calibration-(?:end-unconfirmed|start-rejected)$/);
+ return 0 if(($result->{"error_code"}||"") =~ /^lg-(?:calibration-(?:end-unconfirmed|start-rejected)|3d-lut-size-mismatch)$/);
  my $message=$result->{"message"}||"";
  # "insufficient permissions" is the TV refusing the paired key, not a
  # transport blip -- retrying burns full 33^3 uploads against a refusal
@@ -4800,6 +4862,12 @@ sub lg_hdr_calman_reset_workflow (@) {
  # calibration defaults before the unity LUT resets below. A single
  # rejection is recorded in @steps but does not abort the workflow.
  &lg_log_stored_luts($session,"hdr_reset","before",$cal_mode);
+ my $size_problem=&lg_assumed_lut_size_problem($session,$generation,$lut_grid,$connect_timeout + 6);
+ if($size_problem ne "") {
+  my $size_end=&lg_calibration_request($session,"hdr_calman_reset_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+  &websocket_close($session);
+  return &json_error($size_problem,{ ip => $ip, error_code => "lg-3d-lut-size-mismatch", active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, expected_lut_size => $lut_grid, cal_end_response => $size_end });
+ }
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -4859,7 +4927,7 @@ sub lg_hdr_calman_reset_workflow (@) {
    });
  }
 
- my @failed=grep { $_->{"failed"} } @steps;
+ my @failed=&lg_reset_failed_steps($generation,\@steps,"hdr10");
  if(@failed) {
   return &json_error("LG HDR reset completed with one or more rejected commands.",{
    ip => $ip,
@@ -5203,6 +5271,12 @@ sub lg_sdr_calman_reset_workflow (@) {
   return &json_error($start_message||"LG TV rejected SDR calibration reset start.",{ ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, steps => \@steps });
  }
  &lg_log_stored_luts($session,"sdr_reset","before",$cal_mode);
+ my $size_problem=&lg_assumed_lut_size_problem($session,$generation,$lut_grid,$connect_timeout + 6);
+ if($size_problem ne "") {
+  my $size_end=&lg_calibration_request($session,"sdr_calman_reset_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+  &websocket_close($session);
+  return &json_error($size_problem,{ ip => $ip, error_code => "lg-3d-lut-size-mismatch", active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, expected_lut_size => $lut_grid, cal_end_response => $size_end });
+ }
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5252,7 +5326,7 @@ foreach my $item (
  &lg_log_stored_luts($session,"sdr_reset","after",$cal_mode);
  &websocket_close($session);
 
- my @failed=grep { $_->{"failed"} } @steps;
+ my @failed=&lg_reset_failed_steps($generation,\@steps,"sdr");
  if(@failed) {
   return &json_error("LG SDR reset completed with one or more rejected commands.",{
    ip => $ip,
@@ -5367,6 +5441,19 @@ sub lg_hdr_tone_map_upload_workflow (@) {
  }
  my $upload=&lg_calibration_request($session,"hdr_tone_map_upload","1D_TONEMAP_PARAM",&lg_typed_uint16_payload(\@tone_map),1,"",$connect_timeout + 6);
  my ($upload_failed,$upload_message)=&response_is_app_failure($upload);
+ # A projector may keep its own tone mapping. The LUTs are in place, so a clear
+ # refusal finishes the session instead of failing the calibration.
+ if($upload_failed && ref($upload) eq "HASH" && &lg_generation_is_projector($generation)) {
+  my $skip_end=&lg_calibration_request($session,"hdr_tone_map_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+  my ($skip_failed,$skip_message)=&response_is_app_failure($skip_end);
+  &websocket_close($session);
+  &diag_log_append("projector:tone_map_refused",{ message => $upload_message||"", peak_luminance => $peak, cal_end_failed => &json_bool($skip_failed) });
+  my %skipped=(ip => $ip, active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, tone_map_uploaded => &json_false(),
+   tone_map_skipped => &json_true(), peak_luminance => $peak, upload_response => $upload, cal_end_response => $skip_end);
+  return &lg_calibration_end_unconfirmed_error($skip_message||"The projector refused the tone map and did not confirm calibration mode end.",\%skipped)
+   if(!&lg_calibration_end_confirmed($skip_end,$skip_failed,0));
+  return &json_ok({ %skipped, message => "The projector refused the HDR tone map, so it keeps its own. The calibration is in place." });
+ }
  if($upload_failed || ref($upload) ne "HASH") {
   my $end_cleanup=$calibration_mode_active
    ? undef

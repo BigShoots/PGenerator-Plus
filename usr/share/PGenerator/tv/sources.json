@@ -19,6 +19,25 @@
       "license": "user-provided",
       "use": "Reported five-key successful queue configuration and 13 refused read/capability keys. Not proof that the refused keys cannot be written; webOS release 6.5.3 is not an exact firmware version."
     },
+    "lg-projector-platform-names": {
+      "title": "Public firmware notes on LG's projector platforms (W20Z, W21Z)",
+      "url": "https://github.com/webosbrew/beanjar/blob/HEAD/guest/targets/soc/k6lp.toml",
+      "retrieved_at": "2026-12-26",
+      "use": "Names HE_PJT_W20Z_AAAAAAAA as the HU810PW's firmware platform and W21Z as another projector board. Says nothing about calibration commands or LUT sizes."
+    },
+    "lg-projector-specifications": {
+      "title": "LG HU810P product specifications",
+      "url": "https://www.lg.com/uk/projectors/lg-hu810pw",
+      "license": "documentation",
+      "retrieved_at": "2026-12-26",
+      "use": "Laser light source and supported HDR formats."
+    },
+    "lg-projector-class-inference": {
+      "title": "Untested LG projector support",
+      "url": "local:tv/lg/platforms/projectors.json",
+      "retrieved_at": "2026-12-26",
+      "use": "Marks what is inferred for projectors until an owner's log confirms it."
+    },
     "lg-calibration-platform-table": {
       "title": "LG calibration platform table",
       "url": "local:docs/Reference (third-party LG calibration client, gitignored snapshot)",

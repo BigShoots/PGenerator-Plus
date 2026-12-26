@@ -16,6 +16,7 @@ use PGAutomation ();
 
 our @EXPORT_OK = qw(
  clear_lg_capability_cache
+ lg_device_class
  lg_platform_token
  lg_recipe
  lg_normalize_setting_value
@@ -221,17 +222,20 @@ sub _validate_profile {
   }
  }
  my $match=ref($profile->{'match'}) eq 'HASH' ? $profile->{'match'} : {};
- my %match_keys=map {$_=>1} qw(platform_tokens retail_series firmware_versions year_min year_max);
+ my %match_keys=map {$_=>1} qw(platform_tokens retail_series device_classes firmware_versions year_min year_max);
  push(@$errors,"unknown match field $_ for $id") for grep {!$match_keys{$_}} keys %$match;
  foreach my $key (qw(year_min year_max)) {
   push(@$errors,"invalid $key for $id") if(exists($match->{$key}) && (!defined($match->{$key}) || ref($match->{$key}) || $match->{$key} !~ /^\d{4}$/));
  }
- foreach my $key (qw(platform_tokens retail_series firmware_versions)) {
+ foreach my $key (qw(platform_tokens retail_series device_classes firmware_versions)) {
   push(@{$errors},"$key must be an array of strings for $id")
    if(exists($match->{$key}) && !_array_of_strings($match->{$key}));
  }
  foreach my $token (@{ref($match->{'platform_tokens'}) eq 'ARRAY' ? $match->{'platform_tokens'} : []}) {
   push(@{$errors},"invalid platform token $token for $id") if($token !~ /^W\d{2}[A-Z]$/);
+ }
+ foreach my $class (@{ref($match->{'device_classes'}) eq 'ARRAY' ? $match->{'device_classes'} : []}) {
+  push(@{$errors},"invalid device class $class for $id") if($class ne 'projector');
  }
  my $settings=ref($profile->{'data'}) eq 'HASH' ? $profile->{'data'}{'settings'} : undef;
  my $modes=$profile->{data}{picture_modes};
@@ -289,6 +293,8 @@ sub _validate_profile {
     push(@$errors,"invalid unverified_write_signals for $id")
      if(exists($policy->{unverified_write_signals}) && (!_array_of_strings($policy->{unverified_write_signals})
       || grep { !/^(?:sdr|hdr10|hlg|dv)$/ } @{$policy->{unverified_write_signals}}));
+    push(@$errors,"invalid best_available manual_keys for $id")
+     if(exists($policy->{manual_keys}) && !_array_of_strings($policy->{manual_keys}));
     for my $flag (qw(enabled manual_on_unavailable_read)) {
      push(@$errors,"invalid best_available $flag for $id")
       if(exists($policy->{$flag}) && !JSON::PP::is_bool($policy->{$flag}));
@@ -490,6 +496,17 @@ sub _contains_ci {
  return 0;
 }
 
+# LG's webOS projectors report a projector platform (HE_PJT_W20Z_...) or a
+# projector model name (HU810PW, AU810PB). TVs use neither form.
+sub lg_device_class {
+ my ($platform,$model)=@_;
+ $platform='' if(!defined($platform) || ref($platform));
+ $model='' if(!defined($model) || ref($model));
+ return 'projector' if($platform =~ /(?:^|_)PJT(?:_|$)/i || lg_platform_token($platform) =~ /^W\d{2}Z$/);
+ return 'projector' if($model =~ /^(?:HU|AU|HF|PF|PH|PL|BU|BF|FU|GRU)\d{2,3}[A-Z]/i);
+ return '';
+}
+
 sub _normalized_identity {
  my ($identity)=@_;
  $identity={} if(ref($identity) ne 'HASH');
@@ -506,7 +523,9 @@ sub _normalized_identity {
   $year=$years{$1};
  }
  my $device_id=$identity->{'device_uuid'}||$identity->{'device_id'}||$identity->{'uuid'}||'';
- return { platform_model=>$platform, platform_token=>$token, retail_series=>$series, firmware_version=>$firmware, model_year=>$year, device_id=>$device_id };
+ my $class=lg_device_class($platform,$identity->{'model_name'});
+ return { platform_model=>$platform, platform_token=>$token, retail_series=>$series, firmware_version=>$firmware, model_year=>$year, device_id=>$device_id,
+  ($class ne '' ? (device_class=>$class) : ()) };
 }
 
 sub _matches {
@@ -515,6 +534,7 @@ sub _matches {
  return 0 if(ref($match) ne 'HASH');
  return 0 if(ref($match->{'platform_tokens'}) eq 'ARRAY' && !_contains_ci($match->{'platform_tokens'},$identity->{'platform_token'}));
  return 0 if(ref($match->{'retail_series'}) eq 'ARRAY' && !_contains_ci($match->{'retail_series'},$identity->{'retail_series'}));
+ return 0 if(ref($match->{'device_classes'}) eq 'ARRAY' && !_contains_ci($match->{'device_classes'},$identity->{'device_class'}));
  return 0 if(ref($match->{'firmware_versions'}) eq 'ARRAY' && !_contains_ci($match->{'firmware_versions'},$identity->{'firmware_version'}));
  return 0 if(defined($match->{'year_min'}) && $identity->{'model_year'} < int($match->{'year_min'}));
  return 0 if(defined($match->{'year_max'}) && $identity->{'model_year'} > int($match->{'year_max'}));
@@ -645,7 +665,8 @@ sub lg_panel_light_binding {
  my @writable=grep {($contracts->{$_}{write_decision}||'') !~ /^(?:blocked|not_applicable)$/} @readable;
  my $key=$writable[0]||$readable[0]||'';
  my $oled=($identity->{model_name}||'') =~ /OLED/i || ($identity->{generation_id}||'') =~ /_oled$/;
- return {id=>'panel_light',label=>$oled?'OLED Pixel Brightness':'Panel brightness',wire_key=>$key,
+ my $projector=lg_device_class($identity->{platform_model},$identity->{model_name}) eq 'projector';
+ return {id=>'panel_light',label=>$projector?'Laser brightness':$oled?'OLED Pixel Brightness':'Panel brightness',wire_key=>$key,
   aliases=>\@aliases,readable=>$key ne '' ? JSON::PP::true : JSON::PP::false,
   writable=>@writable ? JSON::PP::true : JSON::PP::false};
 }
@@ -1027,6 +1048,15 @@ sub lg_best_settings_plan {
     : ($c->{availability}||'') eq 'unsupported' ? 'This TV does not offer this setting'
     : ($c->{availability}||'') eq 'read_only' ? 'This TV does not accept changes to this setting' : '';
    $plan->{blocked}{$key}=$error||$why||'No applicable supported write contract';next;
+  }
+  if(_contains_ci($policy->{manual_keys}||[],$key)) {
+   my $value=ref($requested->{$key}) ? $JSON->encode($requested->{$key}) : "$requested->{$key}";
+   my %text=(energySaving=>'Set Energy Saving to its brightest choice in the projector menu',
+    map {$_=>'Set the laser or light level in the projector menu'} qw(backlight oledLight oledPixelBrightness));
+   $plan->{manual}{$key}={value=>_clone($requested->{$key}),reason=>'Set in the projector menu',
+    message=>($text{$key}||"Set $key to $value in the projector menu").' and leave it there for the whole run.'};
+   delete $plan->{automatic}{$key};
+   next;
   }
   next if(exists($values->{$key}) && defined($values->{$key}) && !exists($unavailable->{$key})
    && (!$response->{virtual_picture_settings} || $native{$key}));
