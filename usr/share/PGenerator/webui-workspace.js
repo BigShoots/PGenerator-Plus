@@ -7655,6 +7655,17 @@ async function meterAutoCalMeasureHdrPeakLuminance(pictureMode,signalMode){
 // Show the prompt, do the fresh 100% read, upload if accepted, and persist
 // the choice in localStorage + the full-autocal report. Returns a structured
 // result so the caller can chain the rest of the completion flow.
+// Opening calibration mode makes the TV set its own Color Gamut to Wide, and it
+// stays there. The workers put it back to Auto; this is for a tone map that the
+// page uploads after them.
+async function meterLgRestoreAutoGamut(pictureMode){
+ try{
+  await fetchJSON('/api/lg/picture-settings/set',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({settings:{colorGamut:'auto'},readback_keys:['colorGamut','pictureMode'],picture_mode:pictureMode||'',signal_mode:'hdr10',category:'picture',keep_calibration_mode:false,calibration_mode_active:false}),
+   _quiet:true,_timeoutMs:60000});
+ }catch(e){}
+}
+
 async function meterAutoCalPromptHdrToneMapUpload(status,source,options){
  const opts=options||{};
  const sigMode=String(((status&&(status.signal_mode||status.requested_signal_mode))||(typeof meterLgAutoCalRequestedSignalMode==='function'?meterLgAutoCalRequestedSignalMode():''))).toLowerCase();
@@ -7717,6 +7728,7 @@ async function meterAutoCalPromptHdrToneMapUpload(status,source,options){
     body:JSON.stringify({picture_mode:pictureMode,peak_luminance:measuredPeak,helper_timeout:90}),
     _timeoutMs:100000
    });
+   await meterLgRestoreAutoGamut(pictureMode);
    if(response&&response.status==='ok'){
     toast('HDR tone map uploaded (peak='+Number(measuredPeak).toFixed(1)+' nits)');
     choiceRecord={user_choice:'uploaded',peak_luminance:measuredPeak,in_loop_peak:inLoopPeak,source:source||'wizard',response};
@@ -7790,6 +7802,7 @@ async function meterFullAutoCalUploadHdrToneMap(status,source){
   }),
   _timeoutMs:100000
  });
+ await meterLgRestoreAutoGamut(meterLgPictureModeValue());
  if(!response||response.status!=='ok') throw new Error((response&&response.message)||'HDR tone-map upload failed');
  meterFullAutoCalReportData=meterFullAutoCalReportData||meterFullAutoCalDefaultReportData();
  meterFullAutoCalReportData.stages=meterFullAutoCalReportData.stages||{};
@@ -8279,11 +8292,12 @@ function meterFullAutoCalCaptureProfilingChoice(){
 
 // Calibration level: one choice that sets Dark Detail, the Tone Mapping Shadow
 // Fix and how the 3D LUT is built. "advanced" shows those settings instead.
-// Dolby Vision has no 3D LUT, so only Dark Detail separates its levels.
+// Dolby Vision has no 3D LUT: Fast is the greyscale and the profile, Standard adds
+// the shadow fix, and Thorough adds the shadow fix and Dark Detail.
 const METER_CAL_LEVELS={
  sdr:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:false},thorough:{source:'thorough',dark:true,shadow:false}},
  hdr10:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:true},thorough:{source:'thorough',dark:true,shadow:true}},
- dv:{standard:{source:'',dark:false,shadow:true},thorough:{source:'',dark:true,shadow:true}}
+ dv:{fast:{source:'',dark:false,shadow:false},standard:{source:'',dark:false,shadow:true},thorough:{source:'',dark:true,shadow:true}}
 };
 const METER_CAL_LEVEL_HINTS={
  sdr:{
@@ -8295,7 +8309,8 @@ const METER_CAL_LEVEL_HINTS={
   standard:'Greyscale, the Tone Mapping Shadow Fix, then a matrix 3D LUT that is fine tuned with 53 colours measured on the TV. About 20 minutes longer than Fast.',
   thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 98 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
  dv:{
-  standard:'Greyscale, the Dolby Vision profile, then the Tone Mapping Shadow Fix.',
+  fast:'Greyscale, then the Dolby Vision profile. The shortest run.',
+  standard:'Greyscale, the Dolby Vision profile, then the Tone Mapping Shadow Fix. About 7 minutes longer than Fast.',
   thorough:'The same as Standard with Dark Detail. About 20 minutes longer.'},
  advanced:'Choose each setting yourself.'
 };
@@ -8306,7 +8321,7 @@ function meterCalLevelMode(){
  if(live==='dv') return 'dv';
  return meterLg3dHdrMatrixOnly()?'hdr10':'sdr';
 }
-// A level the mode does not have (Fast or Advanced in Dolby Vision) becomes Standard.
+// A level the mode does not have (Advanced in Dolby Vision) becomes Standard.
 function meterCalLevelNormalize(level,mode){
  const v=String(level||'').toLowerCase();
  if(v==='advanced'&&mode!=='dv') return v;
@@ -8605,7 +8620,9 @@ function meterFullAutoCalResolveConfirm(accepted){
    if(opts.showPostCalTouchupChoice){
     result.postCommitPolishEnabled=meterFullAutoCalPostCommitPolishChoiceValue();
    }
+   // Dolby Vision has no shadow fix row: its level decides it.
    if(opts.showShadowFixChoice) result.shadowFixEnabled=meterFullAutoCalShadowFixChoiceValue();
+   else if(levelSel&&meterCalLevelMode()==='dv') result.shadowFixEnabled=METER_CAL_LEVELS.dv[meterCalLevelNormalize(levelSel.value,'dv')].shadow;
    if(opts.showHdrBuilderChoice) result.hdrLutBuilder=(byHand?meterHdrLutBuilderSave:meterHdrLutBuilderValue)((document.getElementById('meterFullAutoCalHdrBuilder')||{}).value);
    if(opts.showDarkDetailChoice) result.darkDetailEnabled=meterFullAutoCalDarkDetailChoiceValue();
    if(opts.showDvPatchRangeChoice){
@@ -9346,8 +9363,7 @@ async function meterStartFullAutoCal(){
 		 const postCommitPolishEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'postCommitPolishEnabled'))
 		  ? accepted.postCommitPolishEnabled===true
 		  : false;
-		 // Both Dolby Vision levels run the shadow fix, so there is nothing to choose.
-		 const shadowFixEnabled=dvSignal?true:(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'shadowFixEnabled'))
+		 const shadowFixEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'shadowFixEnabled'))
 		  ? accepted.shadowFixEnabled===true
 		  : false;
 		 // Both optional extended passes default to false when absent, so any path

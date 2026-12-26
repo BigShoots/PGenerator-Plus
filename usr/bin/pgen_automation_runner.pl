@@ -3430,7 +3430,8 @@ sub _calibration_volume_stage {
             return 0;
         }
         return 0 if !_write_artifact(PGAutomation::item_dir($RUN_ID, $item_number) . '/calibration/dv-profile-upload.json', $upload);
-        return 0 if !_dv_shadow_fix($item_number, $item, $measurements);
+        my $cal = ref($item->{calibration}) eq 'HASH' ? $item->{calibration} : {};
+        return 0 if !$cal->{dv_fast} && !_dv_shadow_fix($item_number, $item, $measurements);
         # The helper reports cal_end_tolerated when the TV rejected CAL_END in a
         # known-harmless way. The profile write was accepted but CAL_END was
         # never confirmed, so the stage is recorded as unverifiable (a warning

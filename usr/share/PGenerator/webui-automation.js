@@ -34,7 +34,7 @@ const PG_AUTOMATION_DRIFT_FIELDS=[
  'calibration.target_gamma','calibration.target_gamut',
  'calibration.target_delta_e','calibration.delta_e_formula','calibration.method',
  'calibration.profile_source','calibration.lattice_size','calibration.solve_cube_size',
- 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix','calibration.fine_tune_after','calibration.fine_tune_thorough',
+ 'calibration.lattice_residuals','calibration.dark_detail','calibration.shadow_fix','calibration.fine_tune_after','calibration.fine_tune_thorough','calibration.dv_fast',
  'calibration.target_white.x','calibration.target_white.y',
 ];
 function pgAutomationDriftAt(object,path){
@@ -804,7 +804,7 @@ function pgAutomationUpdateEditor(){
  pgAutomationEl('GammaHelp').textContent=sdr?'The 1D LUT is calibrated to this curve; after readings use the same target. TV Gamma is a separate setup control, bypassed after a 1D LUT upload. '+(pgAutomation.gammaFollowsTarget?(pgAutomationValue('Gamma','')==='srgb'?'LG has no sRGB menu preset, so TV Gamma is not pinned.':'The prepared TV Gamma follows this target; editing or unpinning TV Gamma overrides that link.'):'Your TV Gamma override is kept separately. Restore Reference Defaults to link it to the target again.'):hlg?'HLG measurements use the HLG transfer function.':(dv?'Dolby Vision uses pinned RGB Full 8-bit transport and its dedicated map modes. ':'')+'Greyscale calibrates in Gamma 2.2; before/after readings use ST 2084 (PQ). Peak luminance is measured by the HDR worker.';
  pgAutomationEl('LuminanceHelp').textContent=!cal?'Only fixed TV controls are applied; no luminance-target loop is run.':sdr?(target?'Adjusts panel light to this setup target, then captures the actual 100% white. ':'Keeps this fixed control value, then measures its actual 100% white. ')+'Like the manual wizard, the setup white sets the 1D reference and SDR headroom. The final calibrated white can be lower (the wizard notes roughly 15%); this is not a guaranteed post-cal luminance target.':'Fixed panel light is preserved through calibration. HDR10 and Dolby Vision skip the SDR luminance loop and use the measured native peak.';
  const method=source;
- pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube or shadow-fix options.':hdr?(pgAutomationValue('HdrBuilder','finetune')==='matrix'?'Five matrix readings and ':pgAutomationValue('HdrBuilder','finetune')==='thorough'?'Five matrix readings, then the thorough fine tune, and ':'Five matrix readings, then the fine tune, and ')+pgAutomationLutLabel()+' upload with the HDR tone map.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a '+pgAutomationLutLabel()+' TV LUT upload.');
+ pgAutomationEl('LutHelp').textContent=dv?'Builds and uploads a measured Dolby Vision panel profile. Dark Detail applies to the greyscale pass; no color-cube options.':hdr?(pgAutomationValue('HdrBuilder','finetune')==='matrix'?'Five matrix readings and ':pgAutomationValue('HdrBuilder','finetune')==='thorough'?'Five matrix readings, then the thorough fine tune, and ':'Five matrix readings, then the fine tune, and ')+pgAutomationLutLabel()+' upload with the HDR tone map.':(typeof meterLg3dProfilingExplain==='function'&&method!=='ramp'?meterLg3dProfilingExplain(method):'Color profiling followed by a '+pgAutomationLutLabel()+' TV LUT upload.');
 }
 // The calibration level sets Dark Detail, the shadow fix and the 3D LUT method,
 // the same as in the Full Auto Cal wizard. Only Advanced shows those settings.
@@ -830,8 +830,8 @@ function pgAutomationCalLevelOf(recipe){
  const source=mode==='dv'?'':mode==='sdr'&&!plain?'other':cal.fine_tune_after?(cal.fine_tune_thorough?'thorough':'finetune'):'matrix';
  const found=Object.keys(METER_CAL_LEVELS[mode]).find(level=>{
   const p=METER_CAL_LEVELS[mode][level];
-  // Every Dolby Vision level runs the shadow fix, also in jobs saved before it did.
-  return p.source===source&&p.dark===!!cal.dark_detail&&p.shadow===(mode==='dv'||mode==='hdr10'&&!!cal.shadow_fix);
+  // A Dolby Vision job saved before the shadow fix existed has no dv_fast and runs it.
+  return p.source===source&&p.dark===!!cal.dark_detail&&p.shadow===(mode==='dv'?!cal.dv_fast:mode==='hdr10'&&!!cal.shadow_fix);
  });
  return found||(mode==='dv'?'standard':'advanced');
 }
@@ -1011,12 +1011,14 @@ function pgAutomationRecipeFromForm(){
  recipe.calibration=Object.assign({},recipe.calibration||{},{
   target_gamma:recipe.target_gamma,target_gamut:recipe.target_gamut,target_luminance:target,target_delta_e:recipe.target_delta_e,delta_e_formula:formula,target_white:white,
   method,profile_source:source,lattice_size:size,solve_cube_size:Number(pgAutomationValue('CubeSize',17)),
-  lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:signal==='dv'?stages.calibration:signal==='hdr10'&&pgAutomationChecked('ShadowFix')
+  lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:(signal==='dv'?!!stages.calibration:signal==='hdr10')&&pgAutomationChecked('ShadowFix')
  });
  if(signal==='hdr10')recipe.calibration.fine_tune_after=pgAutomationValue('HdrBuilder','finetune')!=='matrix';
  else if(signal==='sdr')recipe.calibration.fine_tune_after=choice==='finetune'||choice==='thorough'||(choice!=='matrix'&&pgAutomationChecked('FineTune'));
  else delete recipe.calibration.fine_tune_after;
- // Only stored when it is on, so older jobs do not read as edited.
+ // Only stored when they are on, so older jobs do not read as edited.
+ if(signal==='dv'&&stages.calibration&&!pgAutomationChecked('ShadowFix'))recipe.calibration.dv_fast=true;
+ else delete recipe.calibration.dv_fast;
  if((signal==='hdr10'?pgAutomationValue('HdrBuilder','finetune'):signal==='sdr'?choice:'')==='thorough')recipe.calibration.fine_tune_thorough=true;
  else delete recipe.calibration.fine_tune_thorough;
  // A deliberately changed profile must not retain a previous expanded cube.
