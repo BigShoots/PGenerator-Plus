@@ -12162,8 +12162,9 @@ function meterLg3dGateProfilingSelectOptions(selectEl,opts){
   const v=String(opt.value||'').toLowerCase();
   let show=true;
   if(hdr){
-   // HDR: matrix only (+ optional imported upload). Matrix is still valid on SDR too.
-   if(v==='matrix') show=true;
+   // HDR: matrix profile only, with its fine tunes where a LUT goes to the TV
+   // (+ optional imported upload). Matrix is still valid on SDR too.
+   if(v==='matrix'||(opts&&opts.fineTune&&(v==='finetune'||v==='thorough'))) show=true;
    else if(v==='imported'&&allowImported) show=true;
    else show=false;
   } else {
@@ -12295,7 +12296,7 @@ function meterLg3dModalLevelChanged(){
  const srcSel=document.getElementById('meterLg3dModalProfileSource');
  const builder=document.getElementById('meterLg3dModalHdrBuilder');
  const tune=document.getElementById('meterLg3dModalFineTune');
- if(srcSel) srcSel.value=hdr?'matrix':advanced?meterLg3dModalLastSource:source;
+ if(srcSel) srcSel.value=!advanced?source:hdr?meterHdrLutBuilderPref():meterLg3dModalLastSource;
  if(builder) builder.value=advanced?meterHdrLutBuilderPref():source;
  if(tune&&!advanced) tune.checked=false;
  const box=document.getElementById('meterLg3dModalAdvanced');
@@ -12304,6 +12305,11 @@ function meterLg3dModalLevelChanged(){
 }
 
 function meterLg3dModalProfileSourceChanged(){
+ // One list for both signals. HDR10 always profiles the matrix, so there the
+ // choice only says how the LUT is made from it.
+ const listed=document.getElementById('meterLg3dModalProfileSource');
+ const made=document.getElementById('meterLg3dModalHdrBuilder');
+ if(meterLg3dHdrMatrixOnly()&&listed&&made&&/^(?:finetune|thorough|matrix)$/.test(listed.value)) made.value=listed.value;
  const src=meterLg3dProfileSourceValue();
  const levelSel=document.getElementById('meterLg3dModalLevel');
  if(!meterLg3dHdrMatrixOnly()&&(!levelSel||levelSel.value==='advanced')) meterLg3dModalLastSource=src;
@@ -12320,7 +12326,7 @@ function meterLg3dModalProfileSourceChanged(){
  const hdrBuilderRow=document.getElementById('meterLg3dModalHdrBuilderRow');
  const hdrBuilder=document.getElementById('meterLg3dModalHdrBuilder');
  const hdrFineTune=meterLg3dHdrMatrixOnly()&&src==='matrix'&&!!hdrBuilder&&hdrBuilder.value!=='matrix';
- if(hdrBuilderRow) hdrBuilderRow.style.display=(meterLg3dHdrMatrixOnly()&&src==='matrix')?'':'none';
+ if(hdrBuilderRow) hdrBuilderRow.style.display='none';
  const tuneRow=document.getElementById('meterLg3dModalFineTuneRow');
  if(tuneRow) tuneRow.style.display=(!meterLg3dHdrMatrixOnly()&&meterLg3dFineTuneOptional(src))?'flex':'none';
  const tuneBox=document.getElementById('meterLg3dModalFineTune');
@@ -12361,7 +12367,7 @@ function meterOpenLg3dAutoCalModal(){
  }
  const srcSel=document.getElementById('meterLg3dModalProfileSource');
  // HDR: Calman parity — matrix only (plus imported upload). No hybrid/lattice picker.
- meterLg3dGateProfilingSelectOptions(srcSel,{allowImported:true});
+ meterLg3dGateProfilingSelectOptions(srcSel,{allowImported:true,fineTune:true});
  meterCalLevelFillSelect(document.getElementById('meterLg3dModalLevel'),'sdr',meterCalLevelPref('sdr'));
  // Export cube size: prefer last choice; AutoCal first-run default is 17³ (fast).
  try{
