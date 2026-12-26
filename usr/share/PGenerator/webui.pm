@@ -7924,7 +7924,7 @@ sub webui_meter_lg_shadow_fix_request (@) {
  };
  return $fail->("shadow-fix-request-invalid","Tone Mapping Shadow Fix request is invalid") if(ref($request) ne "HASH");
  my $signal=lc($request->{"signal_mode"}||$request->{"requested_signal_mode"}||"");
- return $fail->("shadow-fix-needs-hdr10","Tone Mapping Shadow Fix needs HDR10 output") if($signal ne "hdr10");
+ return $fail->("shadow-fix-needs-hdr10","Tone Mapping Shadow Fix needs HDR10 or Dolby Vision output") if($signal ne "hdr10" && $signal ne "dv");
  my $mode=$request->{"picture_mode"}||"";
  return $fail->("shadow-fix-picture-mode-missing","Select the calibrated picture mode before running the shadow fix")
   if($mode eq "" || $mode !~ /^[A-Za-z0-9._-]+$/);
@@ -7941,7 +7941,9 @@ sub webui_meter_lg_shadow_fix_request (@) {
  if(opendir(my $dh,$WEBUI_CAL_HIST_1D_DIR)) {
   foreach my $file (sort { $b cmp $a } grep { /^[A-Za-z0-9._-]+\.json$/ } readdir($dh)) {
    my $meta=$read->("$WEBUI_CAL_HIST_1D_DIR/$file") or next;
-   next if(($meta->{"picture_mode"}||"") ne $mode || lc($meta->{"signal_mode"}||"") ne "hdr10");
+   next if(($meta->{"picture_mode"}||"") ne $mode || lc($meta->{"signal_mode"}||"") ne $signal);
+   # After a greyscale the fix starts from that curve, not from an older fix.
+   next if($signal eq "dv" && ($meta->{"variant"}||"") eq "shadow_fix");
    next if(ref($meta->{"dpg_data"}) ne "ARRAY" || scalar(@{$meta->{"dpg_data"}}) != 3072);
    $dpg=[ map { $_+0 } @{$meta->{"dpg_data"}} ];
    $curve_peak=($meta->{"peak_luminance"}||0)+0;
@@ -7950,8 +7952,28 @@ sub webui_meter_lg_shadow_fix_request (@) {
   }
   closedir($dh);
  }
- return $fail->("shadow-fix-no-tone-curve","No saved HDR tone curve was found for picture mode $mode. Run a greyscale or Full Auto Cal on it first.")
+ return $fail->("shadow-fix-no-tone-curve","No saved ".($signal eq "dv" ? "Dolby Vision" : "HDR")." tone curve was found for picture mode $mode. Run a greyscale or Full Auto Cal on it first.")
   if(ref($dpg) ne "ARRAY");
+ if($signal eq "dv") {
+  # The page and the runner send the curve and peak of the greyscale they just
+  # ran; the history is the fallback. There is no 3D LUT in Dolby Vision.
+  my $sent=$request->{"full_workflow_dpg_data"};
+  my $use_sent=(ref($sent) eq "ARRAY" && scalar(@{$sent}) == 3072) ? 1 : 0;
+  my $peak=($request->{"peak_luminance"}||$request->{"full_workflow_peak_luminance"}||0)+0;
+  my $peak_source="request";
+  if($peak <= 0 && !$use_sent) { $peak=$curve_peak; $peak_source="tone-curve-archive"; }
+  return $fail->("shadow-fix-peak-missing","The peak luminance of this calibration is not saved. Measure it first.")
+   if($peak <= 0 || $peak > 10000);
+  delete $request->{$_} foreach(qw(peak_luminance full_workflow lattice_patches solve_only solve_matrix_only imported_cube_path imported_payload_path));
+  $request->{"shadow_fix_only"}=JSON::PP::true;
+  $request->{"method"}="imported";
+  $request->{"signal_mode"}="dv";
+  $request->{"full_workflow_dpg_data"}=$use_sent ? [ map { int($_) } @{$sent} ] : $dpg;
+  $request->{"full_workflow_peak_luminance"}=$peak;
+  $request->{"shadow_fix_peak_source"}=$peak_source;
+  $request->{"shadow_fix_tone_curve"}=$use_sent ? "request" : $curve_name;
+  return (PGAutomation::encode_json($request),undef);
+ }
  # Newest saved 3D LUT payload for this picture mode.
  my ($cube_path,$payload_path)=("","");
  if(opendir(my $dh,$_meter_lg_3d_autocal_luts_dir)) {
@@ -8162,6 +8184,11 @@ sub webui_meter_lg_3d_autocal_start (@) {
     dv_series => 0,
     dv_series_code_bits => 8,
    );
+   # Dolby Vision patches are 12-bit limited codes inside the RGB tunnel.
+   if(lc($_ac3_signal_mode) eq "dv") {
+    $_pi_limited=1;
+    @_pi_opts{qw(dv_series dv_series_code_bits dv_series_full_range)}=(1,12,0);
+   }
    my @_pi_pairs;
    foreach my $_pi_kind ("patch","time") {
     next if(!$_pi_request->{"patch_insert_".$_pi_kind."_enabled"});
@@ -17627,6 +17654,8 @@ sub webui_automation_normalize_item (@) {
  if($item->{calibration}{fine_tune_after} && $cal->{fine_tune_thorough}) { $item->{calibration}{fine_tune_thorough}=JSON::PP::true; }
  else { delete $item->{calibration}{fine_tune_thorough}; }
  $item->{calibration}{shadow_fix}=0 if($signal ne "hdr10");
+ # Every Dolby Vision level ends with the shadow fix.
+ $item->{calibration}{shadow_fix}=1 if($signal eq "dv" && ref($item->{calibration}) eq "HASH" && %{$item->{calibration}});
  @$item{qw(target_gamma target_gamut target_luminance target_delta_e delta_e_formula)}=($gamma,$gamut,$luminance,$delta,$formula);
  $item->{target_white}={x=>$white_x,y=>$white_y};
  $quality->{dE_formula}=$formula;

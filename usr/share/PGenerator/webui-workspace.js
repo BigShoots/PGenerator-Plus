@@ -8283,7 +8283,7 @@ function meterFullAutoCalCaptureProfilingChoice(){
 const METER_CAL_LEVELS={
  sdr:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:false},thorough:{source:'thorough',dark:true,shadow:false}},
  hdr10:{fast:{source:'matrix',dark:false,shadow:false},standard:{source:'finetune',dark:false,shadow:true},thorough:{source:'thorough',dark:true,shadow:true}},
- dv:{standard:{source:'',dark:false,shadow:false},thorough:{source:'',dark:true,shadow:false}}
+ dv:{standard:{source:'',dark:false,shadow:true},thorough:{source:'',dark:true,shadow:true}}
 };
 const METER_CAL_LEVEL_HINTS={
  sdr:{
@@ -8295,7 +8295,7 @@ const METER_CAL_LEVEL_HINTS={
   standard:'Greyscale, the Tone Mapping Shadow Fix, then a matrix 3D LUT that is fine tuned with 53 colours measured on the TV. About 20 minutes longer than Fast.',
   thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 98 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
  dv:{
-  standard:'Greyscale and the Dolby Vision profile.',
+  standard:'Greyscale, the Dolby Vision profile, then the Tone Mapping Shadow Fix.',
   thorough:'The same as Standard with Dark Detail. About 20 minutes longer.'},
  advanced:'Choose each setting yourself.'
 };
@@ -9346,7 +9346,8 @@ async function meterStartFullAutoCal(){
 		 const postCommitPolishEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'postCommitPolishEnabled'))
 		  ? accepted.postCommitPolishEnabled===true
 		  : false;
-		 const shadowFixEnabled=(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'shadowFixEnabled'))
+		 // Both Dolby Vision levels run the shadow fix, so there is nothing to choose.
+		 const shadowFixEnabled=dvSignal?true:(accepted&&typeof accepted==='object'&&Object.prototype.hasOwnProperty.call(accepted,'shadowFixEnabled'))
 		  ? accepted.shadowFixEnabled===true
 		  : false;
 		 // Both optional extended passes default to false when absent, so any path
@@ -9887,7 +9888,84 @@ async function meterDvAutoCalUploadProfile(profileStatus){
   await meterDvProfileFinishStandalone(true,'Dolby Vision configuration measured and uploaded');
   return;
  }
- meterFullAutoCalComplete({...profileStatus,full_autocal_phase:'dv-profile',dv_profile_uploaded:true,completed_at:Date.now()},{skipTouchup:true});
+ const shadow=await meterDvAutoCalShadowFix();
+ if(shadow.stopped||!meterFullAutoCalRunning) return;
+ meterFullAutoCalComplete({...profileStatus,full_autocal_phase:'dv-profile',dv_profile_uploaded:true,shadow_fix_message:shadow.message,completed_at:Date.now()},{skipTouchup:true});
+ if(shadow.failed) toast(shadow.message,true);
+}
+
+// Last step of a Dolby Vision calibration: the 3D LUT worker's shadow fix, which
+// here corrects the 1D curve only. The greyscale and the profile are on the TV
+// by now, so a fix that fails is reported and leaves the calibration as it is.
+async function meterDvAutoCalShadowFix(){
+ if(!(meterFullAutoCalConfig&&meterFullAutoCalConfig.shadowFixEnabled===true)) return {message:''};
+ const fail=text=>({failed:true,message:'Shadow fix not applied: '+(text||'unknown error')});
+ const running=()=>meterFullAutoCalRunning&&meterDvAutoCalShadowFixRunning;
+ const progress=(status,text)=>meterSetWorkflowProgress(status,{workflow:'full',label:text||status.current_name||status.message||'Tone Mapping Shadow Fix'});
+ // Stop ends the 3D LUT worker while this is set.
+ meterDvAutoCalShadowFixRunning=true;
+ meterDvAutoCalProfileRunning=true;
+ meterFullAutoCalPhase='shadow-fix';
+ meterFullAutoCalSaveState();
+ meterUpdateReadButtons();
+ try{
+  progress({status:'running',current_step:0,total_steps:1,current_name:'Preparing the shadow fix'});
+  if(!(await meterFullAutoCalEnsureCalibrationModeOff('the shadow fix'))) return fail('the TV did not leave calibration mode');
+  if(!running()) return {stopped:true};
+  if(!(await meterDvAutoCalSetMapMode('1'))) return fail('unable to switch Dolby Vision to Absolute mode');
+  if(!running()) return {stopped:true};
+  const cfg=meterFullAutoCalConfig||{},first=meterFullAutoCalResults.first||{};
+  const peak=Number(first.hdr20_1d_dpg_white_ref||first.calibrated_white_luminance||first.target_luminance);
+  const curve=Array.isArray(first.hdr20_1d_dpg_data)&&first.hdr20_1d_dpg_data.length===3072?first.hdr20_1d_dpg_data:undefined;
+  const maxLuma=Number(getVal('max_luma'));
+  const payload={
+   shadow_fix_only:true,method:'imported',type:'lg-3d-lut',signal_mode:'dv',requested_signal_mode:'dv',
+   picture_mode:meterLgPictureModeValue(),
+   display_type:cfg.dtype||getEffectiveDisplayType(),
+   ccss_override:(cfg.ccss_override!=null)?cfg.ccss_override:((typeof getCcssOverride==='function')?getCcssOverride():''),
+   delay_ms:meterDelayMs(),
+   patch_size:(typeof getMeterPatchSize==='function')?getMeterPatchSize():undefined,
+   refresh_rate:(typeof getMeterRefreshRate==='function')?(getMeterRefreshRate()||undefined):undefined,
+   max_luma:maxLuma>0?maxLuma:undefined,
+   ...((typeof meterPatternInsertionPayload==='function')?meterPatternInsertionPayload():{}),
+   peak_luminance:peak>0?peak:undefined,
+   full_workflow_dpg_data:curve,
+   full_autocal_run_id:meterFullAutoCalRunId||undefined
+  };
+  let started=null;
+  for(let attempt=0;attempt<6&&running();attempt++){
+   try{ started=await fetchJSON('/api/meter/lg-3d-autocal/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),_timeoutMs:60000}); }catch(e){ started=null; }
+   if(started&&started.status==='started') break;
+   if(started&&!meterFullAutoCalTransitionBusy(started)) break;
+   await meterFullAutoCalSleep(1000+attempt*500);
+  }
+  if(!running()) return {stopped:true};
+  // A start that timed out may still have launched the worker; the status says.
+  let misses=0;
+  if(!started||started.status!=='started'){
+   if(started) return fail(started.message);
+   misses=4;
+  }
+  while(running()){
+   await meterFullAutoCalSleep(1500);
+   if(!running()) break;
+   let status=null;
+   try{ status=await fetchJSON('/api/meter/lg-3d-autocal/status',{_quiet:true,_timeoutMs:5000}); }catch(e){ status=null; }
+   if(!running()) break;
+   const ours=status&&status.full_autocal_run_id===meterFullAutoCalRunId;
+   if(!ours){ if(++misses>=12) return fail('lost contact with the worker'); continue; }
+   misses=0;
+   if(status.status==='running'){ progress(status); continue; }
+   if(status.status==='complete') return {message:String(status.message||'')};
+   if(status.status==='cancelled') return {stopped:true};
+   return fail(status.message);
+  }
+  return {stopped:true};
+ }finally{
+  meterDvAutoCalShadowFixRunning=false;
+  meterDvAutoCalProfileRunning=false;
+  meterUpdateReadButtons();
+ }
 }
 
 async function meterStopDvAutoCalProfile(){
@@ -9896,13 +9974,15 @@ async function meterStopDvAutoCalProfile(){
  meterStopModalShow(meterFullAutoCalRunning?'full-autocal':'dv-profile');
  if(meterDvAutoCalProfilePolling){clearInterval(meterDvAutoCalProfilePolling);meterDvAutoCalProfilePolling=null;}
  const wasFullWorkflow=!!meterFullAutoCalRunning;
+ const wasShadowFix=meterDvAutoCalShadowFixRunning;
  meterFullAutoCalResetState(false);
+ meterDvAutoCalShadowFixRunning=false;
  meterDvAutoCalProfileRunning=false;
  meterDvProfileStandaloneRunning=false;
  meterActionPending=true;
  let stopError='';
  try{
-  await meterStopAndConfirm('/api/lg/dv-profile/stop');
+  await meterStopAndConfirm(wasShadowFix?'/api/meter/lg-3d-autocal/stop':'/api/lg/dv-profile/stop');
  }catch(e){stopError=e.message||'Stop cleanup failed';}
  try{ meterReportLgRunEnd(await fetchJSON('/api/lg/autocal/run/end',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(meterAutoCalRunEndPayload('aborted',wasFullWorkflow?'Full Auto Cal stopped':'Dolby Vision profile measurement stopped')),_quiet:true,_timeoutMs:8000})); }catch(e){}
  finally{
@@ -9918,7 +9998,7 @@ async function meterStopDvAutoCalProfile(){
  // this stop ends the run, so verification must grade against ST 2084 again
  // (same restore meterStopAutoCal performs).
  meterRestoreTargetGammaAfterAutoCal(wasDvSignal?'dv':getVal('signal_mode'));
- toast(stopError||'Dolby Vision profile measurement stopped',!!stopError);
+ toast(stopError||(wasShadowFix?'Shadow fix stopped. The calibrated curve is back on the TV':'Dolby Vision profile measurement stopped'),!!stopError);
 }
 
 function meterFullAutoCalTouchupTargetDelta(){
@@ -11633,6 +11713,8 @@ function meterRunLutStep(status){
 function meterRunLutParts(status,workflow){
  const s=status||{},cfg=(workflow==='full'&&meterFullAutoCalConfig)||{};
  const hdr=String(s.signal_mode||cfg.signalMode||'').toLowerCase()==='hdr10';
+ // Dolby Vision has no 3D LUT: the worker only runs the shadow fix.
+ if(String(s.signal_mode||'').toLowerCase()==='dv') return [{key:'shadow-fix',reads:32}];
  const step=meterRunLutStep(s);
  const parts=[{key:'3d-lut',reads:15+Math.max(0,(Number(s.profile_total)||0)-5)}];
  if(step==='shadow-fix'||s.shadow_fix_progress||(workflow==='full'&&hdr&&cfg.shadowFixEnabled===true)) parts.push({key:'shadow-fix',reads:32});

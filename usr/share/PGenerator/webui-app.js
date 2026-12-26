@@ -5028,6 +5028,7 @@ let meterLg3dAutoCalPollInFlight=false;
 let meterLg3dAutoCalPollErrors=0;
 let meterLg3dUploadRetryStatus=null;
 let meterDvAutoCalProfileRunning=false;
+let meterDvAutoCalShadowFixRunning=false;
 // True while the DV panel-profile measurement is running as its own pass
 // (AutoCal -> DV Config), i.e. NOT as the colour stage of a Full Auto Cal.
 // The measure/upload chain is shared; only the entry, failure and completion
@@ -18883,6 +18884,7 @@ function meterFullAutoCalStageOrder(){
   // Dolby Vision has no 3D LUT / committed-polish / touch-up concept --
   // the panel-profile upload (Task 6/7) is the whole "color" stage.
   stages.push('dv-profile');
+  if(meterFullAutoCalConfig&&meterFullAutoCalConfig.shadowFixEnabled===true) stages.push('shadow-fix');
  }else{
   stages.push('3d-lut');
   if(meterFullAutoCalPostCommitPolishEnabled()) stages.push('post-3d-polish');
@@ -18897,6 +18899,7 @@ function meterFullAutoCalStageLabel(){
 		  case 'first-greyscale': return 'Greyscale';
 		  case '3d-lut': return '3D LUT';
 		  case 'dv-profile': return 'Dolby Vision profile';
+		  case 'shadow-fix': return 'Tone mapping';
 		  case 'touchup-greyscale': return 'Greyscale touch-up';
 		  case 'post-3d-polish': return 'Committed polish';
 	  case 'postcal-report': return 'Post-Cal measurements';
@@ -18954,6 +18957,7 @@ function meterFullAutoCalStageWeights(){
   'touchup-greyscale':20,
   '3d-lut':latticeReads+meterRunLutParts(null,'full').reduce((n,part)=>n+part.reads,0),
   'dv-profile':5,
+  'shadow-fix':32,
   'post-3d-polish':20,
   'postcal-report':reportReads,
   'complete':0
