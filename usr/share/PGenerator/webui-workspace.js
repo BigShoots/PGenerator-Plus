@@ -23062,6 +23062,15 @@ async function meterClearResults(){
 // Display type → gamma auto-selection + custom CCSS panel
 let customCcssFile=null;
 let meterCcssLibrary=[];
+// Old file names of bundled profiles => current ones, from /api/ccss/all.
+let meterCcssRenamed={};
+// A saved bundled-profile token ("ccss_<file>" or "system:<file>") under its current name.
+function meterCcssCurrentToken(value){
+ const text=String(value||'');
+ const match=text.match(/^(ccss_|system:)(.+)$/);
+ if(!match||!Object.prototype.hasOwnProperty.call(meterCcssRenamed,match[2])) return text;
+ return match[1]+meterCcssRenamed[match[2]];
+}
 let ccssPreviewActiveValue='';
 let ccssPreviewLastPayload=null;
 // Second profile drawn over the viewer's chart (dashed), or null.
@@ -24190,7 +24199,7 @@ function populateMeterCcssProfileSelect(wizardId){
   const sel=document.getElementById(id);
   if(!sel) continue;
   // Never persist the transient editor sentinel as the selected profile.
-  let prev=String(sel.dataset.pendingValue||sel.value||'');
+  let prev=meterCcssCurrentToken(sel.dataset.pendingValue||sel.value||'');
   if(prev==='custom_editor') prev=String(sel.dataset.lastStableValue||'');
   sel.innerHTML='';
   const editorOpt=document.createElement('option');
@@ -24358,6 +24367,7 @@ async function loadMeterCcssOptions(){
  const grp=document.getElementById('meterDtCcss');
  if(grp) grp.innerHTML='';
  meterCcssLibrary=(r&&Array.isArray(r.files))?r.files:[];
+ meterCcssRenamed=(r&&r.renamed&&typeof r.renamed==='object')?r.renamed:{};
  try{ ccssPreviewPopulateOptions(meterCcssLibrary); }catch(e){}
  // Always fill main + wizard CCSS selects from the library.
  populateMeterCcssProfileSelect('meterAutoCalCcssProfile');
@@ -24806,7 +24816,7 @@ async function loadMeterSettings(attempt){
  // CCSS override: prefer the explicit new field when the server sent one,
  // else fall back to the migrated token from the legacy display_type.
  const _savedCcssOverride=(s.ccss_override!=null)?String(s.ccss_override):'';
- const _ccssOverride=_savedCcssOverride||_migratedCcssOverride;
+ const _ccssOverride=meterCcssCurrentToken(_savedCcssOverride||_migratedCcssOverride);
  if(_ccssOverride && _ccssOverride!=='custom_editor'){
   const ccssSel=document.getElementById('meterCcssProfile');
   if(ccssSel){

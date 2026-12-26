@@ -596,6 +596,36 @@ sub webui_prepare_tmp_worker_log (@) {
 }
 our $_custom_ccss_legacy_dir="$_ccss_dir/custom"; # package-visible: see $_custom_ccss_dir
 
+# Bundled profiles that were renamed or replaced, old file name => current one.
+# Saved settings, automation jobs and backups can still hold the old name; without
+# this they would quietly measure with no correction. The LG G6 profile measured
+# with an i1 Pro 2 was made on a 55G6, so it leads to the 55G6 profile.
+our %_ccss_renamed=(
+ "LG_C6_(WRGB_OLED)_-_X-Rite_ColorChecker_Studio_10nm.ccss"
+  => "LG_42C6_(2026)_(WRGB_OLED)_-_X-Rite_ColorChecker_Studio_10nm.ccss",
+ "LG_G6_(WRGB_OLED)_-_X-Rite_i1_Pro_2_3nm.ccss"
+  => "LG_55G6_(2026)_(WRGB_OLED)_-_Colorimetry_Research_CR-250_4nm.ccss",
+ "LG_B6_(WRGB_OLED)_-_JETI_1501_45nm.ccss"
+  => "LG_B6_(2026)_(WRGB_OLED)_-_JETI_1501_45nm.ccss",
+ "LG_55G6_(WRGB_OLED)_-_Colorimetry_Research_CR-250_4nm.ccss"
+  => "LG_55G6_(2026)_(WRGB_OLED)_-_Colorimetry_Research_CR-250_4nm.ccss",
+ "LG_65G6_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss"
+  => "LG_65G6_(2026)_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss",
+ "LG_77G6_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss"
+  => "LG_77G6_(2026)_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss",
+ "LG_83G6_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss"
+  => "LG_83G6_(2026)_(WRGB_OLED)_-_Colorimetry_Research_CR-300_2nm.ccss",
+ "LG_77C6H_(Primary_RGB_Tandem_WRGB_OLED_20)_-_Colorimetry_Research_CR-300_2nm.ccss"
+  => "LG_77C6H_(2026)_(Primary_RGB_Tandem_WRGB_OLED_20)_-_Colorimetry_Research_CR-300_2nm.ccss",
+);
+
+# The current name of a bundled profile. Any other name comes back unchanged.
+sub _webui_ccss_current_name (@) {
+ my ($name)=@_;
+ my $current=$_ccss_renamed{$name};
+ return (defined($current) && -f "$_ccss_dir/$current") ? $current : $name;
+}
+
 # Display technology map: key => [spotread_y_flag, ccss_filename]
 my $_dtype_info={
  "non_refresh"  => ["l",""],
@@ -785,12 +815,13 @@ sub resolve_display_type (@) {
  # ccss_FILENAME or custom_FILENAME: look up a correction profile in the
  # system or custom dirs. The legacy token names are retained for API and
  # saved-settings compatibility, but the file may be CCSS or CCMX.
- if($key=~/^(?:ccss|custom)_(.+)$/) {
-  my $fname=$1;
+ if($key=~/^(ccss|custom)_(.+)$/) {
+  my ($prefix,$fname)=($1,$2);
   $fname=~s{\\}{/}g;
   $fname=~s{^.*/}{}; # basename only; discard nested path / traversal attempts
   # allow letters, digits, dot, underscore, dash, parentheses, spaces (ccss filenames include these)
   $fname=~s/[^a-zA-Z0-9._\-()\[\] ]//g;
+  $fname=&_webui_ccss_current_name($fname) if($prefix eq "ccss");
   my $sys="$_ccss_dir/$fname";
   my $cust="$_custom_ccss_dir/$fname";
   my $legacy="$_custom_ccss_legacy_dir/$fname";
@@ -830,6 +861,7 @@ sub resolve_ccss_override (@) {
  $fname=~s/[^a-zA-Z0-9._\-()\[\] ]//g;
  return "" if($fname eq "");
  return "" if($fname !~ /\.(?:ccss|ccmx)$/i);
+ $fname=&_webui_ccss_current_name($fname) if($token !~ /^custom_/);
  my $sys="$_ccss_dir/$fname";
  my $cust="$_custom_ccss_dir/$fname";
  my $legacy="$_custom_ccss_legacy_dir/$fname";
@@ -10594,6 +10626,7 @@ sub _webui_ccss_from_ti3 (@) {
  $fname=~s{^.*/}{};
  $fname=~s/[^a-zA-Z0-9._\-()\[\] ]//g;
  return ("","","") if($fname eq "" || $fname=~/\.\./);
+ $fname=&_webui_ccss_current_name($fname) if($source ne "custom");
 
  my @candidates;
  if($source eq "custom") {
@@ -10702,7 +10735,10 @@ sub webui_ccss_all (@) {
   closedir($dh);
  }
  my @sorted=map { $_->[1] } sort { $a->[0] cmp $b->[0] } @out;
- return '{"files":['.join(",",@sorted).']}';
+ # Old names of bundled profiles, so the page can move a saved choice to the current one.
+ my @renamed=map { '"'.&_webui_json_escape($_).'":"'.&_webui_json_escape($_ccss_renamed{$_}).'"' }
+  grep { -f "$_ccss_dir/$_ccss_renamed{$_}" } sort keys %_ccss_renamed;
+ return '{"files":['.join(",",@sorted).'],"renamed":{'.join(",",@renamed).'}}';
 }
 
 sub _webui_ensure_custom_storage_dir (@) {
