@@ -525,11 +525,11 @@ function pgAutomationPopulateMeterChoices(dtype,ccss){
 }
 function pgAutomationDisplayHelp(){
  const dtype=pgAutomationEl('DisplayType'),oled=/oled|wrgb/i.test(dtype.value+' '+(dtype.selectedOptions[0]?.textContent||'')),hdr=pgAutomationValue('Signal','sdr')!=='sdr';
- pgAutomationEl('DisplayHelp').textContent=oled?'OLED: 10% window. Changing panel technology applies wizard conditioning: '+(hdr?'5 s':'45 s')+' interval, 5 s at 25%'+(hdr?', plus a 1 s / 10% insertion every patch.':'.'):'LCD / QNED: 10% window on black (10% APL), with pattern insertion off. Meter profile is captured for this item only.';
+ pgAutomationEl('DisplayHelp').textContent=oled?'OLED: 10% window. Changing panel technology applies wizard conditioning: '+(hdr?'5 s':'45 s')+' interval, 5 s at 25%'+(hdr?', plus a 1 s / 10% insertion every patch.':'.'):dtype.value.startsWith('projector')?'Projector: full-field patches, with pattern insertion off. Meter profile is captured for this item only.':'LCD / QNED: 10% window on black (10% APL), with pattern insertion off. Meter profile is captured for this item only.';
 }
 function pgAutomationDisplayTypeChanged(){
  const dtype=pgAutomationEl('DisplayType'),oled=/oled|wrgb/i.test(dtype.value+' '+(dtype.selectedOptions[0]?.textContent||'')),hdr=pgAutomationValue('Signal','sdr')!=='sdr';
- pgAutomationEl('PatchSize').value=10;
+ pgAutomationEl('PatchSize').value=dtype.value.startsWith('projector')?100:10;
  Object.assign(pgAutomation.editingRecipe,{
   patch_insert:oled,patch_insert_time_enabled:oled,patch_insert_time_frequency_ms:hdr?5000:45000,
   patch_insert_time_duration_ms:5000,patch_insert_time_level:25,patch_insert_patch_enabled:oled&&hdr,
