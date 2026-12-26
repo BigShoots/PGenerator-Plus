@@ -675,6 +675,12 @@ my $_dtype_info={
  "projector_rgb"=> ["l",""],
  "projector_rgbw"=>["l",""],
  "projector_rgbcmy"=>["l",""],
+ # Laser light sources: blue laser with a yellow phosphor (Epson, JVC, Sony), blue
+ # and red lasers with a green phosphor (LG HU810P), and three lasers. Each uses
+ # the profile of a projector of that kind.
+ "projector_laser"=>["l","JVC_DLA-NZ9_(Laser_Projector_-_High_Laser_-_Filter_Off)_-_Qalif_Spectro_18nm.ccss"],
+ "projector_laser_dual"=>["l","XGIMI_Titan_(Dual_Laser_Projector)_-_Qalif_Spectro_18nm.ccss"],
+ "projector_laser_rgb"=>["l","Hisense_C2_Ultra_(RGB_Laser_-_Brightness_100)_-_Qalif_Spectro_18nm.ccss"],
  "unknown"      => ["l",""],
  "crt"          => ["c","CRT.ccss"],
  "l"            => ["l",""],
@@ -724,6 +730,9 @@ my $_ccxxmake_disptech_map={
  "projector_rgb"  => "A",
  "projector_rgbw" => "B",
  "projector_rgbcmy"=>"C",
+ "projector_laser"=>"p",
+ "projector_laser_dual"=>"p",
+ "projector_laser_rgb"=>"p",
  "unknown"        => "u",
  "crt"            => "c",
  "l"              => "l",

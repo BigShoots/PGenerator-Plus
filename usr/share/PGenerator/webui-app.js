@@ -5172,7 +5172,8 @@ const METER_ARGYLL_DISPLAY_TECHNOLOGY_GROUPS=[
  ]},
  {label:'Projector',options:[
   ['projector_ccss','DLP Projector'],['projector_rgb','DLP Projector, RGB Filter Wheel'],
-  ['projector_rgbw','DLP Projector, RGBW Filter Wheel'],['projector_rgbcmy','DLP Projector, RGBCMY Filter Wheel']
+  ['projector_rgbw','DLP Projector, RGBW Filter Wheel'],['projector_rgbcmy','DLP Projector, RGBCMY Filter Wheel'],
+  ['projector_laser','Laser Projector, Phosphor'],['projector_laser_dual','Laser Projector, Dual Laser'],['projector_laser_rgb','Laser Projector, RGB Laser']
  ]},
  {label:'Other',options:[['unknown','Unknown']]}
 ];
@@ -15719,6 +15720,9 @@ function meterCcmxTechnologyName(key){
   projector_rgb:'DLP Projector RGB Filter Wheel',
   projector_rgbw:'DLP Projector RGBW Filter Wheel',
   projector_rgbcmy:'DLP Projector RGBCMY Filter Wheel',
+  projector_laser:'Laser Projector',
+  projector_laser_dual:'Dual Laser Projector',
+  projector_laser_rgb:'RGB Laser Projector',
   crt:'CRT',
   unknown:'Unknown'
  }[String(key||'')]||meterCcmxHeaderValue(key)||'Unknown';
