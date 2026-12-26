@@ -11107,6 +11107,11 @@ function meterAutoCalDisplayTypeIsOled(value,label){
  const s=(String(value||'')+' '+String(label||'')).toLowerCase();
  return /oled|wrgb/.test(s);
 }
+// A projector is measured with full-field patches: a small window on black lets
+// its automatic laser or iris dimming change the light between patches.
+function meterAutoCalPatchSizeFor(value,oled){
+ return oled?'10':String(value||'').toLowerCase().startsWith('projector')?'100':'apl_10';
+}
 // The wizard Display Type step now mirrors the split main settings:
 // a #meterAutoCalDisplayTypeSelect (panel technology) and a
 // #meterAutoCalCcssProfile (meter CCSS, may be on "Auto"). Both clone from
@@ -11158,7 +11163,9 @@ function meterAutoCalDisplayTypeUpdateSummary(){
  const insertion=meterPatternInsertionDefaultsForMode();
  let summary=oled
   ? 'OLED profile: patch size 10% Window, pattern insertion enabled ('+insertion.timeFrequency+' s frequency, '+insertion.timeDuration+' s duration, '+insertion.timeLevel+'% level).'
-  : 'LCD/QNED profile: patch size 10% APL (window on black), pattern insertion disabled.';
+  : meterAutoCalPatchSizeFor(dst.value,oled)==='100'
+   ? 'Projector profile: full-field patches, pattern insertion disabled. Set Energy Saving to its brightest choice and leave the laser level alone during the run.'
+   : 'LCD/QNED profile: patch size 10% APL (window on black), pattern insertion disabled.';
  if(meterSelectedMeasurementIsSpyderX()){
   let nativeMode='General';
   if(dst.value.startsWith('lcd_wled')) nativeMode='Standard LED';
@@ -11190,8 +11197,9 @@ function meterAutoCalDisplayTypeContinue(){
   const opt=techSel.options[techSel.selectedIndex];
   const oled=meterAutoCalDisplayTypeIsOled(techSel.value,opt?opt.textContent:'');
   const ps=document.getElementById('meterPatchSize');
-  if(ps&&ps.value!==(oled?'10':'apl_10')){
-   ps.value=oled?'10':'apl_10';
+  const patchSize=meterAutoCalPatchSizeFor(techSel.value,oled);
+  if(ps&&ps.value!==patchSize){
+   ps.value=patchSize;
    // meterPatchSize has a 'change' auto-save listener; dispatching it makes
    // the new value persist immediately so a reload doesn't revert it.
    try{ ps.dispatchEvent(new Event('change')); }catch(e){}
