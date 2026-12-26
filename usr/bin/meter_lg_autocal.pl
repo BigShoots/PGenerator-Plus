@@ -28,6 +28,7 @@ use PGCalibrationLog ();
 use PGSignalCode qw(signal_code_policy signal_percent_to_code);
 use PGDvCalPatchRange ();
 use PGLGCapabilities qw(lg_recipe lg_setting_values_agree lg_scoped_request_payload lg_setting_write_accepted);
+use PGAutomationProcessing ();
 
 our $PGAC_LOADED = 0;
 eval { require '/usr/share/PGenerator/PGAutoCalRun.pm'; $PGAC_LOADED = 1; 1 };
@@ -22218,6 +22219,16 @@ sub end_calibration_mode {
  return $result;
 }
 
+# The run's last calibration session has closed: undo the Color Gamut change the
+# TV made when it opened. A Full Auto Cal still has its 3D LUT stage to come, and
+# that worker does this at its own end.
+sub autocal_restore_auto_gamut {
+ my ($config,$state,$picture_mode,$run_over)=@_;
+ return "" if(ref($config) ne "HASH" || $config->{"fixture_mode"} || lg_calibration_end_retry_forbidden($state));
+ return "" if(!$run_over && $config->{"full_workflow"} && !autocal_config_is_touchup($config) && !autocal_config_is_post_3d_polish($config));
+ return PGAutomationProcessing::restore_auto_gamut({ %{$config},picture_mode=>$picture_mode||$config->{"picture_mode"}||"" },$state,\&api_json,\&log_line);
+}
+
 sub autocal_error_calibration_cleanup {
  my ($state,$picture_mode)=@_;
  my $result=lg_calibration_end_retry_forbidden($state) ? undef : end_calibration_mode($picture_mode);
@@ -27975,6 +27986,7 @@ eval {
 	  }
 	 }
 	 write_state($state);
+	 my $gamut_note=$cal_end_unconfirmed ? "" : autocal_restore_auto_gamut($config,$state,$active_picture_mode_for_cleanup || $picture_mode,cancelled());
 	 autocal_completion_pattern_cleanup($config,$state) if(!cancelled());
 	 if(cancelled()) {
 	  $state->{"status"}="cancelled";
@@ -27994,6 +28006,7 @@ eval {
 	  $state->{"phase"}="complete";
 	  $state->{"current_name"}="Auto Cal complete";
 	  autocal_apply_completion_outcome($state);
+	  $state->{"message"}=($state->{"message"}||"")." ".$gamut_note if($gamut_note ne "");
 	  $state->{"completed_at"}=int(time()*1000);
 	  $state->{"elapsed_ms"}=$state->{"completed_at"}-(($state->{"started_at"}||$state->{"completed_at"})+0);
 	  $state->{"elapsed_ms"}=0 if($state->{"elapsed_ms"}<0);
@@ -28030,6 +28043,7 @@ eval {
   my $closed=autocal_error_calibration_cleanup($state,$active_picture_mode_for_cleanup || $state->{calibration_picture_mode} || "");
   $calibration_mode_active=$closed ? 0 : 1;
   $err.=" ".$state->{calibration_recovery_message} if(!$closed);
+  autocal_restore_auto_gamut($config,$state,$active_picture_mode_for_cleanup,1) if($closed || cancelled());
  }
  $state->{"status"}=cancelled() ? "cancelled" : "error";
  $state->{"current_name"}=cancelled() ? "Auto Cal cancelled" : "Auto Cal error";

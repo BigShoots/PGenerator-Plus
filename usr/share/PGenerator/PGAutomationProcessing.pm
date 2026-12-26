@@ -217,4 +217,28 @@ sub enforce {
  $state->{automation_processing_epoch}=$epoch;
  return 1;
 }
+
+# Opening calibration mode makes the TV set its own Color Gamut to Wide, and
+# closing it leaves it there. The calibration data decides the colours either
+# way, so a finished run puts the menu back to Auto. Call it after the last
+# calibration session of the run has closed. Never fails the run: returns a
+# sentence for the user when the TV reports another value, otherwise ''.
+sub restore_auto_gamut {
+ my ($config,$state,$api,$log)=@_;
+ # The control does not exist in Dolby Vision.
+ return '' if ref($config) ne 'HASH' || lc($config->{signal_mode}||'') eq 'dv';
+ my $r=eval { $api->('POST','/api/lg/picture-settings/set',{
+  settings=>{colorGamut=>'auto'},readback_keys=>['colorGamut','pictureMode'],
+  picture_mode=>$config->{picture_mode}||'',signal_mode=>$config->{signal_mode}||'sdr',category=>'picture',
+  tv_input=>$config->{tv_input}||'',
+  keep_calibration_mode=>JSON::PP::false,calibration_mode_active=>JSON::PP::false,
+ },60) };
+ $r={message=>$@||'no response'} if ref($r) ne 'HASH';
+ my $seen=ref($r->{picture_settings}) eq 'HASH' ? $r->{picture_settings}{colorGamut} : undef;
+ $seen=undef if ref($seen);
+ my $ok=($r->{status}||'') eq 'ok' && (!defined($seen) || agrees('auto',$seen,'colorGamut'));
+ $state->{color_gamut_restored}=$ok ? JSON::PP::true : JSON::PP::false if ref($state) eq 'HASH';
+ $log->('TV Color Gamut '.($ok ? 'set back to Auto' : 'NOT set back to Auto: '.($r->{message}||'the TV reports '.($seen//'no value'))));
+ return $ok || !defined($seen) ? '' : "The TV's Color Gamut is still \u$seen; set it to Auto in the TV menu.";
+}
 1;

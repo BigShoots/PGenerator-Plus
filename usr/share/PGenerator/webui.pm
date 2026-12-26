@@ -17654,8 +17654,11 @@ sub webui_automation_normalize_item (@) {
  if($item->{calibration}{fine_tune_after} && $cal->{fine_tune_thorough}) { $item->{calibration}{fine_tune_thorough}=JSON::PP::true; }
  else { delete $item->{calibration}{fine_tune_thorough}; }
  $item->{calibration}{shadow_fix}=0 if($signal ne "hdr10");
- # Every Dolby Vision level ends with the shadow fix.
- $item->{calibration}{shadow_fix}=1 if($signal eq "dv" && ref($item->{calibration}) eq "HASH" && %{$item->{calibration}});
+ # Dolby Vision ends with the shadow fix unless the level is Fast. A job saved
+ # before the fix existed says shadow_fix 0 at every level, so Fast has its own key.
+ if($signal eq "dv" && $cal->{dv_fast} && !$cal->{dark_detail}) { $item->{calibration}{dv_fast}=JSON::PP::true; }
+ else { delete $item->{calibration}{dv_fast}; }
+ $item->{calibration}{shadow_fix}=1 if($signal eq "dv" && !$item->{calibration}{dv_fast});
  @$item{qw(target_gamma target_gamut target_luminance target_delta_e delta_e_formula)}=($gamma,$gamut,$luminance,$delta,$formula);
  $item->{target_white}={x=>$white_x,y=>$white_y};
  $quality->{dE_formula}=$formula;
