@@ -24100,6 +24100,9 @@ function meterTechnologyDefaultCcssLabel(){
  if(tech.startsWith('lcd_gbled')) return 'GB-R phosphor (built-in)';
  if(tech==='plasma') return 'Plasma (built-in)';
  if(tech==='projector_ccss') return 'Projector family (built-in)';
+ if(tech==='projector_laser') return 'phosphor laser projector (built-in)';
+ if(tech==='projector_laser_dual') return 'dual laser projector (built-in)';
+ if(tech==='projector_laser_rgb') return 'RGB laser projector (built-in)';
  if(tech.startsWith('projector_')) return 'Projector, no built-in correction';
  if(tech==='crt') return 'CRT (built-in)';
  if(tech==='unknown') return 'Unknown technology, no built-in correction';
