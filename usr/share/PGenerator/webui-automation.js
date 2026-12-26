@@ -520,7 +520,7 @@ function pgAutomationPopulateMeterChoices(dtype,ccss){
   select.value=value;
  };
  copy('DisplayType','meterDisplayType',dtype||'lcd','<option value="lcd">LCD</option><option value="oled_generic">WOLED</option>');
- copy('Ccss','meterCcssProfile',ccss||'','<option value="">Auto (technology default)</option><option value="none">No correction</option>');
+ copy('Ccss','meterCcssProfile',meterCcssCurrentToken(ccss),'<option value="">Auto (technology default)</option><option value="none">No correction</option>');
  pgAutomationDisplayHelp();
 }
 function pgAutomationDisplayHelp(){

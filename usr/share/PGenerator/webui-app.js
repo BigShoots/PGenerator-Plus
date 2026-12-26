@@ -7208,8 +7208,8 @@ function meterAwpPopulateProfiles(){
  const sel=document.getElementById('meterAwpProfile');
  const refSel=document.getElementById('meterAwpReference');
  if(!sel) return;
- const keep=String(meterAwpSavedProfile||sel.value||'');
- const keepRef=String(meterAwpSavedReference||(refSel&&refSel.value)||'d65');
+ const keep=meterCcssCurrentToken(meterAwpSavedProfile||sel.value||'');
+ const keepRef=meterCcssCurrentToken(meterAwpSavedReference||(refSel&&refSel.value)||'d65');
  const library=(typeof meterCcssLibrary!=='undefined'&&Array.isArray(meterCcssLibrary))?meterCcssLibrary:[];
  const items=library.filter(f=>f&&/\.ccss$/i.test(String(f.name||''))).map(f=>{
   let label=(typeof ccssFormatDropdownLabel==='function'&&ccssFormatDropdownLabel(f))||String(f.name||'');
