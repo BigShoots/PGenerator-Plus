@@ -214,7 +214,7 @@ function pgAutomationReferenceItems(ids,context){
    panel_light:{policy:'fixed',key:panelKey,fixed_value:brightness,target_luminance:100},
    calibration:{target_gamma:gamma,target_gamut:gamut,target_white:{x:.3127,y:.3290},target_luminance:100,
     target_delta_e:.5,delta_e_formula:'deitp',method:'matrix',profile_source:'matrix',...(sdr||hdr?{fine_tune_after:true}:{}),
-    lattice_size:3,solve_cube_size:33,lattice_residuals:sdr,dark_detail:true,shadow_fix:hdr},
+    lattice_size:3,solve_cube_size:33,lattice_residuals:sdr,dark_detail:true,shadow_fix:hdr||dv},
    // Keep acceptance disabled: the source does not specify HDR/DV maximum-patch limits.
    quality:{enabled:false,dE_formula:'deitp',limits:sdr?{'greyscale-21':{avg:2,max:3},'colors-30':{avg:2,max:3},'saturations-24':{avg:2,max:3}}:{}},
    display_type:'oled_generic',ccss_override:meter.ccss_override||'',observer:'1931_2',
@@ -830,7 +830,8 @@ function pgAutomationCalLevelOf(recipe){
  const source=mode==='dv'?'':mode==='sdr'&&!plain?'other':cal.fine_tune_after?(cal.fine_tune_thorough?'thorough':'finetune'):'matrix';
  const found=Object.keys(METER_CAL_LEVELS[mode]).find(level=>{
   const p=METER_CAL_LEVELS[mode][level];
-  return p.source===source&&p.dark===!!cal.dark_detail&&p.shadow===(mode==='hdr10'&&!!cal.shadow_fix);
+  // Every Dolby Vision level runs the shadow fix, also in jobs saved before it did.
+  return p.source===source&&p.dark===!!cal.dark_detail&&p.shadow===(mode==='dv'||mode==='hdr10'&&!!cal.shadow_fix);
  });
  return found||(mode==='dv'?'standard':'advanced');
 }
@@ -1010,7 +1011,7 @@ function pgAutomationRecipeFromForm(){
  recipe.calibration=Object.assign({},recipe.calibration||{},{
   target_gamma:recipe.target_gamma,target_gamut:recipe.target_gamut,target_luminance:target,target_delta_e:recipe.target_delta_e,delta_e_formula:formula,target_white:white,
   method,profile_source:source,lattice_size:size,solve_cube_size:Number(pgAutomationValue('CubeSize',17)),
-  lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:signal==='hdr10'&&pgAutomationChecked('ShadowFix')
+  lattice_residuals:signal==='sdr'&&pgAutomationChecked('Residuals'),dark_detail:stages.calibration&&pgAutomationChecked('DarkDetail'),shadow_fix:signal==='dv'?stages.calibration:signal==='hdr10'&&pgAutomationChecked('ShadowFix')
  });
  if(signal==='hdr10')recipe.calibration.fine_tune_after=pgAutomationValue('HdrBuilder','finetune')!=='matrix';
  else if(signal==='sdr')recipe.calibration.fine_tune_after=choice==='finetune'||choice==='thorough'||(choice!=='matrix'&&pgAutomationChecked('FineTune'));
@@ -1145,7 +1146,7 @@ function pgAutomationItemSummary(item,part){
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  const pills=[signal==='dv'?'Dolby Vision':signal.toUpperCase(),pgAutomationModeLabel(item.picture_mode,signal)];
  if(enabled('pre_readings'))pills.push('Before: '+(item.pre_series||PG_AUTOMATION_SERIES).length+' sweeps');
- if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?'matrix':(cal.profile_source||cal.method||'hybrid'))+(cal.fine_tune_after?(cal.fine_tune_thorough?' + thorough fine tune':' + fine tune'):'')+' 3D LUT');
+ if(enabled('calibration'))pills.push(signal==='dv'?'1D LUT + DV profile + shadow fix':'1D LUT + '+(signal==='hdr10'?'matrix':(cal.profile_source||cal.method||'hybrid'))+(cal.fine_tune_after?(cal.fine_tune_thorough?' + thorough fine tune':' + fine tune'):'')+' 3D LUT');
  if(enabled('calibration')&&enabled('apply_all'))pills.push('All inputs');
  if(item.panel_protection?.disable===true)pills.push('TPC/GSR off');
  if(enabled('post_readings'))pills.push('After: '+(item.post_series||PG_AUTOMATION_SERIES).length+' sweeps');
@@ -1204,7 +1205,7 @@ function pgAutomationJobSummary(item){
  const signal=item.signal_format||'sdr',cal=item.calibration||{},stages=item.stages||{},steps=[];
  const enabled=key=>pgAutomationStageEnabled(stages,key);
  if(enabled('pre_readings'))steps.push('Before readings');
- if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile':'1D LUT + '+(signal==='hdr10'?'Matrix':cal.profile_source||cal.method||'Hybrid')+' 3D LUT'+(cal.fine_tune_after?(cal.fine_tune_thorough?' + Thorough fine tune':' + Fine tune'):''));
+ if(enabled('calibration'))steps.push(signal==='dv'?'1D LUT + DV profile + Shadow fix':'1D LUT + '+(signal==='hdr10'?'Matrix':cal.profile_source||cal.method||'Hybrid')+' 3D LUT'+(cal.fine_tune_after?(cal.fine_tune_thorough?' + Thorough fine tune':' + Fine tune'):''));
  if(enabled('post_readings'))steps.push('After readings');
  return '<div class="auto-job-summary">'+pgAutomationEscape((signal==='dv'?'Dolby Vision':signal.toUpperCase())+' · '+pgAutomationModeLabel(item.picture_mode,signal))+'<br>'+pgAutomationEscape(steps.join(' → ')||'Settings only')+'</div>';
 }

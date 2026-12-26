@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "Completed Raspberry Pi calibration stages, 18–20 September 2026. Point fractions from saved Point finished log events; includes final commit time.",
+  "source": "Completed Raspberry Pi calibration stages, 18–20 September 2026. Point fractions from saved Point finished log events; includes final commit time. Dolby Vision volume-done has 440 s added for the shadow fix, timed on 25 December 2026.",
   "records": [
     {
       "source": "recorded-job-1",
@@ -315,7 +315,7 @@
           "profile_source": "matrix",
           "lattice_size": 3,
           "solve_cube_size": 33,
-          "shadow_fix": 0,
+          "shadow_fix": 1,
           "lattice_residuals": false
         }
       },
@@ -382,7 +382,7 @@
           "seconds": 30.32
         },
         "volume-done": {
-          "seconds": 184.54
+          "seconds": 624.54
         },
         "volume-settings-verified": {
           "seconds": 41.16
@@ -446,7 +446,7 @@
           "profile_source": "matrix",
           "lattice_size": 3,
           "solve_cube_size": 33,
-          "shadow_fix": 0,
+          "shadow_fix": 1,
           "lattice_residuals": false
         }
       },
@@ -513,7 +513,7 @@
           "seconds": 33.58
         },
         "volume-done": {
-          "seconds": 139.16
+          "seconds": 579.16
         },
         "volume-settings-verified": {
           "seconds": 227.17

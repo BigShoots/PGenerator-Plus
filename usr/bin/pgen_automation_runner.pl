@@ -3313,6 +3313,53 @@ sub _calibration_greyscale_stage {
         ddc_upload_verified => $grey->{ddc_upload_verified}};
 }
 
+# The last step of a Dolby Vision calibration: the 3D LUT worker's shadow fix,
+# which corrects only the 1D curve here. The greyscale and the profile are on
+# the TV already, so a fix that fails becomes a warning on the item and the
+# calibrated curve stays. Returns 0 only when the run has to end.
+sub _dv_shadow_fix {
+    my ($item_number, $item, $measurements) = @_;
+    my $dir = PGAutomation::item_dir($RUN_ID, $item_number) . '/calibration';
+    my $warn = sub {
+        my ($why) = @_;
+        my $warning = 'Tone Mapping Shadow Fix not applied: ' . ($why || 'unknown error');
+        push @{$item->{warnings}}, $warning if !grep { !ref($_) && $_ eq $warning } @{$item->{warnings} || []};
+        _log_action($warning);
+        _clear_active_worker();
+        return 1;
+    };
+    my $grey = PGAutomation::read_json_file("$dir/grey-state.json");
+    $grey = {} if ref($grey) ne 'HASH';
+    my $curve = $grey->{hdr20_1d_dpg_data};
+    return $warn->('the calibrated curve is not available') if ref($curve) ne 'ARRAY' || @$curve != 3072;
+    my $peak = $grey->{hdr20_1d_dpg_white_ref} || $grey->{calibrated_white_luminance}
+        || (ref($measurements) eq 'HASH' ? $measurements->{white_luminance} : 0) || 0;
+    return $warn->('the peak luminance is not available') if $peak <= 0;
+    if (!_set_dv_map($item, '1')) {
+        return 0 if $STOP_REQUESTED;
+        return $warn->('unable to switch Dolby Vision to Absolute');
+    }
+    _log('launching the Dolby Vision shadow fix');
+    $ACTIVE_WORKER = '3d';
+    my $body = _three_d_payload($item, _run(), $item_number);
+    delete @$body{qw(full_workflow lattice_patches solve_matrix_only custom_d65_enabled target_white_x target_white_y)};
+    @$body{qw(shadow_fix_only method peak_luminance full_workflow_dpg_data)} = (JSON::PP::true, 'imported', 0 + $peak, $curve);
+    my $start = _start_worker('/api/meter/lg-3d-autocal/start', '/api/meter/lg-3d-autocal/status', $body);
+    return $warn->($start->{message}) if !$start || ($start->{status} || '') ne 'started';
+    my $fix = _wait_worker('/api/meter/lg-3d-autocal/status', 'Tone Mapping Shadow Fix', $item);
+    my $copied = _copy_worker_files($item_number, '3d', $fix);
+    if ($STOP_REQUESTED) {
+        _log('Shadow fix worker retained for stop cleanup');
+        return 0;
+    }
+    return 0 if !$copied;
+    return $warn->(ref($fix) eq 'HASH' ? $fix->{message} : 'the worker did not complete')
+        if ref($fix) ne 'HASH' || ($fix->{status} || '') ne 'complete';
+    _clear_active_worker();
+    _log_action('Tone Mapping Shadow Fix: ' . ($fix->{message} || 'complete'));
+    return 1;
+}
+
 sub _calibration_volume_stage {
     my ($item_number, $item) = @_;
     my $signal = _signal($item);
@@ -3383,6 +3430,7 @@ sub _calibration_volume_stage {
             return 0;
         }
         return 0 if !_write_artifact(PGAutomation::item_dir($RUN_ID, $item_number) . '/calibration/dv-profile-upload.json', $upload);
+        return 0 if !_dv_shadow_fix($item_number, $item, $measurements);
         # The helper reports cal_end_tolerated when the TV rejected CAL_END in a
         # known-harmless way. The profile write was accepted but CAL_END was
         # never confirmed, so the stage is recorded as unverifiable (a warning

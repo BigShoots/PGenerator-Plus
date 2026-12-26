@@ -3682,7 +3682,7 @@ sub read_step_once_impl {
  # worker (meter_lg_autocal.pl). HDR10 patches stabilise fast, so a 1800ms
  # floor just leaves the profile patches (W/R/G/B) on screen ~800ms longer per
  # read than the greyscale stage for no accuracy gain. SDR/other keeps 1800ms.
- my $delay_floor=lc($config->{"signal_mode"}||"sdr") eq "hdr10" ? 1000 : 1800;
+ my $delay_floor=lc($config->{"signal_mode"}||"sdr") =~ /^(?:hdr10|dv)$/ ? 1000 : 1800;
  $delay_ms=$delay_floor if($delay_ms < $delay_floor);
  my $request_id=read_request_id($step);
  my $payload={
@@ -5484,7 +5484,9 @@ sub hdr20_postcal_grey_step {
  my $full=(defined($step->{"pattern_signal_range"}) && $step->{"pattern_signal_range"} eq "2") ? 1 : 0;
  my $code;
  if($input_max >= 1023) {
-  $code=$full ? int($ire/100*$input_max+0.5) : int(64 + $ire/100*876 + 0.5);
+  # 64 to 940 in 10 bits, 256 to 3760 in the 12 bits of Dolby Vision.
+  my $scale=($input_max+1)/1024;
+  $code=$full ? int($ire/100*$input_max+0.5) : int((64 + $ire/100*876)*$scale + 0.5);
  } else {
   $code=$full ? int($ire/100*$input_max+0.5) : int(16 + $ire/100*219 + 0.5);
  }
@@ -5791,6 +5793,7 @@ sub hdr20_postcal_run_tone_fix {
   my $s=hdr20_postcal_grey_step($arg{"probe_step"},$ire,"HDR20 post-cal ".$ire."% grey");
   my $nits=hdr20_postcal_target5_for_step($s,$peak);
   next if($nits <= 0 || $nits > 0.95*$ceiling);
+  $s->{"dv_absolute_target_y"}=$nits if(lc($config->{"signal_mode"}||"") eq "dv");
   $step{$ire}=$s; $target{$ire}=$nits*$lift_goal; $tol{$ire}=hdr20_postcal_tone_tol($ire,$tol);
   push @ires,$ire;
  }
@@ -5830,7 +5833,8 @@ sub hdr20_postcal_run_tone_fix {
  my $lift=sub { my ($ire,$y)=@_; return sprintf("%.4f",$y/$target{$ire}*$lift_goal)+0; };
 
  $state->{"phase"}="postcal_shadow";
- $state->{"current_name"}="HDR10 tone mapping fix";
+ my $label=$arg{"label"}||"HDR10 tone mapping fix";
+ $state->{"current_name"}=$label;
  $state->{"message"}="Measuring ".scalar(@ires)." greys with the TV's tone mapping on";
  $publish->(1);
  return ($dpg,$info) if(!$load->($start));
@@ -5852,7 +5856,7 @@ sub hdr20_postcal_run_tone_fix {
  my $worst=sub { my ($e)=@_; my ($w)=sort { $b <=> $a } map { $e->{$_} } @ok; return $w; };
  my $all_in=sub { my ($e)=@_; return !grep { $e->{$_} > $tol{$_} } @ok; };
  $info->{"worst_before"}=$worst->(\%error);
- log_line("HDR10 tone mapping fix: start ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{1}{$_}) } @ok));
+ log_line("$label: start ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{1}{$_}) } @ok));
  my $curve=sub { my ($to)=@_; return $smooth->(hdr20_postcal_trim_warp($start,[ map { [$at{$_},$to->{$_}] } @ok ],1)); };
  # A grey this far out is not a tone mapping error.
  my @fixable=grep { $best_error{$_} <= ($_ <= 30 ? 0.60 : 0.20) } @ok;
@@ -5896,7 +5900,7 @@ sub hdr20_postcal_run_tone_fix {
    my $expected=2.2*log($u{$ire}/$at{$ire});
    push @stuck,$ire if(abs($expected) > 3*$tol{$ire} && log($y/$first{$ire})/$expected < 0.25);
   }
-  log_line("HDR10 tone mapping fix: pass $pass ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{$pass+1}{$_}) } grep { defined($lifts{$pass+1}{$_}) } @todo));
+  log_line("$label: pass $pass ".join(" ",map { $_."%=".sprintf("%.3f",$lifts{$pass+1}{$_}) } grep { defined($lifts{$pass+1}{$_}) } @todo));
   if(@stuck) {
    $info->{"status"}="unresponsive";
    $info->{"note"}.=join("/",@stuck)."% did not follow the curve; ";
@@ -5913,6 +5917,131 @@ sub hdr20_postcal_run_tone_fix {
  }
  $info->{"status"}=$all_in->(\%best_error) ? "converged" : "best_effort";
  return ($curve->(\%best_u),$info);
+}
+
+# The shadow fix of Dolby Vision, run on its own after the greyscale curve and
+# the Dolby Vision profile are on the TV. The TV takes neither a 3D LUT nor a
+# tone map in Dolby Vision, so the 1D curve is the only thing corrected. The
+# greys are read in the Absolute map mode, which is how the picture is watched.
+# The zone probe is made for the HDR10 tone mapping, so it is not a fallback
+# here: when the greys do not follow the curve, the calibrated curve is kept.
+sub run_dv_shadow_fix {
+ my ($config)=@_;
+ my $started_at=int(time()*1000);
+ my $label="Dolby Vision tone mapping fix";
+ # Dolby Vision patches are 12-bit limited codes, whatever range the RGB
+ # tunnel around them uses.
+ $config->{"signal_mode"}="dv";
+ $config->{"pattern_signal_range"}="1";
+ my $state={
+  status=>"running",autocal3d=>json_true(),shadow_fix_only=>json_true(),signal_mode=>"dv",
+  method=>"imported",started_at=>$started_at,current_step=>0,total_steps=>0,
+  current_name=>"Preparing Tone Mapping Shadow Fix...",message=>"Loading the calibrated tone curve",
+  readings=>[],steps=>[],upload_retry_available=>json_false(),
+  shadow_fix_progress=>{ standalone=>json_true(),stage=>"prepare" },
+ };
+ $state->{"full_autocal_run_id"}=$config->{"full_autocal_run_id"} if(($config->{"full_autocal_run_id"}||"") ne "");
+ write_state($state);
+
+ my $dpg=$config->{"full_workflow_dpg_data"};
+ my $peak=($config->{"full_workflow_peak_luminance"}||0)+0;
+ my $touched=0;
+ my $bind=sub {
+  my ($curve,%extra)=@_;
+  return (undef,0,"invalid dpg") if(ref($curve) ne "ARRAY" || scalar(@{$curve}) != 3072);
+  # The TV refuses calibration mode from an idle screen, and a refused start
+  # still takes the curve and then ignores it. A mid grey keeps Dolby Vision up.
+  api_json("POST","/api/pattern",{ name=>"gray50",signal_mode=>"dv",max_luma=>$config->{"max_luma"}||1000,allow_after_stop=>json_true() },10);
+  select(undef,undef,undef,1.5);
+  $touched=1;
+  my $resp=api_json("POST","/api/lg/1d-dpg/upload",{
+   picture_mode=>$config->{"picture_mode"}||"",ddc_layout=>"hdr20",signal_mode=>"dv",dpg_data=>$curve,
+   keep_calibration_mode=>json_false(),calibration_mode_active=>json_false(),helper_timeout=>90,%extra,
+  },120);
+  preserve_unconfirmed_lg_calibration_session($state,$resp,"Dolby Vision tone curve write");
+  return ($resp,0,"no response") if(ref($resp) ne "HASH");
+  my $msg=(ref($resp->{"message"}) eq "ARRAY") ? join(" ",@{$resp->{"message"}}) : ($resp->{"message"}||"");
+  my $started=!$resp->{"cal_start_tolerated"} && ref($resp->{"cal_start_response"}) eq "HASH" && ($resp->{"cal_start_response"}{"type"}||"") eq "response";
+  my $ended=ref($resp->{"cal_end_response"}) eq "HASH" && ($resp->{"cal_end_response"}{"type"}||"") eq "response";
+  $msg="the TV refused calibration mode" if(($resp->{"status"}||"") eq "ok" && !$started);
+  return ($resp,(($resp->{"status"}||"") eq "ok" && $started && $ended) ? 1 : 0,$msg);
+ };
+ my $done=sub {
+  $state->{"completed_at"}=int(time()*1000);
+  $state->{"elapsed_ms"}=$state->{"completed_at"}-$started_at;
+  $state->{"elapsed_ms"}=0 if($state->{"elapsed_ms"} < 0);
+  write_state($state);
+ };
+
+ eval {
+  die "Tone Mapping Shadow Fix needs the saved tone curve for this picture mode\n" if(ref($dpg) ne "ARRAY" || scalar(@{$dpg}) != 3072);
+  die "Tone Mapping Shadow Fix needs a measured peak luminance\n" if($peak <= 0);
+  my $live=api_json("GET","/api/config",undef,10);
+  die "Set the Dolby Vision map mode to Absolute before the shadow fix\n"
+   if(ref($live) ne "HASH" || !defined($live->{"dv_map_mode"}) || "$live->{dv_map_mode}" ne "1");
+  # The profile ends on bright patches, which lift the dark greys for a while.
+  # Correcting that lift would leave them too dark once the panel has cooled.
+  my $rest=defined($config->{"dv_shadow_rest_seconds"}) ? int($config->{"dv_shadow_rest_seconds"}) : 120;
+  $rest=0 if(($config->{"display_type"}||"") !~ /oled/i);
+  if($rest > 0) {
+   api_json("POST","/api/pattern",{ name=>"patch",size=>100,r=>256,g=>256,b=>256,input_max=>4095,signal_mode=>"dv",
+    signal_range=>"1",max_luma=>$config->{"max_luma"}||1000,allow_after_stop=>json_true() },10);
+   for(my $left=$rest;$left > 0;$left--) {
+    die "cancelled\n" if(cancelled());
+    if($left == $rest || $left % 5 == 0) {
+     $state->{"current_name"}="Panel cooldown before the shadow fix";
+     $state->{"message"}="Panel cooldown before the shadow fix, $left s left";
+     write_state($state);
+    }
+    select(undef,undef,undef,1);
+   }
+  }
+  my $step={ r=>432,g=>432,b=>432,input_max=>4095,pattern_signal_range=>"1",kind=>"white",ire=>5,stimulus=>5 };
+  my ($fixed,$fix)=hdr20_postcal_run_tone_fix(config=>$config,state=>$state,dpg=>$dpg,peak=>$peak,label=>$label,
+   probe_step=>$step,bind=>$bind,settle_ms=>3500);
+  log_line("$label: ".$fix->{"status"}." after ".$fix->{"reads"}." readings"
+   .(defined($fix->{"worst_after"}) ? sprintf(", worst grey %.1f%% -> %.1f%% off",100*$fix->{"worst_before"},100*$fix->{"worst_after"}) : "")
+   .($fix->{"note"} ne "" ? " (".$fix->{"note"}.")" : ""));
+  my %result=(within_tolerance=>"self_gated",converged=>"converged",best_effort=>"best_effort",reverted=>"reverted");
+  my $status=$result{$fix->{"status"}}||"failed";
+  my $changed=$status eq "converged" || $status eq "best_effort";
+  shadow_fix_progress($state,stage=>"finish");
+  $state->{"current_name"}="Saving the tone curve";
+  $state->{"message"}="Saving the corrected tone curve to the TV";
+  write_state($state);
+  my (undef,$bound,$message)=$bind->($changed ? $fixed : $dpg,($changed ? (
+   archive_history=>json_true(),archive_variant=>"shadow_fix",archive_peak_luminance=>$peak,
+   archive_run_id=>($config->{"full_autocal_run_id"}||$config->{"run_id"}||"")) : ()));
+  die "The tone curve was not saved: ".($message||"no response")."\n" if(!$bound);
+  my $shadow={ status=>$status,method=>"tone",trim=>$fix,passes=>($fix->{"passes"}||0)+1,note=>$fix->{"note"},
+   best_worst=>$fix->{"worst_after"},baseline_worst=>$fix->{"worst_before"},tolerance=>$fix->{"tolerance"} };
+  $state->{"hdr20_postcal_shadow"}=$shadow;
+  PGAutomationProcessing::enforce($config,$state,$LG_3D_SETTINGS_EPOCH,\&api_json,\&log_line);
+  $state->{"status"}=$state->{"phase"}="complete";
+  $state->{"current_name"}="Tone Mapping Shadow Fix complete";
+  $state->{"message"}=$status eq "failed" ? "The greys did not follow the curve, so the calibrated curve was kept."
+   : hdr20_postcal_standalone_summary($shadow);
+  shadow_fix_progress($state,stage=>"done",standalone=>json_true(),result=>$status,trim_result=>($fix->{"status"}||""),summary=>$state->{"message"});
+  $done->();
+  1;
+ } or do {
+  my $err=$@||"Tone Mapping Shadow Fix failed";
+  $err=~s/[\r\n]+$//;
+  # A pass can be on the TV when the fix ends early; the greyscale curve goes
+  # back, unless the TV never confirmed leaving calibration mode.
+  if($touched && !lg_calibration_end_retry_forbidden($state)) {
+   my (undef,$back)=$bind->($dpg);
+   $err.=$back ? "" : ". The calibrated curve could not be put back" if($err !~ /^cancelled$/i);
+   log_line("$label: calibrated curve ".($back ? "restored" : "NOT restored"));
+  }
+  my $stopped=$err =~ /^cancelled$/i;
+  $state->{"status"}=$state->{"phase"}=$stopped ? "cancelled" : "error";
+  $state->{"current_name"}=$stopped ? "Tone Mapping Shadow Fix stopped" : "Tone Mapping Shadow Fix error";
+  $state->{"message"}=$stopped ? "Tone Mapping Shadow Fix stopped" : $err;
+  $done->();
+ };
+ api_json("POST","/api/pattern",{ name=>"stop" },10);
+ return $state->{"status"} eq "complete" ? 0 : 1;
 }
 
 # The main HDR20 post-cal shadow correction subroutine. Runs early in the
@@ -7066,6 +7195,8 @@ unlink($stop_file);
 # trim, then commit the LUT and the corrected tone map again. It is not a Full
 # Auto Cal run, so the status never carries full_workflow.
 my $shadow_fix_only=(ref($config) eq "HASH" && $config->{"shadow_fix_only"}) ? 1 : 0;
+# Dolby Vision has neither a 3D LUT nor a tone map to reload.
+exit run_dv_shadow_fix($config) if($shadow_fix_only && lc($config->{"signal_mode"}||$config->{"requested_signal_mode"}||"") eq "dv");
 # Fine tune of a saved 3D LUT (Calibration History). The server put the saved
 # files into the config. The run loads that LUT, measures it and corrects it.
 my $fine_tune_only=(ref($config) eq "HASH" && $config->{"fine_tune_only"} && !$shadow_fix_only) ? 1 : 0;
