@@ -33,6 +33,7 @@
           "properties": {
             "platform_tokens": { "type": "array", "items": { "type": "string", "pattern": "^W[0-9]{2}[A-Z]$" } },
             "retail_series": { "type": "array", "items": { "type": "string" } },
+            "device_classes": { "type": "array", "items": { "enum": ["projector"] } },
             "firmware_versions": { "type": "array", "items": { "type": "string" } },
             "year_min": { "type": "integer" },
             "year_max": { "type": "integer" }

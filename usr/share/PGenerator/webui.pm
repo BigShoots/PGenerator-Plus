@@ -17584,6 +17584,8 @@ sub webui_automation_dv_supported (@) {
  return 0 if(ref($generation) ne "HASH");
  my $year=&webui_automation_generation_year($generation);
  return 0 if($year && $year < 2018);
+ # LG's projectors take HDR10 and HLG only.
+ return 0 if(PGLGCapabilities::lg_device_class($generation->{platform_model},$generation->{model_name}) eq "projector");
  return 0 if(($generation->{generation_id}||"")=~/^lg(?:2016|2017)_oled$/);
  return 1 if($year >= 2018 || int($generation->{webos_major}||0) >= 4);
  return -1;
