@@ -2247,11 +2247,10 @@ __PG_AUTOMATION_CARD__
   </div>
 	  <div id="meterAutoCalLuminanceBox" class="meter-autocal-step-box" style="display:none;margin:-2px 0 12px 0;padding:12px;border:1px solid var(--border);border-radius:6px;background:#0d0d15">
    <div id="meterAutoCalLuminanceNote" style="font-size:.78rem;color:var(--text2);line-height:1.45;margin-bottom:10px">
-    Set OLED pixel brightness (OLED) or Backlight (LCD) so the live 100% white
-    luminance reads at your target peak. After Auto Cal completes the calibrated
-    100% brightness typically lands ~15% lower than the value you set here as the
-    greyscale DPG adjusts around the target gamma, so set the peak a bit higher
-    than your post-cal goal if that matters.
+    Set OLED pixel brightness (OLED) or Backlight (LCD) while you watch the live
+    100% white luminance. In SDR, white usually ends up about 15% lower after Auto
+    Cal, so set it higher than your goal: about 118 for 100 cd/m&sup2;. Auto Cal does
+    not use the Target White box; the panel light sets how bright white is.
    </div>
    <div style="display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap">
 
@@ -2263,6 +2262,7 @@ __PG_AUTOMATION_CARD__
      <div style="height:18px;background:#080a11;border:1px solid var(--border);border-radius:4px;overflow:hidden">
       <div id="meterAutoCalLuminanceFill" style="height:100%;width:0%;background:#fff;transition:width .2s ease"></div>
      </div>
+     <div id="meterAutoCalExpectedY" style="display:none;font-size:.78rem;color:var(--text);margin-top:8px"></div>
      <div id="meterAutoCalBrightnessText" style="font-size:.72rem;color:var(--text2);margin-top:8px">Panel light: --</div>
     </div>
 	    <div class="meter-autocal-panel-light-item" style="flex:0 1 280px;min-width:240px;border:1px solid var(--border);border-radius:6px;padding:9px;background:#10131d;min-height:74px">

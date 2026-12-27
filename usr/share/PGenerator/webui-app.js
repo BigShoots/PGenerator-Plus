@@ -13636,8 +13636,10 @@ function meterGreyTargetGamma(ire,Lw,Lb,code,prevIre,prevCode){
 
 function meterGreyTargetPeak(refWhite){
  // Operator Target White replaces the measured white reference and is the
- // authoritative top of the displayed target EOTF curve.
- const _tw=(typeof meterTargetWhiteLevel==='function')?meterTargetWhiteLevel():null;
+ // authoritative top of the displayed target EOTF curve. An Auto Cal greyscale
+ // does not use it: that run follows the peak it measures, and so does its chart.
+ const autoCalPeak=(typeof meterAutoCalGreyscaleTargetWhiteReferenceActive==='function')&&meterAutoCalGreyscaleTargetWhiteReferenceActive();
+ const _tw=autoCalPeak?{useMeasured:true,value:null}:((typeof meterTargetWhiteLevel==='function')?meterTargetWhiteLevel():null);
  const manualTargetWhite=(_tw&&!_tw.useMeasured&&_tw.value!=null&&Number(_tw.value)>0)?Number(_tw.value):null;
  if(manualTargetWhite!=null) refWhite=manualTargetWhite;
  // DV absolute and DV relative both anchor the chart target to the measured

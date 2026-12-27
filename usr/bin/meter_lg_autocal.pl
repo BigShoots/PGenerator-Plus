@@ -23037,10 +23037,13 @@ my $config=decode_json_safe(read_file($config_file),{});
 apply_lg_autocal_26_default_modes($config);
 apply_post_commit_verify_gate($config);
 $LG_AUTOCAL_CONFIG=$config;
-# Calibration-card Target White / Target Black overrides.
+# Calibration-card Target Black override. Target White is for charts and normal
+# readings: this run measures the peak (109% in Limited SDR) and calibrates down
+# from it, so a typed 100% level would be taken as that peak and leave every grey
+# below it too dark. The panel light sets how bright white is.
 if(ref($config) eq "HASH") {
  if(defined($config->{"target_white_luminance"}) && !$config->{"target_white_use_measured"} && ($config->{"target_white_luminance"}+0) > 0) {
-  $_target_white_override = $config->{"target_white_luminance"}+0;
+  log_line("Target White ".$config->{"target_white_luminance"}." cd/m2 is not used by Auto Cal; the greys follow the measured peak");
  }
  if(defined($config->{"target_black_luminance"}) && !$config->{"target_black_use_measured"} && ($config->{"target_black_luminance"}+0) >= 0) {
   $_target_black_override = $config->{"target_black_luminance"}+0;
