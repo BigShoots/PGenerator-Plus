@@ -6597,6 +6597,17 @@ function meterAutoCalLuminanceSetupSettleMs(opts){
  return Math.min(full,150);
 }
 
+// What 100% white usually measures after an SDR Auto Cal, from its luminance at
+// the panel light step: the white balance correction takes some light away.
+const METER_AUTOCAL_SDR_WHITE_AFTER=0.85;
+function meterAutoCalShowExpectedWhite(y){
+ const el=document.getElementById('meterAutoCalExpectedY');
+ if(!el) return;
+ const show=Number.isFinite(y)&&y>0&&String(typeof getVal==='function'?getVal('signal_mode'):'sdr').toLowerCase()==='sdr';
+ el.style.display=show?'':'none';
+ el.textContent=show?'Expected after Auto Cal: about '+Math.round(y*METER_AUTOCAL_SDR_WHITE_AFTER)+' cd/m\u00B2':'';
+}
+
 async function meterAutoCalLuminanceSetupLoop(whiteStep){
  meterAutoCalPhase='luminance';
  meterAutoCalLuminanceSetupActive=true;
@@ -6605,6 +6616,7 @@ async function meterAutoCalLuminanceSetupLoop(whiteStep){
  const initialLive=document.getElementById('meterAutoCalLiveY');
  const initialFill=document.getElementById('meterAutoCalLuminanceFill');
  if(initialLive) initialLive.textContent='--';
+ meterAutoCalShowExpectedWhite(NaN);
  if(initialFill) initialFill.style.width='0%';
  meterAutoCalSetupReading=null;
  const continueBtn=document.getElementById('meterAutoCalContinueBtn');
@@ -6685,6 +6697,7 @@ async function meterAutoCalLuminanceSetupLoop(whiteStep){
    meterWhiteReading=rd;
    const y=meterReadingLuminanceNits(rd);
    if(live) live.textContent=(y!=null&&Number.isFinite(y))?y.toFixed(2):'--';
+   meterAutoCalShowExpectedWhite(y==null?NaN:Number(y));
    if(fill){
     const scale=meterAutoCalLuminanceScaleFor(y);
     fill.style.width=(y!=null&&Number.isFinite(y)?Math.min(100,Math.max(0,y/scale*100)):0)+'%';
