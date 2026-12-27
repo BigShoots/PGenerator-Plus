@@ -3460,8 +3460,74 @@ sub lg_wire_pic_mode (@) {
  return $wire;
 }
 
+# The TV sets its own Color Gamut to Wide when calibration mode opens and leaves
+# it there. Every calibration start notes what the user had first, so a run can
+# put it back. A run opens calibration mode many times and may follow a reset
+# that opened it too: a TV already on Wide keeps the value noted before. A set
+# that cannot report the value is noted as Auto, the recommended setting.
+our $LG_GAMUT_FILE="/var/lib/PGenerator/lg/gamut-before-calibration.json";
+our $LG_GAMUT_BEFORE="before_calibration";
+
+sub lg_gamut_notes () {
+ my $notes=&json_decode(&file_read_text($LG_GAMUT_FILE)||"{}");
+ return ref($notes) eq "HASH" ? $notes : {};
+}
+
+# The note for a picture mode: its own key, or the only one the label map calls the same mode.
+sub lg_gamut_note_key (@) {
+ my ($notes,$ip,$picture_mode)=@_;
+ $picture_mode="" if(!defined($picture_mode));
+ my $exact=$ip."|".lc($picture_mode);
+ return $exact if(defined($notes->{$exact}));
+ my @same=grep { index($_,$ip."|")==0 && &lg_picture_mode_tokens_agree($picture_mode,substr($_,length($ip)+1),"") } keys(%{$notes});
+ return @same==1 ? $same[0] : "";
+}
+
+sub lg_note_gamut_before_calibration (@) {
+ my ($session,$picture_mode)=@_;
+ $picture_mode="" if(!defined($picture_mode));
+ # The control does not exist in Dolby Vision.
+ return if($picture_mode =~ /dolby/i || ref($session) ne "HASH");
+ my $settings=&lg_picture_response_settings(&lg_request($session,"get_gamut_before_calibration","settings/getSystemSettings",{
+  category => "picture",
+  keys => ["pictureMode","colorGamut"],
+ },3));
+ my $mode=$settings->{"pictureMode"}||$picture_mode;
+ return if($mode eq "" || $mode =~ /dolby/i);
+ my $value=$settings->{"colorGamut"};
+ $value="" if(!defined($value) || ref($value));
+ my $ip=$session->{"host"}||"";
+ my $notes=&lg_gamut_notes();
+ return if(($value eq "" || lc($value) eq "wide") && &lg_gamut_note_key($notes,$ip,$mode) ne "");
+ $value="auto" if($value eq "");
+ my $key=$ip."|".lc($mode);
+ return if(($notes->{$key}//"") eq $value);
+ $notes->{$key}=$value;
+ &file_write_json($LG_GAMUT_FILE,$notes);
+ &diag_log_append("gamut:before-calibration",{ picture_mode => $mode, value => $value, reported => &json_bool(defined($settings->{"colorGamut"})) });
+}
+
+# What the user had before the calibration, or "" when nothing changed it since it was last set.
+sub lg_gamut_before_calibration (@) {
+ my ($ip,$picture_mode)=@_;
+ my $notes=&lg_gamut_notes();
+ my $key=&lg_gamut_note_key($notes,$ip,$picture_mode);
+ return $key eq "" ? "" : $notes->{$key};
+}
+
+# The gamut has been set, by a finished run or by the user: the note is used up.
+sub lg_gamut_note_clear (@) {
+ my ($ip,$picture_mode)=@_;
+ my $notes=&lg_gamut_notes();
+ my $key=&lg_gamut_note_key($notes,$ip,$picture_mode);
+ return if($key eq "");
+ delete($notes->{$key});
+ &file_write_json($LG_GAMUT_FILE,$notes);
+}
+
 sub lg_calibration_request (@) {
  my ($session,$id,$command,$data,$data_opt,$picture_mode,$timeout)=@_;
+ eval { &lg_note_gamut_before_calibration($session,$picture_mode); 1; } if($command eq "CAL_START");
  my $payload={
   command => $command,
   profileNo => 0,
@@ -7389,15 +7455,26 @@ sub lg_picture_category_or_default (@) {
 # One owner closes the connection after every result, including validation
 # failures and exceptions. Group fallback must not reconnect per control.
 sub lg_picture_set_workflow (@) {
- my ($ip,$client_key,$connect_timeout,$settings)=@_;
+ my @args=@_;
+ my ($ip,$client_key,$connect_timeout,$settings)=@args;
  return &json_error("No picture settings were provided",{ip=>$ip}) if(ref($settings) ne 'HASH' || !%$settings);
+ my $gamut_mode=$settings->{pictureMode}||$args[7]||'';
+ if(($settings->{colorGamut}//'') eq $LG_GAMUT_BEFORE) {
+  my $value=&lg_gamut_before_calibration($ip,$gamut_mode);
+  $settings={%$settings,colorGamut=>$value};
+  delete($settings->{colorGamut}) if($value eq '');
+  return &json_ok({ip=>$ip,client_key=>$client_key,applied=>{},picture_settings=>{},gamut_unchanged=>&json_true()}) if(!%$settings);
+  $args[3]=$settings;
+ }
  my $started=PGCalibrationLog::monotonic();
  my $auth=&lg_authenticated_session($ip,$client_key,$connect_timeout,$DEFAULT_PAIR_TIMEOUT,0);
  return $auth if(($auth->{status}||'') ne 'ok');
- my $result=eval { &lg_picture_set_in_session($auth,@_) };
+ my $result=eval { &lg_picture_set_in_session($auth,@args) };
  my $error=$@;
  &websocket_close($auth->{session});
  die $error if $error;
+ &lg_gamut_note_clear($ip,$result->{active_picture_mode}||$gamut_mode)
+  if(($result->{status}||'') eq 'ok' && defined($settings->{colorGamut}));
  &diag_log_append('picture_set:session-complete',{ip=>$ip,controls=>scalar(keys %$settings),
   status=>$result->{status},verification_state=>$result->{verification_state}||'unknown',
   duration_ms=>int(1000*(PGCalibrationLog::monotonic()-$started))});

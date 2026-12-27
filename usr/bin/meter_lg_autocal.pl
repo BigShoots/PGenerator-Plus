@@ -22222,11 +22222,11 @@ sub end_calibration_mode {
 # The run's last calibration session has closed: undo the Color Gamut change the
 # TV made when it opened. A Full Auto Cal still has its 3D LUT stage to come, and
 # that worker does this at its own end.
-sub autocal_restore_auto_gamut {
+sub autocal_restore_gamut {
  my ($config,$state,$picture_mode,$run_over)=@_;
  return "" if(ref($config) ne "HASH" || $config->{"fixture_mode"} || lg_calibration_end_retry_forbidden($state));
  return "" if(!$run_over && $config->{"full_workflow"} && !autocal_config_is_touchup($config) && !autocal_config_is_post_3d_polish($config));
- return PGAutomationProcessing::restore_auto_gamut({ %{$config},picture_mode=>$picture_mode||$config->{"picture_mode"}||"" },$state,\&api_json,\&log_line);
+ return PGAutomationProcessing::restore_gamut({ %{$config},picture_mode=>$picture_mode||$config->{"picture_mode"}||"" },$state,\&api_json,\&log_line);
 }
 
 sub autocal_error_calibration_cleanup {
@@ -27986,7 +27986,7 @@ eval {
 	  }
 	 }
 	 write_state($state);
-	 my $gamut_note=$cal_end_unconfirmed ? "" : autocal_restore_auto_gamut($config,$state,$active_picture_mode_for_cleanup || $picture_mode,cancelled());
+	 my $gamut_note=$cal_end_unconfirmed ? "" : autocal_restore_gamut($config,$state,$active_picture_mode_for_cleanup || $picture_mode,cancelled());
 	 autocal_completion_pattern_cleanup($config,$state) if(!cancelled());
 	 if(cancelled()) {
 	  $state->{"status"}="cancelled";
@@ -28043,7 +28043,7 @@ eval {
   my $closed=autocal_error_calibration_cleanup($state,$active_picture_mode_for_cleanup || $state->{calibration_picture_mode} || "");
   $calibration_mode_active=$closed ? 0 : 1;
   $err.=" ".$state->{calibration_recovery_message} if(!$closed);
-  autocal_restore_auto_gamut($config,$state,$active_picture_mode_for_cleanup,1) if($closed || cancelled());
+  autocal_restore_gamut($config,$state,$active_picture_mode_for_cleanup,1) if($closed || cancelled());
  }
  $state->{"status"}=cancelled() ? "cancelled" : "error";
  $state->{"current_name"}=cancelled() ? "Auto Cal cancelled" : "Auto Cal error";
