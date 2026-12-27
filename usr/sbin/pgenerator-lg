@@ -4934,6 +4934,10 @@ sub lg_hdr_calman_reset_workflow (@) {
   &websocket_close($session);
   return &json_error($size_problem,{ ip => $ip, error_code => "lg-3d-lut-size-mismatch", active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, expected_lut_size => $lut_grid, cal_end_response => $size_end });
  }
+ # Delete what an earlier calibration stored before the flat LUTs go in. The
+ # TV menu's own picture reset keeps that data and calibration mode puts it
+ # back into use. A refusal is recorded and does not stop the reset.
+ my $clear=&lg_factory_clear_slots($session,$cal_mode,"hdr10",$connect_timeout + 6);
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -5009,6 +5013,7 @@ sub lg_hdr_calman_reset_workflow (@) {
   calibration_picture_mode => $cal_mode,
   %picture_mode_probe,
   hdr_calman_reset => &json_true(),
+  factory_clear => $clear,
   bt2020_matrix_identity => &json_true(),
   bt2020_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
@@ -5080,6 +5085,10 @@ sub lg_dv_calman_reset_workflow (@) {
   });
  }
 
+ # Delete what an earlier calibration stored before the flat LUTs go in. The
+ # TV menu's own picture reset keeps that data and calibration mode puts it
+ # back into use. A refusal is recorded and does not stop the reset.
+ my $clear=&lg_factory_clear_slots($session,$cal_mode,"dv",$connect_timeout + 6);
  foreach my $item (
   ["1D_2_2_EN",0],
   ["1D_0_45_EN",0],
@@ -5184,6 +5193,7 @@ sub lg_dv_calman_reset_workflow (@) {
   calibration_picture_mode => $cal_mode,
   %picture_mode_probe,
   dv_calman_reset => &json_true(),
+  factory_clear => $clear,
   bt2020_matrix_identity => &json_true(),
   bt2020_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
@@ -5236,12 +5246,16 @@ sub lg_factory_clear_slots (@) {
  );
  push(@items,["1D_TONEMAP_PARAM","unsigned integer16"]) if($signal_mode eq "hdr10");
  my @steps=();
+ my $silent=0;
  foreach my $item (@items) {
   my ($command,$type)=@{$item};
   my $response=&lg_calibration_request($session,"factory_clear_".lc($command),$command,&lg_force_pic_mode_payload({ values => [], data_type => $type, data_opt => 2 }),2,$cal_mode,$timeout);
   my ($failed,$message)=&response_is_app_failure_or_missing($response);
   push(@steps,{ command => $command, failed => &json_bool($failed), message => $message||"" });
-  last if(ref($response) ne "HASH" || ($response->{"type"}||"") eq "close");
+  # A set that ignores one slot still gets the rest; two in a row without an
+  # answer means it is not listening.
+  $silent=ref($response) eq "HASH" ? 0 : $silent+1;
+  last if($silent >= 2 || (ref($response) eq "HASH" && ($response->{"type"}||"") eq "close"));
  }
  my @refused=map { $_->{"command"} } grep { $_->{"failed"} } @steps;
  my $complete=(@steps == @items && !@refused) ? 1 : 0;
@@ -5343,6 +5357,10 @@ sub lg_sdr_calman_reset_workflow (@) {
   &websocket_close($session);
   return &json_error($size_problem,{ ip => $ip, error_code => "lg-3d-lut-size-mismatch", active_picture_mode => $active_picture_mode, calibration_picture_mode => $cal_mode, expected_lut_size => $lut_grid, cal_end_response => $size_end });
  }
+ # Delete what an earlier calibration stored before the flat LUTs go in. The
+ # TV menu's own picture reset keeps that data and calibration mode puts it
+ # back into use. A refusal is recorded and does not stop the reset.
+ my $clear=&lg_factory_clear_slots($session,$cal_mode,"sdr",$connect_timeout + 6);
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5407,6 +5425,7 @@ foreach my $item (
   active_picture_mode => $active_picture_mode,
   calibration_picture_mode => $cal_mode,
   sdr_calman_reset => &json_true(),
+  factory_clear => $clear,
   bt709_matrix_identity => &json_true(),
   bt709_3d_lut_unity => &json_true(),
   dpg_1d_unity => &json_true(),
