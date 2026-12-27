@@ -5,13 +5,26 @@ use JSON::PP ();
 use Time::HiRes qw(time);
 use PGLGCapabilities qw(lg_setting_values_agree lg_best_settings_plan);
 
+# One name per picture mode, whichever of its names was used. The TV reports
+# Dolby Vision Filmmaker as dolbyHdrCinema. The Dolby prefix stays, so an SDR
+# Filmmaker name never matches a Dolby Vision mode.
+sub mode_token {
+ my $mode=lc($_[0]//'');
+ $mode=~s/[\s_-]+//g;
+ $mode=~s/^dolbyvision/dolbyhdr/;
+ $mode='dolbyhdrcinema' if $mode=~/^dolbyhdr(?:filmmaker(?:mode)?|cinemadark)$/;
+ $mode='dolbyhdrcinemabright' if $mode eq 'dolbyhdrcinemahome';
+ $mode='normal' if $mode eq 'standard';
+ return $mode;
+}
+
 # Only queue-requested processing controls, never luminance, gamut or a mode
 # substitution. Called between calibration transitions and meter readings.
 sub agrees {
  my ($a,$b,$key)=@_;
  return 0 if !defined($a) || !defined($b) || ref($a) || ref($b);
  if($key eq 'pictureMode') {
-  ($a,$b)=map {my $v=lc($_);$v=~s/[\s_-]+//g;$v} ($a,$b);
+  ($a,$b)=map {mode_token($_)} ($a,$b);
  }
  return abs($a-$b)<=0.1 if "$a"=~/^-?\d+(?:\.\d+)?$/ && "$b"=~/^-?\d+(?:\.\d+)?$/;
  return lc("$a") eq lc("$b");
