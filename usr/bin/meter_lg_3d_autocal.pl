@@ -5946,25 +5946,37 @@ sub run_dv_shadow_fix {
  my $dpg=$config->{"full_workflow_dpg_data"};
  my $peak=($config->{"full_workflow_peak_luminance"}||0)+0;
  my $touched=0;
+ my $retry_wait=defined($config->{"dv_shadow_retry_wait_seconds"}) ? $config->{"dv_shadow_retry_wait_seconds"}+0 : 3;
  my $bind=sub {
   my ($curve,%extra)=@_;
   return (undef,0,"invalid dpg") if(ref($curve) ne "ARRAY" || scalar(@{$curve}) != 3072);
-  # The TV refuses calibration mode from an idle screen, and a refused start
-  # still takes the curve and then ignores it. A mid grey keeps Dolby Vision up.
-  api_json("POST","/api/pattern",{ name=>"gray50",signal_mode=>"dv",max_luma=>$config->{"max_luma"}||1000,allow_after_stop=>json_true() },10);
-  select(undef,undef,undef,1.5);
-  $touched=1;
-  my $resp=api_json("POST","/api/lg/1d-dpg/upload",{
-   picture_mode=>$config->{"picture_mode"}||"",ddc_layout=>"hdr20",signal_mode=>"dv",dpg_data=>$curve,
-   keep_calibration_mode=>json_false(),calibration_mode_active=>json_false(),helper_timeout=>90,%extra,
-  },120);
+  my $resp;
+  foreach my $attempt (1,2) {
+   # The TV refuses calibration mode from an idle screen, and a refused start
+   # still takes the curve and then ignores it. A mid grey keeps Dolby Vision up.
+   api_json("POST","/api/pattern",{ name=>"gray50",signal_mode=>"dv",max_luma=>$config->{"max_luma"}||1000,allow_after_stop=>json_true() },10);
+   select(undef,undef,undef,1.5);
+   $touched=1;
+   $resp=api_json("POST","/api/lg/1d-dpg/upload",{
+    picture_mode=>$config->{"picture_mode"}||"",ddc_layout=>"hdr20",signal_mode=>"dv",dpg_data=>$curve,
+    keep_calibration_mode=>json_false(),calibration_mode_active=>json_false(),helper_timeout=>90,%extra,
+   },120);
+   # The TV can miss the reply that ends calibration mode. The whole write,
+   # with its own start and end, is sent once more.
+   last if($attempt == 2 || cancelled() || ref($resp) ne "HASH" || ($resp->{"error_code"}||"") ne "lg-calibration-end-unconfirmed");
+   log_line("$label: the TV did not confirm the end of calibration mode; sending the curve once more");
+   select(undef,undef,undef,$retry_wait);
+  }
   preserve_unconfirmed_lg_calibration_session($state,$resp,"Dolby Vision tone curve write");
   return ($resp,0,"no response") if(ref($resp) ne "HASH");
   my $msg=(ref($resp->{"message"}) eq "ARRAY") ? join(" ",@{$resp->{"message"}}) : ($resp->{"message"}||"");
   my $started=!$resp->{"cal_start_tolerated"} && ref($resp->{"cal_start_response"}) eq "HASH" && ($resp->{"cal_start_response"}{"type"}||"") eq "response";
   my $ended=ref($resp->{"cal_end_response"}) eq "HASH" && ($resp->{"cal_end_response"}{"type"}||"") eq "response";
   $msg="the TV refused calibration mode" if(($resp->{"status"}||"") eq "ok" && !$started);
-  return ($resp,(($resp->{"status"}||"") eq "ok" && $started && $ended) ? 1 : 0,$msg);
+  my $bound=(($resp->{"status"}||"") eq "ok" && $started && $ended) ? 1 : 0;
+  # A later write that ended its session settles an earlier unconfirmed end.
+  delete @{$state}{qw(calibration_mode calibration_mode_end_unconfirmed calibration_end_retry_forbidden calibration_error_code calibration_recovery_required calibration_recovery_message)} if($bound);
+  return ($resp,$bound,$msg);
  };
  my $done=sub {
   $state->{"completed_at"}=int(time()*1000);
