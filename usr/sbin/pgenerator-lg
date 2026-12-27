@@ -5205,28 +5205,6 @@ sub lg_dv_calman_reset_workflow (@) {
  });
 }
 
-# SDR reference reset workflow. Mirrors the reference SDR workflow captured
-# in the reference workflow capture relay-20260626-212816-nosni.jsonl (Session 1 +
-# the outside-cal-mode identity uploads):
-#
-#   Session 1 (short, inside CAL_START):
-#     CAL_START (data_type=float, dataCount=9, all-zeros 3x3 matrix, picMode)
-#     1D_2_2_EN = 0
-#     1D_0_45_EN = 0
-#     CAL_END    (same 9-float all-zeros payload as CAL_START)
-#   Outside cal mode (no active CAL_START, picMode still set per command):
-#     BT709_3D_LUT_DATA      (unity 33^3 x 3 = 107811 values)
-#     1D_DPG_DATA            (unity 3 x 1024 = 3072 values)
-#     BT709_3BY3_GAMUT_DATA  (identity 3x3 matrix, data_type=float)
-#
-# This differs from lg_hdr_calman_reset_workflow in two ways: (1) it targets
-# an SDR picture mode and uses the BT.709 identity matrix / 3D LUT rather
-# than the BT.2020 ones; (2) the identity 3D LUT + 1D DPG + 3x3 matrix are
-# uploaded OUTSIDE the CAL_START/CAL_END bracket, exactly as the reference
-# does. The previous SDR reset only zeroed the DDC white-balance arrays and
-# let the greyscale stage upload its own identity DPG inside a held CAL_START;
-# that did not clear a prior HDR cycle's BT2020 3x3 matrix / 3D LUT, so the
-# SDR DPG deltas were applied through the BT.2020 chain and the autocal spun.
 # Return the calibration slots of a picture mode to the TV's own factory data.
 # Write option 1 saves the data that is sent, so a flat LUT stays in the slot
 # and the TV keeps using it. Option 2 with no data removes what is stored,
@@ -5311,6 +5289,10 @@ sub lg_factory_calibration_reset_workflow (@) {
  return &json_ok({ %info, factory_calibration_reset => &json_true(), message => "Calibration data removed. The picture mode is back on the TV's factory colour data." });
 }
 
+# SDR calibration reset, in one calibration session: delete what is stored, turn
+# the gamma stages off, set the menu levels, then write a flat BT.709 3D LUT,
+# a flat 1D LUT and an identity matrix. Deleting the BT.2020 slots matters too:
+# left over from an HDR run they would sit in the path of the SDR greyscale.
 sub lg_sdr_calman_reset_workflow (@) {
  my ($ip,$client_key,$connect_timeout,$picture_mode,$tv_input)=@_;
  return &json_error("Connect / Pair the LG TV before resetting SDR calibration data",{ ip => $ip }) if($client_key eq "");
@@ -5342,7 +5324,6 @@ sub lg_sdr_calman_reset_workflow (@) {
  # in lg_1d_dpg_upload_workflow.
  my $cal_payload=&lg_force_pic_mode_payload({ values => [0,0,0,0,0,0,0,0,0], data_type => "float" });
 
- # --- Session 1: short CAL_START with the gamma-LUT disables, then CAL_END ---
  my $start=&lg_calibration_request($session,"sdr_calman_reset_cal_start","CAL_START",$cal_payload,1,$cal_mode,$connect_timeout + 4);
  my ($start_failed,$start_message)=&response_is_app_failure($start);
  push(@steps,{ command => "CAL_START", response => $start, failed => &json_bool($start_failed), message => $start_message||"" });
@@ -5383,15 +5364,10 @@ foreach my $item (
    my ($failed,$message)=&response_is_app_failure_or_missing($response);
    push(@steps,{ command => $command, value => $value, response => $response, failed => &json_bool($failed), message => $message||"" });
   }
- my $end=&lg_calibration_request($session,"sdr_calman_reset_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
- my ($end_failed,$end_message)=&response_is_app_failure_or_unacknowledged($end);
- push(@steps,{ command => "CAL_END", response => $end, failed => &json_bool($end_failed), message => $end_message||"" });
-
- # --- Outside cal mode: identity 3D LUT + identity 1D DPG + BT.709 3x3 matrix.
- # The reference sends these with picMode set per command but NO active
- # CAL_START session. force_pic_mode keeps picMode on the payload so webOS
- # targets the right picture mode; the (now empty) cal bracket means the
- # writes are applied directly without re-entering calibration mode.
+ # The flat 3D LUT, 1D LUT and matrix go in before CAL_END. A 2022 C2 answers
+ # yes to the same writes after CAL_END and stores none of them, which left
+ # the earlier calibration in place. The matrix is applied, not stored
+ # (option 0): the LUTs carry the calibration.
  my $unity3d=&lg_unity_3d_lut($lut_grid);
  my $lut3d_response=&lg_calibration_request($session,"sdr_calman_reset_bt709_3d_lut","BT709_3D_LUT_DATA",&lg_force_pic_mode_payload(&lg_typed_uint16_payload($unity3d)),1,$cal_mode,$connect_timeout + 18);
  my ($lut3d_failed,$lut3d_message)=&response_is_app_failure_or_missing($lut3d_response);
@@ -5403,10 +5379,13 @@ foreach my $item (
  push(@steps,{ command => "1D_DPG_DATA", response => $lut1d_response, failed => &json_bool($lut1d_failed), message => $lut1d_message||"" });
 
  my $matrix=&lg_force_pic_mode_payload(&lg_bt709_identity_3x3_payload());
- my $matrix_response=&lg_calibration_request($session,"sdr_calman_reset_bt709_3by3","BT709_3BY3_GAMUT_DATA",$matrix,1,$cal_mode,$connect_timeout + 6);
+ my $matrix_response=&lg_calibration_request($session,"sdr_calman_reset_bt709_3by3","BT709_3BY3_GAMUT_DATA",$matrix,0,$cal_mode,$connect_timeout + 6);
  my ($matrix_failed,$matrix_message)=&response_is_app_failure_or_missing($matrix_response);
  push(@steps,{ command => "BT709_3BY3_GAMUT_DATA", response => $matrix_response, failed => &json_bool($matrix_failed), message => $matrix_message||"" });
 
+ my $end=&lg_calibration_request($session,"sdr_calman_reset_cal_end","CAL_END",$cal_payload,1,$cal_mode,$connect_timeout + 4);
+ my ($end_failed,$end_message)=&response_is_app_failure_or_unacknowledged($end);
+ push(@steps,{ command => "CAL_END", response => $end, failed => &json_bool($end_failed), message => $end_message||"" });
  &lg_log_stored_luts($session,"sdr_reset","after",$cal_mode);
  &websocket_close($session);
 
