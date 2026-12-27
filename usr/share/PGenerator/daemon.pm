@@ -337,8 +337,18 @@ sub calman_apply_init_mode (@) {
  }
  return if($init_mode_idx eq "" || $init_mode_idx !~/^\d+$/);
  if(($pgenerator_conf{"mode_idx"} || "") ne $init_mode_idx) {
-  &log("Calman: INIT applying remembered mode_idx=$init_mode_idx");
-  &pgenerator_cmd("SET_MODE:$init_mode_idx");
+  # Only store the mode. A restart here would bring the display up in the
+  # signal left over from the web page (HDR10, say) and a second one would
+  # follow a moment later, when the client says SDR or HDR. The pending mode
+  # goes out with the first signal, format or pattern command.
+  if($is_kms) {
+   &log("Calman: INIT remembered mode_idx=$init_mode_idx waits for the client's first signal or pattern command");
+   &pg_store_mode_idx($init_mode_idx);
+   $calman_settings_dirty=1;
+  } else {
+   &log("Calman: INIT applying remembered mode_idx=$init_mode_idx");
+   &pgenerator_cmd("SET_MODE:$init_mode_idx");
+  }
  }
 }
 #
@@ -1644,6 +1654,7 @@ sub pattern_daemon {
           %calman_applied_mode_keys=%$now;
          } else {
           &log("Calman: applying pending settings (restarting pattern generator)");
+          &pg_forget_mode_info();
           &pattern_generator_stop();
           &pattern_generator_start();
           # The first start attempt may lose the documented
