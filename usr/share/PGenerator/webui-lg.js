@@ -2250,6 +2250,7 @@ async function lgResetPictureMode(){
  if(!confirm('Reset '+label+' picture settings?\n\nThis restores core picture defaults (brightness, contrast, backlight, etc.) for the mode. Greyscale DDC calibration is NOT wiped (use Auto Cal preflight for that).')) return;
  lgSetPictureResetButtonsDisabled(true);
  const commandHandle=lgBeginCommand('Resetting LG picture mode');
+ let resetDone=false;
  try{
   // Display Card intent: TV-menu style picture reset, no DDC wipe
   // (require_white_balance_reset:false). C9 and other ddc_cal_identity
@@ -2262,6 +2263,7 @@ async function lgResetPictureMode(){
    _timeoutMs:120000
   });
   if(r&&r.status==='ok'){
+   resetDone=true;
    const basicOk=!!(r.basic_picture_reset_ok||r.clean_picture_mode_reset);
    const bestEffort=String(r.picture_reset_best_effort||'')==='not_permitted';
    let msg=r.message||'LG picture mode reset complete';
@@ -2302,6 +2304,7 @@ async function lgResetPictureMode(){
   await loadLgStatus(true);
   lgDisplayControlRender();
  }
+ if(resetDone&&signal==='sdr'&&confirm('Picture settings are reset. Remove the calibration stored in '+label+' too?\n\nThe TV keeps its 1D and 3D LUTs through a picture reset and uses them again when calibration mode opens. Removing them cannot be undone.')) await lgRemoveStoredCalibration(mode,label);
 }
 
 // The TV's own picture reset keeps stored LUTs and only stops using them. This
@@ -2313,6 +2316,10 @@ async function lgRemoveCalibration(){
  if(!mode){toast('Select the LG picture mode first.',true);return;}
  const label=lgPictureModeLabel(mode);
  if(!confirm('Remove the calibration stored in '+label+'?\n\nThis deletes the 1D and 3D LUTs in this SDR picture mode and returns it to the TV\'s factory colour data. Brightness, contrast and other menu settings stay as they are. It cannot be undone; run Auto Cal again to calibrate this mode.')) return;
+ await lgRemoveStoredCalibration(mode,label);
+}
+
+async function lgRemoveStoredCalibration(mode,label){
  const button=document.getElementById('lgRemoveCalibrationBtn');
  if(button) button.disabled=true;
  const commandHandle=lgBeginCommand('Removing LG calibration');
