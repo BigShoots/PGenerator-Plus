@@ -24,6 +24,7 @@ use PGCalibrationLog ();
 use PGAutomationETA ();
 use PGAutomationLaunch ();
 use PGAutomationPlan ();
+use PGAutomationProcessing ();
 use PGMath ();
 use PGSignalCode ();
 use PGDvCalPatchRange ();
@@ -1833,19 +1834,7 @@ sub _observed_settings {
 sub _mode_agrees {
     my ($expected, $observed) = @_;
     return 0 if !defined($expected) || $expected eq '' || !defined($observed) || $observed eq '';
-    my $e = lc("$expected");
-    my $o = lc("$observed");
-    $e =~ s/[\s_-]+//g;
-    $o =~ s/[\s_-]+//g;
-    # Match the helper's TV wire aliases in both directions. Keep the Dolby
-    # prefix so an SDR Filmmaker token can never verify a Dolby Vision mode.
-    foreach my $mode ($e, $o) {
-        $mode =~ s/^dolbyvision/dolbyhdr/;
-        $mode = 'dolbyhdrcinema' if $mode =~ /^dolbyhdr(?:filmmaker(?:mode)?|cinemadark)$/;
-        $mode = 'dolbyhdrcinemabright' if $mode eq 'dolbyhdrcinemahome';
-        $mode = 'normal' if $mode eq 'standard';
-    }
-    return $e eq $o ? 1 : 0;
+    return PGAutomationProcessing::mode_token($expected) eq PGAutomationProcessing::mode_token($observed) ? 1 : 0;
 }
 
 sub _signal_mode_compatible {
@@ -1864,6 +1853,13 @@ sub _tv_gamma_value {
     return $value if !defined($value) || ref($value);
     my %aliases = ('1.9'=>'low', '2.2'=>'medium', '2.4'=>'high1', bt1886=>'high2', 'bt.1886'=>'high2');
     return $aliases{lc($value)} || $value;
+}
+
+# The names a TV reports for its Gamma menu. A 2026 set shows its own default as
+# "mediumHavingLevel", also after a 1D LUT upload.
+sub _known_tv_gamma {
+    my ($value) = @_;
+    return (_tv_gamma_value($value) || '') =~ /^(?:low|medium|high1|high2)(?:HavingLevel)?$/ ? 1 : 0;
 }
 
 sub _value_agrees {
@@ -1975,7 +1971,7 @@ sub _calibration_manages_setting {
     if ($key eq 'gamma') {
         return 0 if _signal($item) ne 'sdr' || !_stages($item)->{calibration}
             || ($point || '') !~ /^(?:(?:resume-)?c(?:6|7|8|9|10)(?:-(?:confirm|repair|stable|recovery))?|resume-(?:setup|profile-baseline)(?:-pre)?)$/;
-        return 0 if (_tv_gamma_value($item->{settings}{$key}) || '') !~ /^(?:low|medium|high1|high2)$/;
+        return 0 if !_known_tv_gamma($item->{settings}{$key});
         # Uploaded 1D LUT data bypasses LG's menu gamma. Only this job's
         # completed, verified upload owns it; a later reset invalidates that.
         # (Third-party LG calibration clients document that LUT uploads grey out the menu control.)
@@ -2082,7 +2078,7 @@ sub _read_and_verify_settings {
         my $managed = $expected_transition || ($mode_verified && $has && !$meta->{error} && !$can_be_unverifiable
             && _calibration_manages_setting($item, $key, $point)
             && defined($observed{$key}) && ($key eq 'gamma'
-                ? _tv_gamma_value($observed{$key}) =~ /^(?:low|medium|high1|high2)$/
+                ? _known_tv_gamma($observed{$key})
                 : $observed{$key} =~ /^(?:auto|native|wide|extended)$/i));
         my $warning = !$managed && $mode_verified && !$meta->{error} && !$can_be_unverifiable
             && _lg_gamut_readback_warning($key, $expected{$key}, $observed{$key});
@@ -4785,9 +4781,14 @@ sub _prepare_job_context {
     die($::LAST_ERROR||'Unable to activate job signal') if !_apply_signal($item);
     my $frozen=_freeze_job_lg_context($item);
     die($::LAST_ERROR||'Unable to select job picture mode') if !_select_item_picture_mode($number,$item,'job-start',$frozen);
+    # A resumed job carries what its finished stages measured (setup white and
+    # the target luminance from it), so like the queue claim it is matched on
+    # the TV it was planned for. An operator edit changes the queue revision.
+    my $started=ref($item->{checkpoints}) eq 'ARRAY' && @{$item->{checkpoints}};
     die 'Queue preflight is stale: the resolved job settings or device identity changed; no calibration was started'
         if ref($item->{preflight_contract}) eq 'HASH'
-            && !PGAutomationPlan::job_start_matches(PGAutomationPlan::intent_hash($item),$item,$item->{preflight_contract});
+            && !($started ? PGAutomationPlan::identity_matches($item,$item->{preflight_contract})
+                : PGAutomationPlan::job_start_matches(PGAutomationPlan::intent_hash($item),$item,$item->{preflight_contract}));
     # A limited contract was frozen before the job's mode existed. Once job start
     # has verified the plan, pin it so a claim after Pause or Resume matches
     # without a whole-queue re-check.
