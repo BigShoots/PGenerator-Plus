@@ -7656,12 +7656,12 @@ async function meterAutoCalMeasureHdrPeakLuminance(pictureMode,signalMode){
 // the choice in localStorage + the full-autocal report. Returns a structured
 // result so the caller can chain the rest of the completion flow.
 // Opening calibration mode makes the TV set its own Color Gamut to Wide, and it
-// stays there. The workers put it back to Auto; this is for a tone map that the
+// stays there. The workers put back what the user had; this is for a tone map that the
 // page uploads after them.
-async function meterLgRestoreAutoGamut(pictureMode){
+async function meterLgRestoreGamut(pictureMode){
  try{
   await fetchJSON('/api/lg/picture-settings/set',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({settings:{colorGamut:'auto'},readback_keys:['colorGamut','pictureMode'],picture_mode:pictureMode||'',signal_mode:'hdr10',category:'picture',keep_calibration_mode:false,calibration_mode_active:false}),
+   body:JSON.stringify({settings:{colorGamut:'before_calibration'},readback_keys:['colorGamut','pictureMode'],picture_mode:pictureMode||'',signal_mode:'hdr10',category:'picture',keep_calibration_mode:false,calibration_mode_active:false}),
    _quiet:true,_timeoutMs:60000});
  }catch(e){}
 }
@@ -7728,7 +7728,7 @@ async function meterAutoCalPromptHdrToneMapUpload(status,source,options){
     body:JSON.stringify({picture_mode:pictureMode,peak_luminance:measuredPeak,helper_timeout:90}),
     _timeoutMs:100000
    });
-   await meterLgRestoreAutoGamut(pictureMode);
+   await meterLgRestoreGamut(pictureMode);
    if(response&&response.status==='ok'){
     toast('HDR tone map uploaded (peak='+Number(measuredPeak).toFixed(1)+' nits)');
     choiceRecord={user_choice:'uploaded',peak_luminance:measuredPeak,in_loop_peak:inLoopPeak,source:source||'wizard',response};
@@ -7802,7 +7802,7 @@ async function meterFullAutoCalUploadHdrToneMap(status,source){
   }),
   _timeoutMs:100000
  });
- await meterLgRestoreAutoGamut(meterLgPictureModeValue());
+ await meterLgRestoreGamut(meterLgPictureModeValue());
  if(!response||response.status!=='ok') throw new Error((response&&response.message)||'HDR tone-map upload failed');
  meterFullAutoCalReportData=meterFullAutoCalReportData||meterFullAutoCalDefaultReportData();
  meterFullAutoCalReportData.stages=meterFullAutoCalReportData.stages||{};

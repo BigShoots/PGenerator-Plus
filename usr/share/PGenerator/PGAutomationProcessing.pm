@@ -220,25 +220,39 @@ sub enforce {
 
 # Opening calibration mode makes the TV set its own Color Gamut to Wide, and
 # closing it leaves it there. The calibration data decides the colours either
-# way, so a finished run puts the menu back to Auto. Call it after the last
-# calibration session of the run has closed. Never fails the run: returns a
-# sentence for the user when the TV reports another value, otherwise ''.
-sub restore_auto_gamut {
+# way, so a finished run puts back what the user had. The TV helper notes that
+# before the first calibration start (lg_note_gamut_before_calibration). Call
+# this after the last calibration session of the run has closed. Never fails the
+# run: returns a sentence for the user when the TV reports another value,
+# otherwise ''.
+sub restore_gamut {
  my ($config,$state,$api,$log)=@_;
  # The control does not exist in Dolby Vision.
  return '' if ref($config) ne 'HASH' || lc($config->{signal_mode}||'') eq 'dv';
  my $r=eval { $api->('POST','/api/lg/picture-settings/set',{
-  settings=>{colorGamut=>'auto'},readback_keys=>['colorGamut','pictureMode'],
+  settings=>{colorGamut=>'before_calibration'},readback_keys=>['colorGamut','pictureMode'],
   picture_mode=>$config->{picture_mode}||'',signal_mode=>$config->{signal_mode}||'sdr',category=>'picture',
   tv_input=>$config->{tv_input}||'',
   keep_calibration_mode=>JSON::PP::false,calibration_mode_active=>JSON::PP::false,
  },60) };
  $r={message=>$@||'no response'} if ref($r) ne 'HASH';
+ # A stopped run does not wait for answers, but the TV still gets the command.
+ if(($r->{message}||'') eq 'cancelled') {
+  $log->('TV Color Gamut: sent back to what it was before the calibration; the run was stopped, so the answer was not read');
+  return '';
+ }
+ if($r->{gamut_unchanged}) {
+  $state->{color_gamut_restored}=JSON::PP::true if ref($state) eq 'HASH';
+  $log->('TV Color Gamut: nothing to put back');
+  return '';
+ }
+ my $want=ref($r->{applied}) eq 'HASH' ? $r->{applied}{colorGamut} : undef;
  my $seen=ref($r->{picture_settings}) eq 'HASH' ? $r->{picture_settings}{colorGamut} : undef;
- $seen=undef if ref($seen);
- my $ok=($r->{status}||'') eq 'ok' && (!defined($seen) || agrees('auto',$seen,'colorGamut'));
+ ($want,$seen)=map { ref($_) ? undef : $_ } ($want,$seen);
+ my $ok=($r->{status}||'') eq 'ok' && (!defined($seen) || !defined($want) || agrees($want,$seen,'colorGamut'));
  $state->{color_gamut_restored}=$ok ? JSON::PP::true : JSON::PP::false if ref($state) eq 'HASH';
- $log->('TV Color Gamut '.($ok ? 'set back to Auto' : 'NOT set back to Auto: '.($r->{message}||'the TV reports '.($seen//'no value'))));
- return $ok || !defined($seen) ? '' : "The TV's Color Gamut is still \u$seen; set it to Auto in the TV menu.";
+ my $name=ucfirst($want//'what it was before the calibration');
+ $log->('TV Color Gamut '.($ok ? 'set back to '.$name : 'NOT set back to '.$name.': '.($r->{message}||'the TV reports '.($seen//'no value'))));
+ return $ok || !defined($seen) || !defined($want) ? '' : "The TV's Color Gamut is still \u$seen; set it to \u$want in the TV menu.";
 }
 1;

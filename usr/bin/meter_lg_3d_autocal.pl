@@ -8147,7 +8147,7 @@ eval {
  }
  # Every calibration session of the run has closed by now.
  my $gamut_note=($upload_requested && !$config->{"fixture_mode"})
-  ? PGAutomationProcessing::restore_auto_gamut($config,$state,\&api_json,\&log_line) : "";
+  ? PGAutomationProcessing::restore_gamut($config,$state,\&api_json,\&log_line) : "";
 
  # Surface any null meter reads that had to be discarded during the run. They
  # were re-measured, so the LUT is sound, but a meter that dropped out once is
@@ -8241,7 +8241,7 @@ eval {
   },45);
   $state->{"calibration_mode_cleanup"}=$cleanup;
   log_line("terminal CAL_END cleanup: ".((ref($cleanup) eq "HASH") ? ($cleanup->{"message"}||$cleanup->{"status"}||"done") : "invalid response"));
-  PGAutomationProcessing::restore_auto_gamut($config,$state,\&api_json,\&log_line);
+  PGAutomationProcessing::restore_gamut($config,$state,\&api_json,\&log_line);
  } elsif($upload_requested && !$config->{"fixture_mode"}) {
   $state->{"calibration_mode_cleanup_skipped"}=json_true();
   $state->{"calibration_mode"}=json_true();
