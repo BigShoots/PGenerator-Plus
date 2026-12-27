@@ -1344,19 +1344,7 @@ sub pgenerator_cmd (@) {
     my $set_twin=&pg_mode_userdef_twins(scalar(`timeout 3 $modetest 2>/dev/null`))->{$set_idx};
     $set_idx=$set_twin if(defined $set_twin);
    }
-   $set_idx=&pg_requested_mode_idx($set_idx);
-   if($set_idx ne "") {
-    &sudo("SET_PGENERATOR_CONF","mode_idx",$set_idx);
-    $pgenerator_conf{"mode_idx"}=$set_idx;
-    &pg_remember_mode_res($set_idx);
-   }
-   unlink("$info_dir/GET_MODES_AVAILABLE.info");
-   unlink("$info_dir/GET_MODE.info");
-   unlink("$info_dir/GET_HDMI_INFO.info");
-   unlink("$info_dir/GET_REFRESH.info");
-   unlink("$info_dir/GET_OUTPUT_RANGE.info");
-   unlink("$info_dir/GET_RESOLUTION.info");
-   &invalidate_hdmi_info_cache();
+   &pg_store_mode_idx($set_idx);
   }
   # End for RPI p4
   &pattern_generator_stop();
@@ -1869,6 +1857,26 @@ sub sync(@) {
 #         Get Hdmi Info function              #
 ###############################################
 my $_hdmi_info_cache_time = 0;
+# Save the output mode without touching the output. The next renderer start
+# uses it. SET_MODE restarts straight away; a connecting client's mode waits
+# for the signal the client is about to ask for.
+sub pg_store_mode_idx (@) {
+ my $idx=&pg_requested_mode_idx(shift);
+ if($idx ne "") {
+  &sudo("SET_PGENERATOR_CONF","mode_idx",$idx);
+  $pgenerator_conf{"mode_idx"}=$idx;
+  &pg_remember_mode_res($idx);
+ }
+ &pg_forget_mode_info();
+ return $idx;
+}
+
+# Drop everything cached about the current mode.
+sub pg_forget_mode_info () {
+ unlink("$info_dir/$_.info") foreach (qw(GET_MODES_AVAILABLE GET_MODE GET_HDMI_INFO GET_REFRESH GET_OUTPUT_RANGE GET_RESOLUTION));
+ &invalidate_hdmi_info_cache();
+}
+
 sub invalidate_hdmi_info_cache() {
  $_hdmi_info_cache_time=0;
  $hdmi_info="";
