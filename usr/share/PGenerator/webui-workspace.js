@@ -6290,13 +6290,13 @@ async function meterAutoCalSdrCalmanReset(pictureMode){
  throw new Error(lastMessage||'Unable to run the LG SDR calibration reset.');
 }
 
-// Auto Cal needs SDR contrast 85 and brightness 50. The resets above only send
+// Auto Cal needs SDR contrast 85 (80 on a projector) and brightness 50. The resets above only send
 // them over the calibration channel, and a 2026 C6 went on measuring at its own
 // default contrast of 95. There 105% and 109% clip to the same level, so the
 // 105% point is cut again and again without effect and takes 95-99% down with
 // it. Write both as picture settings too, as automation does, and check them.
 async function meterAutoCalApplySdrLevels(pictureMode){
- const want={contrast:85,brightness:50};
+ const want={contrast:meterDisplayTypeIsProjector()?80:85,brightness:50};
  const seenFrom=picture=>{
   const seen={};
   Object.keys(want).forEach(key=>{
@@ -6334,7 +6334,7 @@ async function meterAutoCalApplySdrLevels(pictureMode){
    +'. Auto Cal cannot calibrate near white like this. Set '+wrong.map(key=>key+' to '+want[key]).join(' and ')+' in the TV picture menu, then retry');
  }
  meterAutoCalResetNotice=(meterAutoCalResetNotice?meterAutoCalResetNotice+' ':'')
-  +'Contrast and brightness could not be read back from this TV. Check that contrast is 85 and brightness is 50.';
+  +'Contrast and brightness could not be read back from this TV. Check that contrast is '+want.contrast+' and brightness is 50.';
  return seen;
 }
 
@@ -11177,7 +11177,7 @@ function meterAutoCalDisplayTypeUpdateSummary(){
  let summary=oled
   ? 'OLED profile: patch size 10% Window, pattern insertion enabled ('+insertion.timeFrequency+' s frequency, '+insertion.timeDuration+' s duration, '+insertion.timeLevel+'% level).'
   : meterAutoCalPatchSizeFor(dst.value,oled)==='100'
-   ? 'Projector profile: full-field patches, pattern insertion disabled. Set Energy Saving to its brightest choice and leave the laser level alone during the run.'
+   ? 'Projector profile: full-field patches, pattern insertion disabled. Set Energy Saving to its brightest choice. The reset puts the light level at 0, so set the laser level after it and leave it alone during the run.'
    : 'LCD/QNED profile: patch size 10% APL (window on black), pattern insertion disabled.';
  if(meterSelectedMeasurementIsSpyderX()){
   let nativeMode='General';
@@ -11216,6 +11216,13 @@ function meterAutoCalDisplayTypeContinue(){
    // meterPatchSize has a 'change' auto-save listener; dispatching it makes
    // the new value persist immediately so a reload doesn't revert it.
    try{ ps.dispatchEvent(new Event('change')); }catch(e){}
+  }
+  // A projector settles more slowly after a patch change. A longer delay the
+  // user has set stays.
+  const delay=document.getElementById('meterDelay');
+  if(delay&&patchSize==='100'&&meterDelayMs()<1500){
+   delay.value='1.5';
+   try{ delay.dispatchEvent(new Event('change')); }catch(e){}
   }
   const ins=document.getElementById('meterPatchInsert');
   if(ins&&ins.checked!==oled){

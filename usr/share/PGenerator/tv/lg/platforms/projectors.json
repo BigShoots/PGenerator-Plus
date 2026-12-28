@@ -10,13 +10,22 @@
         "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true },
         "calibration": {
           "session": { "support_state": "inventory" },
-          "one_d_lut": { "support_state": "inventory" },
-          "three_d_lut": { "support_state": "inventory", "grid_size": 17, "size_assumed": true }
+          "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 },
+          "three_d_lut": { "support_state": "inventory", "grid_size": 17, "size_assumed": true, "bit_depth": 16, "value_maximum": 65535 }
         }
       },
       "evidence": [
         { "source_id": "lg-projector-platform-names", "strength": "firmware_inventory", "scope": "HE_PJT_W20Z is the internal platform of the HU810PW. The Z platforms are LG's projector line." },
-        { "source_id": "lg-projector-class-inference", "strength": "proposed", "scope": "A 17-point 3D LUT is inferred from LG's LCD platforms of the same years and has not been seen on a projector. It is compared with the LUT the projector returns, when it returns one, before anything is written." }
+        { "source_id": "lg-projector-class-inference", "strength": "proposed", "scope": "17-point 3D LUT of 16-bit values and a 1D LUT of 0 to 1023, from what calibration software sends these projectors. Not yet confirmed by a measurement on a projector, so the size is compared with the LUT the projector returns, when it returns one, before anything is written." }
+      ]
+    },
+    {
+      "profile_id": "lg/patterns/projector-2020-2021",
+      "priority": 26,
+      "match": { "device_classes": ["projector"], "year_min": 2020, "year_max": 2021 },
+      "data": { "runtime": { "own_pattern_sdr_range": "full" } },
+      "evidence": [
+        { "source_id": "lg-projector-class-inference", "strength": "proposed", "scope": "The 2020 and 2021 projectors read the codes of their own SDR patterns from 0. Projectors from 2022 read video levels, like the TVs." }
       ]
     },
     {

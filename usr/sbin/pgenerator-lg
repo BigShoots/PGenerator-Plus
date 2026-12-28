@@ -2193,7 +2193,7 @@ sub lg_picture_builtin_default_values (@) {
  $signal_mode=lc($signal_mode||"sdr");
  return {} if($signal_mode ne "" && $signal_mode ne "sdr");
  my $panel=80;
- my $contrast=85;
+ my $contrast=&lg_generation_is_projector($generation) ? 80 : 85;
  my $brightness=50;
  my $sharpness=10;
  my $color=50;
@@ -2402,6 +2402,7 @@ sub lg_picture_reset_workflow (@) {
  $panel_light_keys=[grep {$reset_allowed{$_}} @$panel_light_keys];
  my $reset_recipe=lg_recipe($signal_mode||"sdr");
  my %reference_levels=map {$_->{wire_key}=>$_->{value}} @{ref($reset_recipe) eq "HASH" ? ($reset_recipe->{settings}||[]) : []};
+ $reference_levels{contrast}=80 if(defined($reference_levels{contrast}) && ($signal_mode||"sdr") eq "sdr" && &lg_generation_is_projector($generation));
 	my @reset_attempts=();
 	my @reset_keys_succeeded=();
 	my %reset_key_succeeded=();
@@ -3525,6 +3526,68 @@ sub lg_gamut_note_clear (@) {
  &file_write_json($LG_GAMUT_FILE,$notes);
 }
 
+# The number range a TV takes its LUTs in. Every table in this program uses the
+# 33-point sets' range: 0 to 32767 for the 1D LUT, 0 to 4095 for the 3D LUT.
+# The 17-point sets take other ranges, so the values are converted here, on
+# their way to the TV and back, and nowhere else. The ranges come from the TV's
+# reviewed platform profile; without one the values go out unchanged.
+our %LG_LUT_RANGE_FOR=();
+sub lg_lut_ranges () {
+ my $g=$LG_SESSION_GENERATION;
+ return (32767,4095) if(ref($g) ne "HASH");
+ my $key=join("|",map {defined($g->{$_}) ? $g->{$_} : ""} qw(platform_model model_name webos_release));
+ $LG_LUT_RANGE_FOR{$key}||=do {
+  my $profile=&lg_generation_profile($g);
+  [int($profile->{"lut_1d_maximum"}||32767),int($profile->{"lut_3d_maximum"}||4095)];
+ };
+ return @{$LG_LUT_RANGE_FOR{$key}};
+}
+
+sub lg_lut_kind (@) {
+ my $command=shift||"";
+ return "1d" if($command eq "1D_DPG_DATA" || $command eq "GET_1D_DPG_DATA");
+ return "3d" if($command =~ /3D_(?:LUT|DPG)(?:_BT709)?_DATA$/);
+ return "";
+}
+
+# A 1D range below 32767 is stepped by whole numbers: 1023 is the 1024 entries
+# 0, 1, 2 where the larger range has 0, 32, 64.
+sub lg_lut_to_tv (@) {
+ my ($kind,$lut)=@_;
+ my ($max1d,$max3d)=&lg_lut_ranges();
+ return $lut if(ref($lut) ne "ARRAY" || !@{$lut});
+ if($kind eq "1d" && $max1d < 32767) {
+  my $step=32768/($max1d+1);
+  return [map { my $v=int($_/$step+0.5); $v > $max1d ? $max1d : $v } @{$lut}];
+ }
+ if($kind eq "3d" && $max3d != 4095) {
+  my $scale=($max3d+1)/4096;
+  return [map { my $v=$_ >= 4095 ? $max3d : int($_*$scale+0.5); $v > $max3d ? $max3d : $v } @{$lut}];
+ }
+ return $lut;
+}
+
+sub lg_lut_from_tv (@) {
+ my ($kind,$lut)=@_;
+ my ($max1d,$max3d)=&lg_lut_ranges();
+ return $lut if(ref($lut) ne "ARRAY" || !@{$lut});
+ if($kind eq "1d" && $max1d < 32767) {
+  my $step=32768/($max1d+1);
+  return [map { int($_*$step) } @{$lut}];
+ }
+ if($kind eq "3d" && $max3d != 4095) {
+  my $scale=($max3d+1)/4096;
+  return [map { my $v=$_ >= $max3d ? 4095 : int($_/$scale+0.5); $v > 4095 ? 4095 : $v } @{$lut}];
+ }
+ return $lut;
+}
+
+# What a table looks like after the TV has stored it, for comparing a readback.
+sub lg_lut_as_stored (@) {
+ my ($kind,$lut)=@_;
+ return &lg_lut_from_tv($kind,&lg_lut_to_tv($kind,$lut));
+}
+
 sub lg_calibration_request (@) {
  my ($session,$id,$command,$data,$data_opt,$picture_mode,$timeout)=@_;
  eval { &lg_note_gamut_before_calibration($session,$picture_mode); 1; } if($command eq "CAL_START");
@@ -3537,6 +3600,11 @@ sub lg_calibration_request (@) {
  # just CAL_START (hw-verified 2026-07-23: CAL_START, CAL_END, and the data
  # commands in between all repeat the same picMode/profileNo/programID).
  $payload->{"picMode"}=&lg_wire_pic_mode($picture_mode) if(defined($picture_mode) && $picture_mode ne "");
+ my $lut_kind=&lg_lut_kind($command);
+ if($lut_kind ne "") {
+  if(ref($data) eq "ARRAY") { $data=&lg_lut_to_tv($lut_kind,$data); }
+  elsif(ref($data) eq "HASH" && ref($data->{"values"}) eq "ARRAY") { $data={ %{$data}, values => &lg_lut_to_tv($lut_kind,$data->{"values"}) }; }
+ }
  if(ref($data) eq "ARRAY") {
   my $packed=pack("v*",@{$data});
   $payload->{"data"}=encode_base64($packed,"");
@@ -3587,6 +3655,15 @@ sub lg_calibration_get (@) {
  my ($session,$id,$command,$timeout)=@_;
  my $response=&lg_request($session,$id,"externalpq/getExternalPqData",{ command => $command },$timeout);
  &lg_note_calibration_permission_reply($session,$response,$command,$timeout);
+ my $lut_kind=&lg_lut_kind($command);
+ if($lut_kind ne "" && ref($response) eq "HASH" && ref($response->{"payload"}) eq "HASH" && ($response->{"payload"}{"data"}||"") ne "") {
+  my $raw=eval { decode_base64($response->{"payload"}{"data"}) };
+  if(defined($raw) && length($raw) && length($raw) % 2 == 0) {
+   my $stored=[unpack("v*",$raw)];
+   my $values=&lg_lut_from_tv($lut_kind,$stored);
+   $response->{"payload"}{"data"}=encode_base64(pack("v*",@{$values}),"") if($values != $stored);
+  }
+ }
  return $response;
 }
 
@@ -3666,6 +3743,7 @@ sub lg_get_current_1d_lut (@) {
 
 sub lg_lut_matches (@) {
  my ($actual,$expected)=@_;
+ $expected=&lg_lut_as_stored("1d",$expected);
  return 0 if(ref($actual) ne "ARRAY" || ref($expected) ne "ARRAY");
  return 0 if(@{$actual} != 3072 || @{$expected} != 3072);
  for(my $i=0;$i<3072;$i++) {
@@ -3698,6 +3776,7 @@ sub lg_lut_channel_matches_scaled_readback (@) {
 sub lg_lut_matches_tv_readback (@) {
  my ($actual,$expected)=@_;
  return 1 if(&lg_lut_matches($actual,$expected));
+ $expected=&lg_lut_as_stored("1d",$expected);
  return 0 if(ref($actual) ne "ARRAY" || ref($expected) ne "ARRAY");
  return 0 if(@{$actual} != 3072 || @{$expected} != 3072);
  for(my $channel=0;$channel<3;$channel++) {
@@ -4093,6 +4172,7 @@ sub lg_read_3d_lut_file (@) {
 
 sub lg_3d_lut_matches (@) {
  my ($actual,$expected)=@_;
+ $expected=&lg_lut_as_stored("3d",$expected);
  return 0 if(ref($actual) ne "ARRAY" || ref($expected) ne "ARRAY");
  return 0 if(@{$actual} != @{$expected});
  for(my $i=0;$i<@{$expected};$i++) {
@@ -4943,7 +5023,7 @@ sub lg_hdr_calman_reset_workflow (@) {
   ["1D_0_45_EN",0],
   ["BRIGHTNESS_UI_DATA",50],
   ["CONTRAST_UI_DATA",100],
-  ["BACKLIGHT_UI_DATA",100],
+  ["BACKLIGHT_UI_DATA",&lg_generation_is_projector($generation) ? 0 : 100],
   ["COLOR_UI_DATA",50],
  ) {
  my ($command,$value)=@{$item};
@@ -5342,6 +5422,7 @@ sub lg_sdr_calman_reset_workflow (@) {
  # TV menu's own picture reset keeps that data and calibration mode puts it
  # back into use. A refusal is recorded and does not stop the reset.
  my $clear=&lg_factory_clear_slots($session,$cal_mode,"sdr",$connect_timeout + 6);
+ my $projector=&lg_generation_is_projector($generation);
 foreach my $item (
 ["1D_2_2_EN",0],
     ["1D_0_45_EN",0],
@@ -5354,9 +5435,11 @@ foreach my $item (
     # the calibration dial-in rewrites BACKLIGHT_UI_DATA to the live
     # luminance setpoint. Single-rejection per item; does not abort
     # the rest of the reset.
+    # A projector takes contrast 80 and light level 0; its owner sets the
+    # laser level afterwards.
     ["BRIGHTNESS_UI_DATA",50],
-    ["CONTRAST_UI_DATA",85],
-    ["BACKLIGHT_UI_DATA",80],
+    ["CONTRAST_UI_DATA",$projector ? 80 : 85],
+    ["BACKLIGHT_UI_DATA",$projector ? 0 : 80],
     ["COLOR_UI_DATA",50],
    ) {
    my ($command,$value)=@{$item};
@@ -5364,6 +5447,11 @@ foreach my $item (
    my ($failed,$message)=&response_is_app_failure_or_missing($response);
    push(@steps,{ command => $command, value => $value, response => $response, failed => &json_bool($failed), message => $message||"" });
   }
+ # Dynamic Contrast would move the greys while they are measured. A set that
+ # does not take the setting this way keeps its own value.
+ my $dc_response=&lg_request($session,"sdr_reset_dynamic_contrast_off","settings/setSystemSettings",{ category => "picture", settings => { dynamicContrast => "off" } },$connect_timeout + 3);
+ my ($dc_failed,$dc_message)=&response_is_app_failure_or_missing($dc_response);
+ push(@steps,{ command => "dynamicContrast", value => "off", response => $dc_response, failed => &json_false(), refused => &json_bool($dc_failed), message => $dc_message||"" });
  # The flat 3D LUT, 1D LUT and matrix go in before CAL_END. A 2022 C2 answers
  # yes to the same writes after CAL_END and stores none of them, which left
  # the earlier calibration in place. The matrix is applied, not stored
@@ -6750,6 +6838,7 @@ sub lg_generation_profile (@) {
  # profile before exposing geometry to reset, generation or write paths.
  my $platform_profile_applied=$resolved->{"platform_profile_applied"} ? 1 : 0;
  $grid=0 if(!$platform_profile_applied);
+ my $one_d=(ref($calibration->{"one_d_lut"}) eq "HASH") ? $calibration->{"one_d_lut"} : {};
  return {
   generation_id         => $g->{"generation_id"} || "lg_unknown",
   reset_method          => $runtime->{"reset_method"} || "ddc_cal_identity",
@@ -6767,6 +6856,8 @@ sub lg_generation_profile (@) {
   dv_config_generation  => $dv->{"format_generation"},
   lut_grid              => $grid || undef,
   lut_bit_depth         => int($three_d->{"bit_depth"}||12),
+  lut_1d_maximum        => $platform_profile_applied ? int($one_d->{"value_maximum"}||32767) : 32767,
+  lut_3d_maximum        => $platform_profile_applied ? int($three_d->{"value_maximum"}||4095) : 4095,
   capability_profile_id => $resolved->{"capability_profile_id"} || "lg/effective/unknown/conservative",
   capability_profile_hash => $resolved->{"capability_profile_hash"} || "",
   capability_match_status => $resolved->{"match_status"} || "conservative",
