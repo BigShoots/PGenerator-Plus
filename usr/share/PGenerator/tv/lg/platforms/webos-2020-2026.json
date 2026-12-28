@@ -5,7 +5,7 @@
       "profile_id": "lg/platform/W20H",
       "priority": 30,
       "match": { "platform_tokens": ["W20H"] },
-      "data": { "identity": { "model_year": 2020, "platform_token": "W20H" }, "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2020, "platform_token": "W20H" }, "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true, "own_pattern_sdr_range": "full" }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W20H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -19,7 +19,7 @@
       "profile_id": "lg/platform/W21H",
       "priority": 30,
       "match": { "platform_tokens": ["W21H"] },
-      "data": { "identity": { "model_year": 2021, "platform_token": "W21H" }, "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2021, "platform_token": "W21H" }, "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true, "own_pattern_sdr_range": "full" }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 10, "value_maximum": 1023 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W21H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -33,7 +33,7 @@
       "profile_id": "lg/platform/W22H",
       "priority": 30,
       "match": { "platform_tokens": ["W22H"] },
-      "data": { "identity": { "model_year": 2022, "platform_token": "W22H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2022, "platform_token": "W22H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W22H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -47,7 +47,7 @@
       "profile_id": "lg/platform/W23H",
       "priority": 30,
       "match": { "platform_tokens": ["W23H"] },
-      "data": { "identity": { "model_year": 2023, "platform_token": "W23H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2023, "platform_token": "W23H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true, "own_pattern_sdr_range": "full" }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W23H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -61,7 +61,7 @@
       "profile_id": "lg/platform/W24H",
       "priority": 30,
       "match": { "platform_tokens": ["W24H"] },
-      "data": { "identity": { "model_year": 2024, "platform_token": "W24H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2024, "platform_token": "W24H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W24H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -82,7 +82,7 @@
       "profile_id": "lg/platform/W25H",
       "priority": 30,
       "match": { "platform_tokens": ["W25H"] },
-      "data": { "identity": { "model_year": 2025, "platform_token": "W25H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2025, "platform_token": "W25H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory", "value_maximum": 1023 }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W25H calibration geometry and Dolby Vision configuration generation." }]
     },
     {
@@ -103,7 +103,7 @@
       "profile_id": "lg/platform/W26H",
       "priority": 30,
       "match": { "platform_tokens": ["W26H"] },
-      "data": { "identity": { "model_year": 2026, "platform_token": "W26H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "data": { "identity": { "model_year": 2026, "platform_token": "W26H" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 17, "bit_depth": 16, "value_maximum": 65535 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W26H calibration geometry and Dolby Vision configuration generation." }]
     },
     {

@@ -183,11 +183,12 @@ const PG_AUTOMATION_REFERENCE_MODES=[
 function pgAutomationReferenceItems(ids,context){
  const selected=new Set(ids),meter=context||{};
  const panelKey=['backlight','oledLight','oledPixelBrightness'].includes(meter.panel_key)?meter.panel_key:'backlight';
+ const sdrContrast=typeof meterDisplayTypeIsProjector==='function'&&meterDisplayTypeIsProjector()?80:85;
  return PG_AUTOMATION_REFERENCE_MODES.filter(mode=>selected.has(mode.id)).map(mode=>{
   const sdr=mode.signal==='sdr',hdr=mode.signal==='hdr10',dv=mode.signal==='dv';
   const gamma=sdr?(mode.id==='sdr-cinema'?'2.2':'bt1886'):'st2084',gamut=sdr?'bt709':'p3d65';
   const brightness=mode.id==='sdr-filmmaker'?95:100,range=dv?'2':'1';
-  const settings={brightness:50,contrast:sdr?85:100,blackLevel:'auto',sharpness:0,color:50,tint:0,
+  const settings={brightness:50,contrast:sdr?sdrContrast:100,blackLevel:'auto',sharpness:0,color:50,tint:0,
    peakBrightness:sdr?'off':'high',dynamicContrast:'off',dynamicColor:'off',superResolution:'off',noiseReduction:'off',
    mpegNoiseReduction:'off',smoothGradation:'off',realCinema:'off',energySaving:'off',
    [panelKey]:brightness};
@@ -530,6 +531,8 @@ function pgAutomationDisplayHelp(){
 function pgAutomationDisplayTypeChanged(){
  const dtype=pgAutomationEl('DisplayType'),oled=/oled|wrgb/i.test(dtype.value+' '+(dtype.selectedOptions[0]?.textContent||'')),hdr=pgAutomationValue('Signal','sdr')!=='sdr';
  pgAutomationEl('PatchSize').value=dtype.value.startsWith('projector')?100:10;
+ // A projector settles more slowly after a patch change.
+ if(dtype.value.startsWith('projector')) pgAutomationEl('Delay').value=Math.max(pgAutomationNumber('Delay',1000,0,30000),1500);
  Object.assign(pgAutomation.editingRecipe,{
   patch_insert:oled,patch_insert_time_enabled:oled,patch_insert_time_frequency_ms:hdr?5000:45000,
   patch_insert_time_duration_ms:5000,patch_insert_time_level:25,patch_insert_patch_enabled:oled&&hdr,
