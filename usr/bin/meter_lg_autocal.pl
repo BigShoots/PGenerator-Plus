@@ -22853,7 +22853,7 @@ sub read_step_once {
 # A projector shows a notice in a corner for a few seconds when calibration
 # mode starts. Its patches fill the picture, so the notice lies on them: the
 # first patch stays up until the notice is gone, and is read after that.
-our $projector_notice_until=0;
+our $projector_notice_pending=0;
 our $projector_notice_seconds=15;
 
 sub note_projector_calibration_start {
@@ -22861,17 +22861,19 @@ sub note_projector_calibration_start {
  my $tv=(ref($config) eq "HASH" && ref($config->{"lg_generation"}) eq "HASH") ? $config->{"lg_generation"} : {};
  $tv=dv_cal_patch_range_tv_info($config) if(($tv->{"platform_model"}||$tv->{"model_name"}||"") eq "");
  return 0 if(ref($tv) ne "HASH" || PGLGCapabilities::lg_device_class($tv->{"platform_model"},$tv->{"model_name"}) ne "projector");
- $projector_notice_until=time()+$projector_notice_seconds;
+ $projector_notice_pending=1;
  return 1;
 }
 
-# The longer of the read delay and what is left of the notice, in ms.
+# The read delay of the first patch after that, in ms. The delay runs while the
+# patch is up.
 sub projector_notice_delay_ms {
  my ($delay_ms)=@_;
- my $left=int(($projector_notice_until-time())*1000);
- return $delay_ms if($left <= $delay_ms);
- log_line(sprintf("Projector: first reading waits %.1f s for the on-screen notice to clear",$left/1000));
- return $left;
+ return $delay_ms if(!$projector_notice_pending);
+ $projector_notice_pending=0;
+ log_line("Projector: the first patch stays up $projector_notice_seconds s before it is read, for the on-screen notice to clear");
+ my $wait=$projector_notice_seconds*1000;
+ return $wait > $delay_ms ? $wait : $delay_ms;
 }
 
 sub read_step_once_impl {
@@ -22896,7 +22898,7 @@ sub read_step_once_impl {
 		 # Relative probe reads measure change between two identical-protocol reads;
 		 # they do not need the full committing-read settle.
 		 $delay_ms=1800 if(ref($step) eq "HASH" && $step->{"autocal_quick_read"} && $delay_ms > 1800);
-		 $delay_ms=projector_notice_delay_ms($delay_ms) if($projector_notice_until);
+		 $delay_ms=projector_notice_delay_ms($delay_ms);
 	 my $request_id=read_request_id($step);
 	 my $payload={
 	  display_type => $config->{"display_type"}||"lcd",

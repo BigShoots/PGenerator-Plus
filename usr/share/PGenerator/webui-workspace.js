@@ -20898,7 +20898,9 @@ function drawCIEChartPass(readings,opts){
  ctx.fillStyle=pgThemeColor('--chart-label','#d8e2f2');ctx.font='9px sans-serif';ctx.textAlign='left';ctx.fillText(d65.label,toX(d65.x)+5,toY(d65.y)+3);
  // Gamut / legend at plot top-right (zoom inset draws below these lines).
  ctx.fillStyle=pgThemeColor('--chart-label','#d7e1f3');ctx.font='10px sans-serif';ctx.textAlign='right';
- ctx.fillText(targetGamutAvailable?meterCieGamutLabel(gamut):'Native observer measurements',pad.l+w-2,pad.t+10);
+ let gamutCoverage='';
+ try{ if(meterCieViewOpts.gamut&&targetGamutAvailable) gamutCoverage=meterGamutCoverageText(readings,gamutCoords); }catch(e){}
+ ctx.fillText(targetGamutAvailable?meterCieGamutLabel(gamut)+(gamutCoverage?' \u00B7 '+gamutCoverage:''):'Native observer measurements',pad.l+w-2,pad.t+10);
  if(!meterCieTargetsAvailable()){
   ctx.fillStyle=pgThemeColor('--chart-empty','#79869d');ctx.font='9px sans-serif';
   ctx.fillText('Reference targets need spectral data',pad.l+w-2,pad.t+22);
