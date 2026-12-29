@@ -15494,7 +15494,7 @@ sub lg_autocal_26_run_hdr20_dpg_greyscale {
 			},120);
 			$ok=(ref($resp) eq "HASH" && ($resp->{status}//"") eq "ok") ? 1 : 0;
 			$msg=(ref($resp) eq "HASH" && $resp->{message}) ? $resp->{message} : (defined $resp ? "unexpected response" : "endpoint unreachable");
-			if($ok) { $cal_active=1; last; }
+			if($ok) { note_projector_calibration_start($config) if(!$cal_active); $cal_active=1; last; }
 			log_line("HDR20 1D DPG greyscale: upload attempt ".$t."/".$tries." failed: ".$msg);
 			if(ref($state) eq "HASH") {
 				$state->{"message"}=hdr20_run_label($config)." 1D DPG upload attempt ".$t."/".$tries." failed; retrying: ".$msg;
@@ -17370,7 +17370,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
    },90);
    $ok=(ref($resp) eq "HASH" && ($resp->{status}//"") eq "ok") ? 1 : 0;
    $msg=(ref($resp) eq "HASH" && $resp->{message}) ? $resp->{message} : (defined $resp ? "unexpected response" : "endpoint unreachable");
-   if($ok) { $cal_active_inner=1; last; }
+   if($ok) { note_projector_calibration_start($config) if(!$cal_active_inner); $cal_active_inner=1; last; }
    log_line("SDR26 1D DPG greyscale: upload attempt ".$t."/".$tries." failed: ".$msg);
    if(ref($state) eq "HASH") {
     $state->{"message"}="SDR26 1D DPG upload attempt ".$t."/".$tries." failed; retrying: ".$msg;
@@ -18621,7 +18621,7 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
    },90);
    $ok=(ref($resp) eq "HASH" && ($resp->{status}//"") eq "ok") ? 1 : 0;
    $msg=(ref($resp) eq "HASH" && $resp->{message}) ? $resp->{message} : (defined $resp ? "unexpected response" : "endpoint unreachable");
-   if($ok) { $cal_active=1; last; }
+   if($ok) { note_projector_calibration_start($config) if(!$cal_active); $cal_active=1; last; }
    log_line("SDR26 1D DPG greyscale: upload attempt ".$t."/".$tries." failed: ".$msg);
    if(ref($state) eq "HASH") {
     $state->{"message"}="SDR26 1D DPG upload attempt ".$t."/".$tries." failed; retrying: ".$msg;
@@ -22850,6 +22850,30 @@ sub read_step_once {
   sub {read_step_once_impl(@args)});
 }
 
+# A projector shows a notice in a corner for a few seconds when calibration
+# mode starts. Its patches fill the picture, so the notice lies on them: the
+# first patch stays up until the notice is gone, and is read after that.
+our $projector_notice_until=0;
+our $projector_notice_seconds=15;
+
+sub note_projector_calibration_start {
+ my ($config)=@_;
+ my $tv=(ref($config) eq "HASH" && ref($config->{"lg_generation"}) eq "HASH") ? $config->{"lg_generation"} : {};
+ $tv=dv_cal_patch_range_tv_info($config) if(($tv->{"platform_model"}||$tv->{"model_name"}||"") eq "");
+ return 0 if(ref($tv) ne "HASH" || PGLGCapabilities::lg_device_class($tv->{"platform_model"},$tv->{"model_name"}) ne "projector");
+ $projector_notice_until=time()+$projector_notice_seconds;
+ return 1;
+}
+
+# The longer of the read delay and what is left of the notice, in ms.
+sub projector_notice_delay_ms {
+ my ($delay_ms)=@_;
+ my $left=int(($projector_notice_until-time())*1000);
+ return $delay_ms if($left <= $delay_ms);
+ log_line(sprintf("Projector: first reading waits %.1f s for the on-screen notice to clear",$left/1000));
+ return $left;
+}
+
 sub read_step_once_impl {
 		 my ($config,$step,$attempt,$opts)=@_;
 		 my $pattern_range=$config->{"pattern_signal_range"}||$config->{"signal_range"}||"";
@@ -22872,6 +22896,7 @@ sub read_step_once_impl {
 		 # Relative probe reads measure change between two identical-protocol reads;
 		 # they do not need the full committing-read settle.
 		 $delay_ms=1800 if(ref($step) eq "HASH" && $step->{"autocal_quick_read"} && $delay_ms > 1800);
+		 $delay_ms=projector_notice_delay_ms($delay_ms) if($projector_notice_until);
 	 my $request_id=read_request_id($step);
 	 my $payload={
 	  display_type => $config->{"display_type"}||"lcd",
