@@ -226,7 +226,8 @@ function pgAutomationReferenceItems(ids,context){
    quality:{enabled:false,dE_formula:'deitp',limits:sdr?{'greyscale-21':{avg:2,max:3},'colors-30':{avg:2,max:3},'saturations-24':{avg:2,max:3}}:{}},
    display_type:'oled_generic',ccss_override:meter.ccss_override||'',observer:'1931_2',
    delay_ms:1000,patch_size:10,settle_seconds:8,refresh_rate:meter.refresh_rate||'',
-   low_light:{enabled:true,mode:'a',trigger:1},
+   // An i1 Display Pro reads dark patches longer by itself; averaging on top makes them worse.
+   low_light:{enabled:false,mode:'off',trigger:0},
    // SDR inserts the 25% field every 45 s with nothing between patches; HDR
    // and DV insert it every 5 s plus a 10% field before each patch. Same
    // values as meterPatternInsertionDefaultsForMode on the measurement page.
