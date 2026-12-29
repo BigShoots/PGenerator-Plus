@@ -15922,14 +15922,13 @@ sub webui_pattern_diag_video_sequence_dir (@) {
 }
 
 # Bundled AVS HD 709 frame sets:
-#   diagseq_full/  full-span (field black=0). Used for RGB Full so the
-#                  background is true digital black, not studio ~1/16 grey.
-#   diagseq/       studio-level extract (footroom 2..15 + bars 17..25).
-#                  Used for RGB Limited and YCbCr Limited PLUGE.
+#   diagseq/       the video's own codes (black 16, white 235, with the bars
+#                  below black and above white). For RGB Limited and YCbCr.
+#   diagseq_full/  the same frames expanded to full range: 16 becomes 0, 235
+#                  becomes 255, and codes outside that clip. For RGB Full.
 #
-# Do not use studio frames on RGB Full: legal black is 0 there, so codes
-# near 16 read as raised/grey blacks. Do not use full-span frames on
-# Limited/YCbCr if you need real below-black PLUGE footroom.
+# Studio codes on RGB Full would show every bar on any display, because 235
+# to 254 are ordinary greys there and 2 to 15 are visible near-blacks.
 sub webui_pattern_diag_video_sequence_range_kind (@) {
  my $color_format=int(shift // 0);
  my $quant_range=int(shift // 2);
