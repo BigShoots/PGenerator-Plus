@@ -2382,7 +2382,11 @@ sub lg_picture_reset_contract_keys (@) {
 }
 
 sub lg_picture_reset_workflow (@) {
- my ($ip,$client_key,$connect_timeout,$tv_input,$fallback_picture_mode,$signal_mode,$require_white_balance_reset,$reset_ddc_state,$last_written_picture_mode)=@_;
+ my ($ip,$client_key,$connect_timeout,$tv_input,$fallback_picture_mode,$signal_mode,$require_white_balance_reset,$reset_ddc_state,$last_written_picture_mode,$skip_menu_reset)=@_;
+ # LG sets refuse resetSystemSettings over the network (seen on 2022, 2025 and
+ # 2026 sets). A caller that writes the settings itself passes this and only
+ # the picture mode check, the levels and the calibration baseline are done.
+ $skip_menu_reset=$skip_menu_reset ? 1 : 0;
  $last_written_picture_mode="" if(!defined($last_written_picture_mode));
  $tv_input="" if(!defined($tv_input));
  $fallback_picture_mode="" if(!defined($fallback_picture_mode));
@@ -2441,6 +2445,8 @@ sub lg_picture_reset_workflow (@) {
  my %reset_allowed=map {$_=>1} @$allowed_reset_keys;
  $keys=[grep {$reset_allowed{$_}} @{&lg_picture_reset_unique_keys(\@candidate_keys)}];
  $panel_light_keys=[grep {$reset_allowed{$_}} @$panel_light_keys];
+ my @reported_keys=(@$keys,@$panel_light_keys);
+ if($skip_menu_reset) { $keys=[]; $panel_light_keys=[]; }
  my $reset_recipe=lg_recipe($signal_mode||"sdr");
  my %reference_levels=map {$_->{wire_key}=>$_->{value}} @{ref($reset_recipe) eq "HASH" ? ($reset_recipe->{settings}||[]) : []};
  $reference_levels{contrast}=80 if(defined($reference_levels{contrast}) && ($signal_mode||"sdr") eq "sdr" && &lg_generation_is_projector($generation));
@@ -2521,7 +2527,7 @@ sub lg_picture_reset_workflow (@) {
 	  last;
 	 }
 	}
- my $white_balance_reset_keys=[grep {$reset_allowed{$_}} @{&lg_picture_reset_white_balance_keys()}];
+ my $white_balance_reset_keys=$skip_menu_reset ? [] : [grep {$reset_allowed{$_}} @{&lg_picture_reset_white_balance_keys()}];
  my @white_balance_reset_attempts=();
  my @white_balance_reset_keys_succeeded=();
  my %white_balance_reset_key_succeeded=();
@@ -2705,7 +2711,7 @@ foreach my $attempt (@panel_payloads) {
 	 my $delete_reset_keys=[];
 	 my $delete_reset_ok=0;
 	 my %delete_key_reset=();
-	 if(!$reset_key_succeeded{"brightness"} || !$reset_key_succeeded{"contrast"}) {
+	 if(!$skip_menu_reset && (!$reset_key_succeeded{"brightness"} || !$reset_key_succeeded{"contrast"})) {
 	  ($delete_reset_ok,$delete_reset_keys,$delete_reset_attempts)=&lg_picture_delete_settings_reset($session,$keys,$active_picture_mode,$tv_input,$signal_mode,$connect_timeout + 3);
 	  if(ref($delete_reset_keys) eq "ARRAY") {
 	   foreach my $key (@{$delete_reset_keys}) {
@@ -2713,7 +2719,7 @@ foreach my $attempt (@panel_payloads) {
 	   }
 	  }
 	 }
-	 if((!$reset_key_succeeded{"brightness"} && !$delete_key_reset{"brightness"}) || (!$reset_key_succeeded{"contrast"} && !$delete_key_reset{"contrast"})) {
+	 if(!$skip_menu_reset && ((!$reset_key_succeeded{"brightness"} && !$delete_key_reset{"brightness"}) || (!$reset_key_succeeded{"contrast"} && !$delete_key_reset{"contrast"}))) {
 	  ($factory_default_settings,$factory_default_attempts)=&lg_picture_factory_default_values($session,$keys,$active_picture_mode,$tv_input,$signal_mode,$connect_timeout + 3);
 	  if(ref($factory_default_settings) eq "HASH" && %{$factory_default_settings}) {
 	   ($factory_apply_ok,$factory_apply_keys,$factory_apply_attempts)=&lg_picture_apply_factory_defaults($session,$factory_default_settings,$active_picture_mode,$tv_input,$signal_mode,$connect_timeout + 3);
@@ -2758,7 +2764,7 @@ foreach my $attempt (@panel_payloads) {
 	  $ddc_result={ ddc_skipped => &json_true(), reason => "clean_picture_mode_reset" };
 	 }
  my %reset_read_seen;
- my @readback_keys=grep {!$reset_read_seen{$_}++} ("pictureMode",@$keys,@$white_balance_reset_keys,qw(brightness contrast));
+ my @readback_keys=grep {!$reset_read_seen{$_}++} ("pictureMode",@reported_keys,@$white_balance_reset_keys,qw(brightness contrast));
  my $picture_settings_after=&lg_picture_readback_settings($session,"get_picture_settings_after_reset",\@readback_keys,$active_picture_mode,$tv_input,$signal_mode,$connect_timeout + 2);
  my %reset_expected=(%{$factory_default_settings||{}},%{$builtin_default_settings||{}});
  $reset_expected{$_}=$reference_levels{$_} for grep {$ui_data_key_applied{$_} && defined($reference_levels{$_})} qw(brightness contrast);
@@ -2820,6 +2826,7 @@ foreach my $attempt (@panel_payloads) {
 	  picture_mode => $active_picture_mode,
 	  tv_input => $tv_input,
 	  signal_mode => $signal_mode,
+	  skip_menu_reset => &json_bool($skip_menu_reset),
 	  require_white_balance_reset => &json_bool($require_white_balance_reset),
 	  ok => $ok,
 	  reset_keys_requested => $keys,
@@ -2891,7 +2898,7 @@ foreach my $attempt (@panel_payloads) {
 	   lg_generation => $generation,
 	  });
 	 }
-	 if($require_white_balance_reset && (!$white_balance_reset_ok || !@white_balance_reset_keys_succeeded)) {
+	 if($require_white_balance_reset && !$skip_menu_reset && (!$white_balance_reset_ok || !@white_balance_reset_keys_succeeded)) {
 	  if(!$generation->{"ddc_only_white_balance"} && !$white_balance_reset_satisfied_by_ddc && !$hdr_calman_reset_ok) {
 	   return &json_error("LG picture mode reset did not clear white-balance settings. The TV rejected the manual white-balance reset keys.",{
 		    ip => $ip,
@@ -9725,7 +9732,7 @@ sub main (@) {
 	 } elsif($action eq "picture_set") {
 		  $result=&lg_picture_set_workflow($ip,$client_key,$connect_timeout,$settings,$readback_keys,$tv_input,$keep_calibration_mode,$picture_mode,$calibration_mode_active,$reset_ddc_baseline,$verify_ddc_upload,$force_ddc_white_balance,$signal_mode,$category);
  } elsif($action eq "picture_reset") {
-  $result=&lg_picture_reset_workflow($ip,$client_key,$connect_timeout,$tv_input,$picture_mode,$signal_mode,$require_white_balance_reset,$reset_ddc_state,$last_written_picture_mode);
+  $result=&lg_picture_reset_workflow($ip,$client_key,$connect_timeout,$tv_input,$picture_mode,$signal_mode,$require_white_balance_reset,$reset_ddc_state,$last_written_picture_mode,$request->{"skip_menu_reset"} ? 1 : 0);
  } elsif($action eq "picture_apply_all_inputs") {
   $result=&lg_picture_apply_all_inputs_workflow($ip,$client_key,$connect_timeout);
  } elsif($action eq "panel_protection") {

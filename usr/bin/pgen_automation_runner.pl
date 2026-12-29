@@ -2813,11 +2813,12 @@ sub _reset_for_calibration {
     _update_run(sub { $_[0]{lg_run_id} = $begin->{run_id} if $begin->{run_id}; });
     my @responses;
     if ($signal eq 'sdr') {
-        _log_action('Resetting SDR picture mode and white balance; existing calibration will be replaced');
+        _log_action('Resetting SDR picture levels and white balance; existing calibration will be replaced');
         my $picture = _api('POST', '/api/lg/picture-settings/reset', {
             picture_mode => $mode,
             signal_mode => 'sdr',
             require_white_balance_reset => JSON::PP::true,
+            skip_menu_reset => JSON::PP::true, # the queue writes every setting itself
             helper_timeout => 170,
         });
         push @responses, { picture_reset => $picture };
@@ -2825,8 +2826,8 @@ sub _reset_for_calibration {
             $::LAST_ERROR = $picture->{message} || 'Unable to reset the LG picture mode';
             return 0;
         }
-        # Factory values are back on every menu control: the c4 pre-read
-        # would only confirm that, so c4 writes without it.
+        # The queued settings are all written after this reset, so c4 does not
+        # read them first.
         $SKIP_PREREAD{$item_number.':c4'} = 1;
         my $slots = [ (0) x 22 ];
         _log_action('Picture reset complete; resetting the SDR greyscale controls');

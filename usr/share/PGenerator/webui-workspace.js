@@ -5984,6 +5984,58 @@ async function meterAutoCalRunLevelPreflight(){
  return {brightness:brightness,contrast:contrast,range:codes.range,black_codes:codes.black,white_codes:codes.white,black_readings:blackReadings,white_readings:whiteReadings};
 }
 
+// Write the picture settings a calibration starts from, the same ones Automation
+// uses, before calibration mode opens. LG sets refuse a settings reset over the
+// network but take each value. The panel light is left to the next step. Never
+// stops the wizard: what the TV did not take is listed for the user.
+const METER_AUTOCAL_START_SETTING_LABELS={brightness:'Brightness',contrast:'Contrast',blackLevel:'HDMI Black Level',sharpness:'Sharpness',color:'Color',tint:'Tint',peakBrightness:'Peak Brightness',dynamicContrast:'Dynamic Contrast',dynamicColor:'Dynamic Color',superResolution:'Super Resolution',noiseReduction:'Noise Reduction',mpegNoiseReduction:'MPEG Noise Reduction',smoothGradation:'Smooth Gradation',realCinema:'Real Cinema',energySaving:'Energy Saving',colorGamut:'Color Gamut',gamma:'Gamma',hdrDynamicToneMapping:'Dynamic Tone Mapping'};
+async function meterAutoCalApplyStartSettings(signal,pictureMode){
+ if(typeof pgAutomationReferenceSettings!=='function') return {written:[],refused:[],unread:[]};
+ const projector=meterDisplayTypeIsProjector();
+ const want=pgAutomationReferenceSettings(signal,meterAutoCalTargetGammaValue(),projector?80:85);
+ if(projector) delete want.energySaving; // set in the projector's own menu
+ const same=(a,b)=>{
+  if(a===null||a===undefined||typeof a==='object') return false;
+  const x=String(a).trim().toLowerCase(),y=String(b).trim().toLowerCase();
+  return x===y||(x!==''&&y!==''&&Number.isFinite(Number(x))&&Number(x)===Number(y));
+ };
+ const post=async(url,body,timeout)=>{
+  try{return await fetchJSON(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),_quiet:true,_timeoutMs:timeout});}catch(e){return null;}
+ };
+ meterAutoCalSetOverlay(true,{current_name:'Setting LG picture settings...',message:'Setting the TV to the calibration starting settings'});
+ const keys=Object.keys(want);
+ const before=await post('/api/lg/picture-settings',{keys,picture_mode:pictureMode,signal_mode:signal,ignore_calibration_picture_mode:true},40000);
+ const readable=!!(before&&before.status==='ok'&&!before.virtual_picture_settings&&before.picture_settings);
+ const missing=(before&&before.unsupported_picture_keys)||{};
+ // A control this TV does not have in this mode is not a problem to report.
+ let left=keys.filter(key=>!(key in missing)&&!(readable&&same(before.picture_settings[key],want[key])));
+ const written=[],refused=[],unread=[];
+ while(left.length){
+  const r=await post('/api/lg/picture-settings/set',{settings:Object.fromEntries(left.map(key=>[key,want[key]])),picture_mode:pictureMode,signal_mode:signal,helper_timeout:90,readback_keys:[...left,'pictureMode']},100000);
+  if(meterAutoCalLgCalibrationRefused(r)) throw meterAutoCalLgCalibrationRefusalError(r,'Unable to set LG picture settings.');
+  const seen=(r&&r.setting_verification)||{},values=(r&&r.picture_settings)||{};
+  const done=left.filter(key=>(seen[key]&&seen[key].status==='verified')||same(values[key],want[key]));
+  written.push(...done);
+  left=left.filter(key=>!done.includes(key));
+  if(r&&r.status==='ok'){
+   // Accepted, but another value came back: refused. No value came back: unread.
+   left.forEach(key=>((key in values)?refused:unread).push(key));
+   break;
+  }
+  // The TV helper stops at the first setting that is turned down. Note it and send the rest.
+  const bad=r&&(r.failed_setting_key||r.setting_key);
+  if(!bad||!left.includes(bad)){refused.push(...left);break;}
+  refused.push(bad);
+  left=left.filter(key=>key!==bad);
+ }
+ const text=list=>list.map(key=>(METER_AUTOCAL_START_SETTING_LABELS[key]||key)+' '+(key==='gamma'?({low:'1.9',medium:'2.2',high1:'2.4',high2:'BT.1886'}[want[key]]||want[key]):want[key])).join(', ');
+ const notes=[];
+ if(refused.length) notes.push('The TV did not take these settings, so set them in its picture menu: '+text(refused)+'.');
+ if(unread.length) notes.push('These settings were sent but this TV cannot report them, so check its picture menu: '+text(unread)+'.');
+ if(notes.length) meterAutoCalResetNotice=(meterAutoCalResetNotice?meterAutoCalResetNotice+' ':'')+notes.join(' ');
+ return {written,refused,unread};
+}
+
 async function meterAutoCalResetDdc(){
  // DV uses the HDR20 DDC ladder + HDR-style picture-mode reset, same as
  // HDR10 -- the collapse forced DV into the SDR 26-point ladder + SDR-style
@@ -6030,18 +6082,12 @@ async function meterAutoCalResetDdc(){
  meterAutoCalResetNotice='';
  let pictureModeReset=null;
  let pictureResetMessage='Unable to reset LG picture mode.';
- // For HDR picture modes the basic /api/lg/picture-settings/reset path
- // runs SDR-style resetSystemSettings commands (brightness, contrast,
- // whiteBalance, ...) that webOS rejects outright on HDR picture modes
- // (per the helper's own hdr_picture_mode detection in pgenerator-lg,
- // see lg_picture_reset_workflow) and then falls through to the HDR
- // reference reset. That wastes 1-3s of helper round-trips per attempt
- // and races the first 0% meter read. The HDR reference reset alone
- // covers everything needed for HDR -- if the series is hdr10 we
- // do not bother with the SDR-style reset at all.
+ await meterAutoCalApplyStartSettings(resetSigMode||'sdr',pictureMode);
+ // SDR only: checks which picture mode the TV is in, sets the levels and
+ // clears the 1D LUT. The HDR reference reset covers this for HDR10 and DV.
  if(!hdrWorkflow){
  for(let attempt=1;attempt<=3;attempt++){
-  meterAutoCalSetOverlay(true,{current_name:'Performing LG picture mode reset...',message:'Resetting the active picture mode before Auto Cal'+(attempt>1?' (retry '+attempt+'/3)':'')});
+  meterAutoCalSetOverlay(true,{current_name:'Performing LG picture mode reset...',message:'Preparing the picture mode for Auto Cal'+(attempt>1?' (retry '+attempt+'/3)':'')});
   try{
    pictureModeReset=await fetchJSON('/api/lg/picture-settings/reset',{
     method:'POST',
@@ -6050,6 +6096,7 @@ async function meterAutoCalResetDdc(){
      picture_mode:pictureMode,
      signal_mode:'sdr',
      require_white_balance_reset:true,
+     skip_menu_reset:true,
      helper_timeout:170
     }),
     _quiet:true,

@@ -179,6 +179,19 @@ const PG_AUTOMATION_REFERENCE_MODES=[
 ];
 // Adapt the reference table's P1 (TV) and P6 (PGenerator+) columns, not its G1
 // columns, which describe external calibration software.
+// The TV picture settings a calibration starts from, without the panel light.
+// Used by the reference jobs and by the Auto Cal wizard.
+function pgAutomationReferenceSettings(signal,gamma,sdrContrast){
+ const sdr=signal==='sdr';
+ const settings={brightness:50,contrast:sdr?(sdrContrast||85):100,blackLevel:'auto',sharpness:0,color:50,tint:0,
+  peakBrightness:sdr?'off':'high',dynamicContrast:'off',dynamicColor:'off',superResolution:'off',noiseReduction:'off',
+  mpegNoiseReduction:'off',smoothGradation:'off',realCinema:'off',energySaving:'off'};
+ // DV gamut/DTM belong to its decoder; do not pin generic HDR10 controls there.
+ if(signal!=='dv')settings.colorGamut='auto';
+ if(sdr&&pgAutomationTvGamma(gamma))settings.gamma=pgAutomationTvGamma(gamma);
+ if(signal==='hdr10')settings.hdrDynamicToneMapping='off';
+ return settings;
+}
 // Build fresh objects for each insertion: editing a queued copy never edits the template.
 function pgAutomationReferenceItems(ids,context){
  const selected=new Set(ids),meter=context||{};
@@ -188,14 +201,7 @@ function pgAutomationReferenceItems(ids,context){
   const sdr=mode.signal==='sdr',hdr=mode.signal==='hdr10',dv=mode.signal==='dv';
   const gamma=sdr?(mode.id==='sdr-cinema'?'2.2':'bt1886'):'st2084',gamut=sdr?'bt709':'p3d65';
   const brightness=mode.id==='sdr-filmmaker'?95:100,range=dv?'2':'1';
-  const settings={brightness:50,contrast:sdr?sdrContrast:100,blackLevel:'auto',sharpness:0,color:50,tint:0,
-   peakBrightness:sdr?'off':'high',dynamicContrast:'off',dynamicColor:'off',superResolution:'off',noiseReduction:'off',
-   mpegNoiseReduction:'off',smoothGradation:'off',realCinema:'off',energySaving:'off',
-   [panelKey]:brightness};
-  // DV gamut/DTM belong to its decoder; do not pin generic HDR10 controls there.
-  if(!dv)settings.colorGamut='auto';
-  if(sdr)settings.gamma=pgAutomationTvGamma(gamma);
-  if(hdr)settings.hdrDynamicToneMapping='off';
+  const settings={...pgAutomationReferenceSettings(mode.signal,gamma,sdrContrast),[panelKey]:brightness};
   return {
    name:mode.name,signal_format:mode.signal,picture_mode:mode.mode,tv_gamma_follows_target:sdr,
    template_id:'reference-settings-v5',template_mode:mode.id,

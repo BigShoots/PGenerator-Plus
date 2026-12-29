@@ -2642,6 +2642,7 @@ sub webui_lg_picture_reset (@) {
 	  last_written_picture_mode => $clients->{"last_written_picture_mode"}||"",
 	  require_white_balance_reset => $payload->{"require_white_balance_reset"} ? &lg_json_true() : &lg_json_false(),
 	  reset_ddc_state => $payload->{"require_white_balance_reset"} ? 1 : 0,
+	  skip_menu_reset => $payload->{"skip_menu_reset"} ? &lg_json_true() : &lg_json_false(),
 	  tv_input => &lg_input_from_cec(),
 	  connect_timeout => 5,
 	 });
