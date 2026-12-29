@@ -1031,6 +1031,8 @@ build_step_reading_json() {
  local idx="$1" parsed_json="${2:-}"
  [[ -n "$parsed_json" ]] || parsed_json="{}"
  local metadata="${PREPARED_STEP_READING_METADATA[$idx]:-}"
+ # average_mode counts repeated reads. This is the meter's own low-light mode.
+ [[ -n "$metadata" ]] && metadata="$metadata,\"low_light_mode\":\"${CURRENT_LOW_LIGHT_MODE:-off}\""
  local payload="${parsed_json#\{}"
  payload="${payload%\}}"
  if [[ "$payload" == *'"error":'* && "$payload" != *'"sample_count":'* ]]; then

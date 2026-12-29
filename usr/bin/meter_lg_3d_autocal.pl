@@ -5947,23 +5947,52 @@ sub run_dv_shadow_fix {
  my $peak=($config->{"full_workflow_peak_luminance"}||0)+0;
  my $touched=0;
  my $retry_wait=defined($config->{"dv_shadow_retry_wait_seconds"}) ? $config->{"dv_shadow_retry_wait_seconds"}+0 : 3;
+ # A 2026 C6 leaves calibration mode without a usable reply. The picture tells:
+ # in the Absolute map mode a 20% grey is 2.4 cd/m2, in calibration mode it
+ # follows gamma 2.2 of the peak and is many times brighter.
+ my $left_calibration=sub {
+  my $step=hdr20_postcal_grey_step({ input_max=>4095,pattern_signal_range=>"1",kind=>"white" },20,"20% grey, checking calibration mode");
+  my $normal=hdr20_postcal_target5_for_step($step,$peak);
+  my $held=$peak*0.2**2.2;
+  return 0 if($normal <= 0 || $held < 3*$normal);
+  $step->{"dv_absolute_target_y"}=$normal;
+  select(undef,undef,undef,2);
+  my ($reading,$error)=read_step($config,$step,$state);
+  my $xyz=($error || !$reading) ? undef : reading_xyz($reading);
+  my $y=ref($xyz) eq "ARRAY" ? ($xyz->[1]||0)+0 : 0;
+  my $left=($y > 0.25*$normal && $y*$y < $normal*$held) ? 1 : 0;
+  log_line(sprintf("%s: no confirmation that calibration mode ended; 20%% grey reads %.3f cd/m2 (%.2f outside calibration mode, about %.0f or more in it), so the TV %s",
+   $label,$y,$normal,$held,$left ? "left it" : "is not taken to have left it"));
+  return $left;
+ };
  my $bind=sub {
   my ($curve,%extra)=@_;
   return (undef,0,"invalid dpg") if(ref($curve) ne "ARRAY" || scalar(@{$curve}) != 3072);
-  my $resp;
+  my ($resp,$measured);
   foreach my $attempt (1,2) {
    # The TV refuses calibration mode from an idle screen, and a refused start
    # still takes the curve and then ignores it. A mid grey keeps Dolby Vision up.
    api_json("POST","/api/pattern",{ name=>"gray50",signal_mode=>"dv",max_luma=>$config->{"max_luma"}||1000,allow_after_stop=>json_true() },10);
    select(undef,undef,undef,1.5);
    $touched=1;
-   $resp=api_json("POST","/api/lg/1d-dpg/upload",{
+   my %write=(
     picture_mode=>$config->{"picture_mode"}||"",ddc_layout=>"hdr20",signal_mode=>"dv",dpg_data=>$curve,
     keep_calibration_mode=>json_false(),calibration_mode_active=>json_false(),helper_timeout=>90,%extra,
-   },120);
+   );
+   $resp=api_json("POST","/api/lg/1d-dpg/upload",{%write},120);
+   last if(cancelled() || ref($resp) ne "HASH" || ($resp->{"error_code"}||"") ne "lg-calibration-end-unconfirmed");
+   # A start the TV refused means it ignored the curve, whatever the screen shows.
+   if(ref($resp->{"cal_start_response"}) eq "HASH" && ($resp->{"cal_start_response"}{"type"}||"") eq "response" && $left_calibration->()) {
+    my $noted=api_json("POST","/api/lg/1d-dpg/upload",{%write,end_confirmed_by_measurement=>json_true()},30);
+    if(ref($noted) eq "HASH" && ($noted->{"status"}||"") eq "ok") {
+     $resp={%{$noted},cal_start_response=>$resp->{"cal_start_response"}};
+     $measured=1;
+     last;
+    }
+   }
    # The TV can miss the reply that ends calibration mode. The whole write,
    # with its own start and end, is sent once more.
-   last if($attempt == 2 || cancelled() || ref($resp) ne "HASH" || ($resp->{"error_code"}||"") ne "lg-calibration-end-unconfirmed");
+   last if($attempt == 2 || cancelled());
    log_line("$label: the TV did not confirm the end of calibration mode; sending the curve once more");
    select(undef,undef,undef,$retry_wait);
   }
@@ -5971,7 +6000,7 @@ sub run_dv_shadow_fix {
   return ($resp,0,"no response") if(ref($resp) ne "HASH");
   my $msg=(ref($resp->{"message"}) eq "ARRAY") ? join(" ",@{$resp->{"message"}}) : ($resp->{"message"}||"");
   my $started=!$resp->{"cal_start_tolerated"} && ref($resp->{"cal_start_response"}) eq "HASH" && ($resp->{"cal_start_response"}{"type"}||"") eq "response";
-  my $ended=ref($resp->{"cal_end_response"}) eq "HASH" && ($resp->{"cal_end_response"}{"type"}||"") eq "response";
+  my $ended=$measured || (ref($resp->{"cal_end_response"}) eq "HASH" && ($resp->{"cal_end_response"}{"type"}||"") eq "response");
   $msg="the TV refused calibration mode" if(($resp->{"status"}||"") eq "ok" && !$started);
   my $bound=(($resp->{"status"}||"") eq "ok" && $started && $ended) ? 1 : 0;
   # A later write that ended its session settles an earlier unconfirmed end.

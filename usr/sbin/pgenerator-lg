@@ -3670,6 +3670,20 @@ sub lg_lut_as_stored (@) {
  return &lg_lut_from_tv($kind,&lg_lut_to_tv($kind,$lut));
 }
 
+# What the TV answered when it was told to leave calibration mode. A 2026 C6
+# gives no usable answer in Dolby Vision, so the log keeps the reply itself.
+sub lg_log_calibration_end (@) {
+ my ($id,$picture_mode,$response,$elapsed_ms,$timeout)=@_;
+ my $reply;
+ if(ref($response) eq "HASH") {
+  $reply={ map { $_ => $response->{$_} } grep { exists($response->{$_}) } qw(type error payload) };
+ } else {
+  # The wait works in whole seconds, so it can give up almost a second early.
+  $reply=($elapsed_ms >= 1000*(($timeout||0)-1)) ? "none before the timeout" : "none, the connection closed";
+ }
+ &diag_log_append("calibration_end",{ request => $id, picture_mode => $picture_mode||"", elapsed_ms => $elapsed_ms, reply => $reply });
+}
+
 sub lg_calibration_request (@) {
  my ($session,$id,$command,$data,$data_opt,$picture_mode,$timeout)=@_;
  eval { &lg_note_gamut_before_calibration($session,$picture_mode); 1; } if($command eq "CAL_START");
@@ -3728,7 +3742,9 @@ sub lg_calibration_request (@) {
   $payload->{"dataType"}=$data->{"data_type"}||$data->{"dataType"}||"unsigned char";
   $payload->{"dataOpt"}=defined($data->{"data_opt"}) ? int($data->{"data_opt"}) : (defined($data_opt) ? int($data_opt) : 1);
  }
+ my $asked=PGCalibrationLog::monotonic();
  my $response=&lg_request($session,$id,"externalpq/setExternalPqData",$payload,$timeout);
+ eval { &lg_log_calibration_end($id,$picture_mode,$response,PGCalibrationLog::elapsed_ms($asked),$timeout); 1; } if($command eq "CAL_END");
  &lg_note_calibration_permission_reply($session,$response,$command,$timeout);
  eval { &lg_send_noted_panel_light($session,$picture_mode,$timeout); 1; } if($command eq "CAL_START" && &lg_calibration_start_confirmed($response));
  return $response;
