@@ -82,6 +82,15 @@ sub pg_mode_idx_for_res (@) {
 # 4K, 4K from anything lower. TVs keep separate picture settings for the two.
 # 4K stays at 30 Hz or less, which every bit depth and format fits. Nearest
 # refresh rate first. "" when the display has none.
+sub pg_other_resolution (@) {
+ my ($idx,$res,@modes)=@_;
+ my $saved=&pg_mode_idx_for_res($res,@modes);
+ $idx=$saved if($saved ne "");
+ my $other=&pg_other_resolution_mode_idx($idx,@modes);
+ return ("","") if($other eq "");
+ return (&pg_mode_res_for_idx($idx,@modes),&pg_mode_res_for_idx($other,@modes));
+}
+
 sub pg_other_resolution_mode_idx (@) {
  my ($idx,@modes)=@_;
  my ($now)=grep { "$_->{idx}" eq "".($idx // "") } @modes;
@@ -104,9 +113,12 @@ sub pg_default_mode_idx (@) {
 # The index to store for a requested one. Auto ("-1") is 1080p60, never the
 # TV's preferred mode. "" means keep the saved choice: nothing was selected, or
 # the display is off and lists no modes (the renderer start then picks it).
+# A timing ("1920x1080@24.00/pp") is looked up in the list as it is now: a TV
+# can offer another list after it wakes, and then a number means another mode.
 sub pg_requested_mode_idx (@) {
  my $idx=shift;
  return "" if(!defined $idx || $idx eq "");
+ return &pg_mode_idx_for_res($idx,@_ ? @_ : &pg_mode_list()) if($idx=~/^\d+x\d+i?\@/);
  return $idx if($idx ne "-1");
  my @modes=@_ ? @_ : &pg_mode_list();
  return &pg_default_mode_idx(@modes);

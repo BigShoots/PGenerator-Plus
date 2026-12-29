@@ -280,16 +280,17 @@ sub restore_gamut_other_resolution {
  my ($config,$state,$api,$log,$want,$mode)=@_;
  my $signal=lc($config->{signal_mode}||'sdr');
  my $modes=eval { $api->('GET','/api/modes/other-resolution',undef,15) };
- my ($home,$away)=ref($modes) eq 'HASH' ? ($modes->{mode_idx},$modes->{other_mode_idx}) : ();
- if(!defined($home) || !defined($away) || $home !~ /^\d+$/ || $away !~ /^\d+$/) {
+ my ($home,$away)=ref($modes) eq 'HASH' ? ($modes->{mode},$modes->{other}) : ();
+ if(($home//'') !~ /^\d+x\d+/ || ($away//'') !~ /^\d+x\d+/) {
   $log->('TV Color Gamut: the other resolution was not set, the display offers none');
   return 0;
  }
  my $pause=sub { select(undef,undef,undef,$_[0]) if $_[0]>0 };
  my $go=sub {
-  my ($idx)=@_;
-  my $reply=$api->('POST','/api/config',{mode_idx=>"$idx"},40);
+  my ($timing)=@_;
+  my $reply=$api->('POST','/api/config',{mode_idx=>$timing},40);
   die(((ref($reply) eq 'HASH' && $reply->{message})||'no answer')."\n") if ref($reply) ne 'HASH' || ($reply->{status}||'') ne 'ok';
+  die "the display no longer offers $timing\n" if !$reply->{restart};
   my $id=$reply->{restart_id}||'';
   for(my $try=0;$id ne '' && $try<90;$try++) {
    my $now=$api->('GET','/api/restart/status?id='.$id,undef,10);
@@ -320,7 +321,22 @@ sub restore_gamut_other_resolution {
   my $was=ref($found) eq 'HASH' && ref($found->{picture_settings}) eq 'HASH' ? $found->{picture_settings}{pictureMode}||'' : '';
   my $switch=$mode ne '' && lc($was) ne lc($mode);
   $set->({pictureMode=>$mode}) if $switch;
-  my $ok=eval { $set->({colorGamut=>$want}); 1 };
+  # For a few seconds after the mode changes the TV still works on the settings
+  # of the resolution it came from, and a write there reads back as done. So it
+  # gets time first, and the value is read once more a little later.
+  $pause->($OTHER_RESOLUTION_SETTLE) if $switch;
+  my $ok=eval {
+   my $seen='';
+   for my $try (1..3) {
+    $set->({colorGamut=>$want});
+    $pause->($OTHER_RESOLUTION_SETTLE/2);
+    my $now=$api->('POST','/api/lg/picture-settings',{keys=>['colorGamut'],signal_mode=>$signal,tv_input=>$config->{tv_input}||''},40);
+    $seen=ref($now) eq 'HASH' && ref($now->{picture_settings}) eq 'HASH' ? $now->{picture_settings}{colorGamut}//'' : '';
+    last if $seen eq '' || ref($seen) || agrees($want,$seen,'colorGamut');
+    die "the TV still reports ".ucfirst($seen)."\n" if $try==3;
+   }
+   1;
+  };
   my $why=$@;
   # The viewer's own choice for this resolution stays.
   $set->({pictureMode=>$was}) if $switch && $was ne '';
