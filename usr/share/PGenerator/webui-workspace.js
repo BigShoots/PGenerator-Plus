@@ -6556,7 +6556,10 @@ async function meterAutoCalRunPreflightReset(){
   }
   meterAutoCalPreflightLgGeneration=(ddcReset&&ddcReset.lg_generation)||(ddcReset&&ddcReset.picture_mode_reset&&ddcReset.picture_mode_reset.lg_generation)||null;
   let lutReset=null;
-  if(meterAutoCalPendingConfig&&meterAutoCalPendingConfig.fullWorkflow){
+  // Not in Dolby Vision, as in Automation: the DV reset above has already
+  // written a flat 3D LUT, and a TV does not keep one there to read back.
+  const lutResetNeeded=String((typeof getVal==='function'?getVal('signal_mode'):'')||'').toLowerCase()!=='dv';
+  if(lutResetNeeded&&meterAutoCalPendingConfig&&meterAutoCalPendingConfig.fullWorkflow){
    if(meterAutoCalStopRequested) throw new Error('LG Auto Cal stopped');
    lutReset=await meterAutoCalResetWithRecovery('LG 3D LUT reset',meterAutoCalReset3dLutBaseline,'Check the TV connection.');
   }
@@ -6589,7 +6592,7 @@ async function meterAutoCalRunPreflightReset(){
     skipped:(meterAutoCalResetSkipped!=='')?meterAutoCalResetSkipped:null
    };
    if(meterAutoCalResetSkipped!==''){
-    meterAutoCalResetNotice=(meterAutoCalResetSkipped+' was skipped — Auto Cal is continuing, but the calibration may build on prior data.');
+    meterAutoCalResetNotice=(meterAutoCalResetNotice?meterAutoCalResetNotice+' ':'')+(meterAutoCalResetSkipped+' was skipped — Auto Cal is continuing, but the calibration may build on prior data.');
    }
    meterFullAutoCalConfig={...(meterFullAutoCalConfig||meterFullAutoCalDefaultConfig()),preflightReset:resetSummary};
    meterFullAutoCalReportData=meterFullAutoCalReportData||meterFullAutoCalDefaultReportData();
