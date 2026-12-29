@@ -6870,7 +6870,7 @@ function meterMeasuredGamutOutlinePoints(readings){
   if(!coord||!isFinite(coord.x)||!isFinite(coord.y)) return;
   const prev=best[hit.key];
   if(!prev || hit.score>prev.score){
-   best[hit.key]={x:coord.x,y:coord.y,xyz:xyz,reading:rd,name:rd.name||hit.key,score:hit.score};
+   best[hit.key]={key:hit.key,x:coord.x,y:coord.y,xyz:xyz,reading:rd,name:rd.name||hit.key,score:hit.score};
   }
  });
  // Prefer primaries triangle; if secondaries exist, walk R-Y-G-C-B-M (hue order)
@@ -6882,6 +6882,38 @@ function meterMeasuredGamutOutlinePoints(readings){
  if(pts.length<3) return null;
  if(!best.R||!best.G||!best.B) return null;
  return pts;
+}
+// Share of the target triangle that the measured triangle covers, in percent:
+// the area both have in common, over the target's area. Points are {x,y}.
+function meterGamutCoveragePercent(measured,target){
+ const area=p=>p.reduce((s,a,i)=>{const b=p[(i+1)%p.length];return s+a.x*b.y-b.x*a.y;},0)/2;
+ const turn=area(target)<0?-1:1,whole=Math.abs(area(target));
+ if(!(whole>0)) return null;
+ let shape=measured.slice();
+ // Cut the measured shape along each side of the target.
+ for(let i=0;i<target.length&&shape.length;i++){
+  const a=target[i],b=target[(i+1)%target.length];
+  const side=p=>turn*((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x));
+  const kept=[];
+  shape.forEach((p,k)=>{
+   const q=shape[(k+1)%shape.length],sp=side(p),sq=side(q);
+   if(sp>=0) kept.push(p);
+   if((sp>0&&sq<0)||(sp<0&&sq>0)){const t=sp/(sp-sq);kept.push({x:p.x+t*(q.x-p.x),y:p.y+t*(q.y-p.y)});}
+  });
+  shape=kept;
+ }
+ return shape.length<3?0:Math.min(100,Math.abs(area(shape))/whole*100);
+}
+// "covers 97.8%" for the chart in view, or "" until red, green and blue are
+// measured. The cone diagrams have no usual coverage figure.
+function meterGamutCoverageText(readings,targetCoords){
+ if(meterCieIsConeChartMode()||!targetCoords||!targetCoords.R||!targetCoords.G||!targetCoords.B) return '';
+ const points=meterMeasuredGamutOutlinePoints(readings);
+ if(!points) return '';
+ const rgb=['R','G','B'].map(k=>points.find(p=>p.key===k));
+ if(rgb.some(p=>!p)) return '';
+ const percent=meterGamutCoveragePercent(rgb,[targetCoords.R,targetCoords.G,targetCoords.B]);
+ return percent==null?'':'covers '+percent.toFixed(1)+'%';
 }
 function meterStrokeMeasuredGamut(ctx,toX,toY,readings){
  const pts=meterMeasuredGamutOutlinePoints(readings);

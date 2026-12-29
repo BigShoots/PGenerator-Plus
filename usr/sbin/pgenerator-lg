@@ -3567,6 +3567,40 @@ sub lg_gamut_note_clear (@) {
  &file_write_json($LG_GAMUT_FILE,$notes);
 }
 
+# A TV keeps separate picture settings for 4K and for lower resolutions. A menu
+# write reaches only the resolution on screen, while a value sent in calibration
+# mode reaches both. The SDR reset sends its panel light in calibration mode, so
+# the light set after it has to follow the same way, or the TV stays on the
+# reset's 80 in the other resolution. The write is noted here and sent once,
+# when calibration mode next opens.
+our $LG_PANEL_LIGHT_FILE="/var/lib/PGenerator/lg/panel-light-to-send.json";
+our $LG_PANEL_LIGHT_MAX_AGE=4*3600;
+
+sub lg_note_panel_light (@) {
+ my ($ip,$picture_mode,$settings)=@_;
+ return if(($ip||"") eq "" || ($picture_mode||"") eq "" || ref($settings) ne "HASH");
+ my ($key)=grep { defined($settings->{$_}) } qw(backlight oledLight oledPixelBrightness);
+ return if(!defined($key) || $settings->{$key} !~ /^\d{1,3}$/ || $settings->{$key} > 100);
+ &file_write_json($LG_PANEL_LIGHT_FILE,{ ip => $ip, picture_mode => $picture_mode, key => $key, value => int($settings->{$key}), at => time() });
+}
+
+sub lg_send_noted_panel_light (@) {
+ my ($session,$picture_mode,$timeout)=@_;
+ return if(!-f $LG_PANEL_LIGHT_FILE || ref($session) ne "HASH");
+ my $note=&json_decode(&file_read_text($LG_PANEL_LIGHT_FILE)||"{}");
+ return if(ref($note) ne "HASH" || ($note->{"ip"}||"") ne ($session->{"host"}||""));
+ my $mode=$note->{"picture_mode"}||"";
+ return if(lc($mode) ne lc($picture_mode||"") && !&lg_picture_mode_tokens_agree($picture_mode,$mode,""));
+ unlink($LG_PANEL_LIGHT_FILE);
+ return if(time()-($note->{"at"}||0) > $LG_PANEL_LIGHT_MAX_AGE);
+ # The remote may have changed it since. A TV that cannot report it keeps the note.
+ my $now=&lg_picture_response_settings(&lg_request($session,"get_noted_panel_light","settings/getSystemSettings",{ category => "picture", keys => [$note->{"key"}] },3))->{$note->{"key"}};
+ return if(defined($now) && !ref($now) && $now ne "" && $now != $note->{"value"});
+ my $response=&lg_calibration_request($session,"noted_panel_light","BACKLIGHT_UI_DATA",&lg_force_pic_mode_payload(&lg_typed_uint16_payload([$note->{"value"}])),1,$picture_mode,$timeout);
+ my ($failed,$message)=&response_is_app_failure_or_missing($response);
+ &diag_log_append("panel_light:all-resolutions",{ picture_mode => $mode, value => $note->{"value"}, sent => &json_bool(!$failed), message => $message||"" });
+}
+
 # The number range a TV takes its LUTs in. Every table in this program uses the
 # 33-point sets' range: 0 to 32767 for the 1D LUT, 0 to 4095 for the 3D LUT.
 # The 17-point sets take other ranges, so the values are converted here, on
@@ -3689,6 +3723,7 @@ sub lg_calibration_request (@) {
  }
  my $response=&lg_request($session,$id,"externalpq/setExternalPqData",$payload,$timeout);
  &lg_note_calibration_permission_reply($session,$response,$command,$timeout);
+ eval { &lg_send_noted_panel_light($session,$picture_mode,$timeout); 1; } if($command eq "CAL_START" && &lg_calibration_start_confirmed($response));
  return $response;
 }
 
@@ -8591,6 +8626,7 @@ sub lg_picture_set_in_session (@) {
   });
  }
  &diag_log_append("picture_set:ok",{ ip => $ip, picture_mode => $active_picture_mode, applied => $settings_to_apply, settings_after => $settings_after });
+ eval { &lg_note_panel_light($ip,$active_picture_mode,$settings_to_apply); 1; } if($panel_light_only);
  return &json_ok({
   ip => $ip,
   client_key => $auth->{"client_key"},
