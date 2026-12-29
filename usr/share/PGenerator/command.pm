@@ -78,6 +78,20 @@ sub pg_mode_idx_for_res (@) {
  return "";
 }
 
+# The mode to use for a short visit to the other class of resolution: 1080p from
+# 4K, 4K from anything lower. TVs keep separate picture settings for the two.
+# 4K stays at 30 Hz or less, which every bit depth and format fits. Nearest
+# refresh rate first. "" when the display has none.
+sub pg_other_resolution_mode_idx (@) {
+ my ($idx,@modes)=@_;
+ my ($now)=grep { "$_->{idx}" eq "".($idx // "") } @modes;
+ return "" if(!$now);
+ my ($w,$h,$limit)=$now->{h} > 1200 ? (1920,1080,61) : (3840,2160,30.5);
+ my @fit=sort { abs($a->{refresh}-$now->{refresh}) <=> abs($b->{refresh}-$now->{refresh}) || ($b->{sync} eq "pp") <=> ($a->{sync} eq "pp") || $a->{idx} <=> $b->{idx} }
+  grep { $_->{w} == $w && $_->{h} == $h && !$_->{interlace} && !$_->{userdef} && $_->{refresh} <= $limit } @modes;
+ return @fit ? $fit[0]{idx} : "";
+}
+
 sub pg_default_mode_idx (@) {
  my @modes=@_;
  foreach my $res ("1920x1080\@60.00/pp","1920x1080\@59.94/pp") {
