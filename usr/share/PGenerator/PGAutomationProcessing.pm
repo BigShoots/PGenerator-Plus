@@ -266,6 +266,74 @@ sub restore_gamut {
  $state->{color_gamut_restored}=$ok ? JSON::PP::true : JSON::PP::false if ref($state) eq 'HASH';
  my $name=ucfirst($want//'what it was before the calibration');
  $log->('TV Color Gamut '.($ok ? 'set back to '.$name : 'NOT set back to '.$name.': '.($r->{message}||'the TV reports '.($seen//'no value'))));
+ restore_gamut_other_resolution($config,$state,$api,$log,$want,$r->{active_picture_mode}||$config->{picture_mode}||'') if $ok && defined($want);
  return $ok || !defined($seen) || !defined($want) ? '' : "The TV's Color Gamut is still \u$seen; set it to \u$want in the TV menu.";
+}
+
+# A TV keeps separate picture settings, the picture mode included, for 4K and
+# for lower resolutions. Calibration mode sets Color Gamut to Wide in both, and
+# a menu write reaches only the one on screen. So the output goes to the other
+# resolution for a moment, sets it there and comes back. Never fails the run.
+our $OTHER_RESOLUTION_SETTLE=5;
+our $OTHER_RESOLUTION_PAUSE=0.5;
+sub restore_gamut_other_resolution {
+ my ($config,$state,$api,$log,$want,$mode)=@_;
+ my $signal=lc($config->{signal_mode}||'sdr');
+ my $modes=eval { $api->('GET','/api/modes/other-resolution',undef,15) };
+ my ($home,$away)=ref($modes) eq 'HASH' ? ($modes->{mode_idx},$modes->{other_mode_idx}) : ();
+ if(!defined($home) || !defined($away) || $home !~ /^\d+$/ || $away !~ /^\d+$/) {
+  $log->('TV Color Gamut: the other resolution was not set, the display offers none');
+  return 0;
+ }
+ my $pause=sub { select(undef,undef,undef,$_[0]) if $_[0]>0 };
+ my $go=sub {
+  my ($idx)=@_;
+  my $reply=$api->('POST','/api/config',{mode_idx=>"$idx"},40);
+  die(((ref($reply) eq 'HASH' && $reply->{message})||'no answer')."\n") if ref($reply) ne 'HASH' || ($reply->{status}||'') ne 'ok';
+  my $id=$reply->{restart_id}||'';
+  for(my $try=0;$id ne '' && $try<90;$try++) {
+   my $now=$api->('GET','/api/restart/status?id='.$id,undef,10);
+   my $at=ref($now) eq 'HASH' ? $now->{state}||'' : '';
+   last if $at eq 'ready';
+   die(($now->{message}||'the renderer did not restart')."\n") if $at eq 'error';
+   $pause->($OTHER_RESOLUTION_PAUSE);
+  }
+  $pause->($OTHER_RESOLUTION_SETTLE);
+ };
+ my $set=sub {
+  my ($settings)=@_;
+  my ($key)=keys(%$settings);
+  my $reply;
+  # The TV can still be busy with the new signal.
+  for my $try (1..3) {
+   $reply=$api->('POST','/api/lg/picture-settings/set',{settings=>$settings,readback_keys=>[$key],
+    picture_mode=>$mode,signal_mode=>$signal,category=>'picture',tv_input=>$config->{tv_input}||'',
+    keep_calibration_mode=>JSON::PP::false,calibration_mode_active=>JSON::PP::false},60);
+   return 1 if ref($reply) eq 'HASH' && ($reply->{status}||'') eq 'ok';
+   $pause->($OTHER_RESOLUTION_PAUSE*4);
+  }
+  die(((ref($reply) eq 'HASH' && $reply->{message})||'no answer')."\n");
+ };
+ my $done=eval {
+  $go->($away);
+  my $found=$api->('POST','/api/lg/picture-settings',{keys=>['pictureMode'],signal_mode=>$signal,tv_input=>$config->{tv_input}||''},40);
+  my $was=ref($found) eq 'HASH' && ref($found->{picture_settings}) eq 'HASH' ? $found->{picture_settings}{pictureMode}||'' : '';
+  my $switch=$mode ne '' && lc($was) ne lc($mode);
+  $set->({pictureMode=>$mode}) if $switch;
+  my $ok=eval { $set->({colorGamut=>$want}); 1 };
+  my $why=$@;
+  # The viewer's own choice for this resolution stays.
+  $set->({pictureMode=>$was}) if $switch && $was ne '';
+  die $why if !$ok;
+  1;
+ };
+ my $error=$@;
+ my $back=0;
+ for my $try (1..3) { last if $back=eval { $go->($home); 1 }; }
+ $error=~s/\s+\z//;
+ $state->{color_gamut_other_resolution}=$done ? JSON::PP::true : JSON::PP::false if ref($state) eq 'HASH';
+ $log->('TV Color Gamut '.($done ? 'set to '.ucfirst($want).' for the other resolution too' : 'not set for the other resolution: '.($error||'unknown')));
+ $log->('Output resolution: could not return to the one used for the calibration') if !$back;
+ return $done ? 1 : 0;
 }
 1;

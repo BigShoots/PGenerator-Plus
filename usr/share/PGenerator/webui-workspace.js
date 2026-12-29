@@ -8319,7 +8319,7 @@ const METER_CAL_LEVEL_HINTS={
   thorough:'Greyscale with Dark Detail, then a 3D LUT fine tuned with 96 colours at 25%, 50% and 75% stimulus. About 30 minutes longer than Standard.'},
  hdr10:{
   fast:'Greyscale, then a matrix 3D LUT from 5 patches. The shortest run.',
-  standard:'Greyscale, the Tone Mapping Shadow Fix, then a matrix 3D LUT that is fine tuned with 53 colours measured on the TV. About 20 minutes longer than Fast.',
+  standard:'Greyscale, the Tone Mapping Shadow Fix, then a matrix 3D LUT that is fine tuned with 59 colours measured on the TV. About 20 minutes longer than Fast.',
   thorough:'Greyscale with Dark Detail, the Tone Mapping Shadow Fix, then a 3D LUT fine tuned with 98 colours at 25%, 38%, 50% and 75% stimulus. The brightest patches stop at what the TV can show. About 45 minutes longer than Standard.'},
  dv:{
   fast:'Greyscale, then the Dolby Vision profile. The shortest run.',
@@ -12380,7 +12380,7 @@ function meterLg3dModalProfileSourceChanged(){
  if(explain) explain.textContent=hdrThorough
   ?'Matrix + Thorough fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 98 colours through it on the TV: the main hues at 25%, 38% and 50% stimulus and at a bright level the TV can show, the hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds about 35 minutes.'
   :hdrFineTune
-  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 53 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.'
+  ?'Matrix + Fine tune. Builds the matrix LUT from white, red, green, blue and black, then measures 59 colours through it on the TV: six hues at three brightness levels, the pale hues between them, and golden yellow. It corrects each part of the LUT, up to twice, and measures again. A correction is kept only if the average error goes down and the highest does not go up. Greys are not changed. Adds 10 to 20 minutes.'
   :meterLg3dProfilingExplain(src);
  const countEl=document.getElementById('meterLg3dModalCount');
  if(countEl){

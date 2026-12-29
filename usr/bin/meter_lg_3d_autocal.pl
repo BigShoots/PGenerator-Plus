@@ -4138,7 +4138,7 @@ sub fine_tune_steps {
  my $white_y=$config->{"fine_tune_white_y"}||690;
  my $middle=pq_decode_normalized(0.5)*10000;
  my @levels=$hdr ? ({ nits=>pq_decode_normalized(0.38)*10000, name=>" low", sat=>[50,100] },
-  { nits=>$middle, name=>"", sat=>[50,75,100] })
+  { nits=>$middle, name=>"", sat=>[25,50,75,100] })
   : ({ nits=>target_gamma_linear(0.75,$gamma,$context), name=>"", sat=>[25,50,75,100] },
    { nits=>target_gamma_linear(0.40,$gamma,$context), name=>" low", sat=>[100] });
  # "between" lists the saturations of the hues between the main ones.
