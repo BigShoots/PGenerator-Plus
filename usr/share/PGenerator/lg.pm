@@ -3025,15 +3025,7 @@ sub webui_lg_1d_dpg_upload (@) {
   $payload->{"picture_mode"}||$clients->{"calibration_picture_mode"}||""
  );
  return &lg_encode_json($held_prepare) if(ref($held_prepare) eq "HASH");
- # The curve is already on the TV: its reply to the end of calibration mode was
- # missing, and a meter reading showed that it had left calibration mode. Only
- # the records are brought up to date, nothing is sent.
- my $measured=($payload->{"end_confirmed_by_measurement"} && !$payload->{"keep_calibration_mode"}) ? 1 : 0;
- my $result=$measured ? {
-  status => "ok",
-  message => "A meter reading confirmed that the TV left calibration mode.",
-  end_confirmed_by_measurement => &lg_json_true(),
- } : &lg_helper_run({
+ my $result=&lg_helper_run({
   action => "1d_dpg_upload",
   expected_tv_input => $payload->{"expected_tv_input"}||"",
   expected_profile_hash => $payload->{"expected_profile_hash"}||"",
@@ -3052,7 +3044,7 @@ sub webui_lg_1d_dpg_upload (@) {
   $clients,$result,$payload->{"keep_calibration_mode"} ? 1 : 0,
   $payload->{"picture_mode"}||$clients->{"calibration_picture_mode"}||""
  );
- &lg_update_connect_metadata($result,$clients->{"manual_ip"} || $ip) if(!$measured && ($result->{"status"}||"") eq "ok");
+ &lg_update_connect_metadata($result,$clients->{"manual_ip"} || $ip) if(($result->{"status"}||"") eq "ok");
  # Durable history snapshot, opt-in via archive_history. NOT unconditional: the
  # greyscale solver uploads a DPG on every inner iteration, so archiving each
  # one would bury the list under hundreds of entries. Callers set the flag only
