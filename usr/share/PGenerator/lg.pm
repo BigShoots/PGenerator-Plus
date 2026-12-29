@@ -3724,7 +3724,7 @@ sub _lg_cal_hist_fingerprint {
  # 2: 1D archive items carry source_run (24 Sep 2026).
  # 3: 3D items say whether they can be fine tuned, and what that gained.
  # 5: SDR and HDR10 3D LUTs can be fine tuned (4 offered SDR only).
- # 6: an SDR run whose finished curve is saved is listed once.
+ # 6: a run whose finished curve is saved is listed once.
  $md5->add("calibration-history-list:6\n");
  my $add=sub {
   my ($path)=@_;
@@ -3810,23 +3810,22 @@ sub _lg_cal_hist_read_json_lite {
 }
 sub _lg_cal_hist_lite_memo_paths { return sort keys %_lg_cal_hist_lite_memo; }
 
-# An SDR run ends by smoothing its curve and saving the result, so the curve in
-# the run record is only the one from before that (or the same one again) and
-# would be a second entry nobody needs. In HDR10 and Dolby Vision the run record
-# is the curve from before the shadow fix, which stays listed. The run record
-# itself is not touched.
-sub _lg_cal_hist_drop_sdr_run_curves {
+# A run ends by smoothing its curve and saving the result, so the curve in the
+# run record is only the one from before that (or the same one again) and is not
+# listed. After a shadow fix it is the curve from before the fix, which stays
+# listed. The run record itself is not touched.
+sub _lg_cal_hist_drop_unsmoothed {
  my ($items)=@_;
- my $is=sub { my ($it,$source)=@_; return ($it->{"type"} eq "1d" && $it->{"signal_mode"} eq "sdr" && ($it->{"source"}||"") eq $source) ? 1 : 0; };
+ my $is=sub { my ($it,$source)=@_; return ($it->{"type"} eq "1d" && $it->{"signal_mode"} =~ /^(?:sdr|hdr10)$/ && ($it->{"source"}||"") eq $source) ? 1 : 0; };
  my @runs=sort { $b->{"mtime"} <=> $a->{"mtime"} } grep { $is->($_,"run") } @{$items};
  my %drop;
  foreach my $done (grep { $is->($_,"archive") && $_->{"variant"} eq "smoothed" } @{$items}) {
   my ($run)=grep { $done->{"source_run"} ne "" && $_->{"run_id"} eq $done->{"source_run"} } @runs;
   # Runs started from the wizard do not name themselves in the archive: take the
   # last one that finished before it in the same picture mode, within 12 hours.
-  ($run)=grep { lc($_->{"picture_mode"}) eq lc($done->{"picture_mode"}) && $_->{"mtime"} <= $done->{"mtime"}+5
+  ($run)=grep { $_->{"signal_mode"} eq $done->{"signal_mode"} && lc($_->{"picture_mode"}) eq lc($done->{"picture_mode"}) && $_->{"mtime"} <= $done->{"mtime"}+5
    && $done->{"mtime"}-$_->{"mtime"} < 43200 } @runs if(!$run);
-  $drop{$run->{"id"}}=1 if($run);
+  $drop{$run->{"id"}}=1 if($run && !$run->{"shadow_fixed"});
  }
  @{$items}=grep { !$drop{$_->{"id"}} } @{$items};
  return;
@@ -3893,8 +3892,8 @@ sub _lg_cal_hist_list_uncached (@) {
   }
   closedir($dh);
  }
- # 1D from autocal runs (final only); _lg_cal_hist_drop_sdr_run_curves below
- # leaves out the SDR ones whose finished curve is in the archive.
+ # 1D from autocal runs (final only); _lg_cal_hist_drop_unsmoothed below leaves
+ # out the ones whose finished curve is in the archive.
  if(opendir(my $dh,$_lg_cal_hist_runs)) {
   foreach my $run (sort { $b cmp $a } readdir($dh)) {
    next if($run eq "." || $run eq ".." || $run eq "current");
@@ -3915,6 +3914,8 @@ sub _lg_cal_hist_list_uncached (@) {
    my $display_model=$cfg->{"display_model"} || "";
    my $mtime=(stat("$dir/grey-state.json"))[9] || 0;
    my $smoothed=_lg_cal_hist_run_smoothed($state);
+   my $colour=$sm eq "hdr10" ? (_lg_cal_hist_read_json_lite("$dir/3d-state.json") || {}) : {};
+   my $fix=ref($colour->{"hdr20_postcal_shadow"}) eq "HASH" ? $colour->{"hdr20_postcal_shadow"} : {};
    my $label=($display_model ne "" ? $display_model." " : "").$run." 1D ".($sm||"?")." ".($pm||"").($smoothed ? " (smoothed)" : "");
    $label=~s/\s+$//;
    push @items,{
@@ -3926,6 +3927,7 @@ sub _lg_cal_hist_list_uncached (@) {
     signal_mode => $sm,
     display_model => $display_model,
     variant => ($smoothed ? "smoothed" : ""),
+    shadow_fixed => (($fix->{"status"}||"") =~ /^(?:converged|best_effort)$/) ? 1 : 0,
     mtime => $mtime+0,
     de => defined($de_from_data) ? ($de_from_data+0) : undef,
     source => "run",
@@ -3935,7 +3937,7 @@ sub _lg_cal_hist_list_uncached (@) {
   }
   closedir($dh);
  }
- _lg_cal_hist_drop_sdr_run_curves(\@items);
+ _lg_cal_hist_drop_unsmoothed(\@items);
  # 3D LUTs with LG .bin (final upload payload)
  if(opendir(my $dh,$_lg_cal_hist_luts)) {
   foreach my $f (sort { $b cmp $a } readdir($dh)) {
