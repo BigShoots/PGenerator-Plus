@@ -3724,7 +3724,8 @@ sub _lg_cal_hist_fingerprint {
  # 2: 1D archive items carry source_run (24 Sep 2026).
  # 3: 3D items say whether they can be fine tuned, and what that gained.
  # 5: SDR and HDR10 3D LUTs can be fine tuned (4 offered SDR only).
- $md5->add("calibration-history-list:5\n");
+ # 6: an SDR run whose finished curve is saved is listed once.
+ $md5->add("calibration-history-list:6\n");
  my $add=sub {
   my ($path)=@_;
   my @st=eval { Time::HiRes::stat($path) };
@@ -3809,6 +3810,28 @@ sub _lg_cal_hist_read_json_lite {
 }
 sub _lg_cal_hist_lite_memo_paths { return sort keys %_lg_cal_hist_lite_memo; }
 
+# An SDR run ends by smoothing its curve and saving the result, so the curve in
+# the run record is only the one from before that (or the same one again) and
+# would be a second entry nobody needs. In HDR10 and Dolby Vision the run record
+# is the curve from before the shadow fix, which stays listed. The run record
+# itself is not touched.
+sub _lg_cal_hist_drop_sdr_run_curves {
+ my ($items)=@_;
+ my $is=sub { my ($it,$source)=@_; return ($it->{"type"} eq "1d" && $it->{"signal_mode"} eq "sdr" && ($it->{"source"}||"") eq $source) ? 1 : 0; };
+ my @runs=sort { $b->{"mtime"} <=> $a->{"mtime"} } grep { $is->($_,"run") } @{$items};
+ my %drop;
+ foreach my $done (grep { $is->($_,"archive") && $_->{"variant"} eq "smoothed" } @{$items}) {
+  my ($run)=grep { $done->{"source_run"} ne "" && $_->{"run_id"} eq $done->{"source_run"} } @runs;
+  # Runs started from the wizard do not name themselves in the archive: take the
+  # last one that finished before it in the same picture mode, within 12 hours.
+  ($run)=grep { lc($_->{"picture_mode"}) eq lc($done->{"picture_mode"}) && $_->{"mtime"} <= $done->{"mtime"}+5
+   && $done->{"mtime"}-$_->{"mtime"} < 43200 } @runs if(!$run);
+  $drop{$run->{"id"}}=1 if($run);
+ }
+ @{$items}=grep { !$drop{$_->{"id"}} } @{$items};
+ return;
+}
+
 sub _lg_cal_hist_list_uncached (@) {
  %_lg_cal_hist_lite_seen=();
  my @items;
@@ -3870,7 +3893,8 @@ sub _lg_cal_hist_list_uncached (@) {
   }
   closedir($dh);
  }
- # 1D from autocal runs (final only) — skip if already archived with same run
+ # 1D from autocal runs (final only); _lg_cal_hist_drop_sdr_run_curves below
+ # leaves out the SDR ones whose finished curve is in the archive.
  if(opendir(my $dh,$_lg_cal_hist_runs)) {
   foreach my $run (sort { $b cmp $a } readdir($dh)) {
    next if($run eq "." || $run eq ".." || $run eq "current");
@@ -3911,6 +3935,7 @@ sub _lg_cal_hist_list_uncached (@) {
   }
   closedir($dh);
  }
+ _lg_cal_hist_drop_sdr_run_curves(\@items);
  # 3D LUTs with LG .bin (final upload payload)
  if(opendir(my $dh,$_lg_cal_hist_luts)) {
   foreach my $f (sort { $b cmp $a } readdir($dh)) {
