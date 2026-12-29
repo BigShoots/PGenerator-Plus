@@ -23575,7 +23575,8 @@ function ccssFormatDropdownLabel(entry){
   const instrument=ccssCleanLabelPart(entry&&entry.instrument);
   return display+(instrument?' - '+instrument:'');
  }
- const display=ccssCleanLabelPart(entry&&entry.display);
+ // A header that says "Unknown" gives way to the name the profile was saved under.
+ const display=ccssCleanLabelPart(entry&&entry.display).replace(/^(?:unknown|not specified)$/i,'');
  const technology=ccssPrettyTechnology(entry&&entry.technology);
  const filenameLabel=ccssFormatNameFromFilename(entry&&entry.name);
  const hasKnownTechnology=technology && !/^unknown$/i.test(technology);
