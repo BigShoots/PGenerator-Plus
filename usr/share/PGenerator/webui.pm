@@ -16013,6 +16013,18 @@ sub webui_pattern_request_guard (@) {
   message=>"The display is controlled by $owner. Use Stop to end the operation before changing its pattern."});
 }
 
+# The screen a pattern is laid out for: the display mode chosen last. The
+# renderer restarts for a new mode in another process, so the size this one
+# remembers ($w_s, $h_s) is still the old mode's for a while. A patch sent in
+# that time was laid out for 4K and landed in the bottom right of a 1080p
+# picture, and stayed there until the next one.
+sub webui_pattern_screen_size () {
+ if($is_kms && ($pgenerator_conf{"mode_idx"}//"") =~ /^\d+$/ && ($pgenerator_conf{"mode_res"}//"") =~ /^(\d{3,5})x(\d{3,5})(?:\D|$)/) {
+  return ($1,$2);
+ }
+ return ($w_s||1920,$h_s||1080);
+}
+
 sub webui_pattern (@) {
  my $body=shift;
  &webui_reload_pgenerator_conf();
@@ -16086,7 +16098,7 @@ sub webui_pattern (@) {
 	 my $source_range=($signal_mode eq "dv" || int($pattern_signal_range || 0) == 1) ? "LIMITED" : "FULL";
 	 local $webui_pattern_image_source_range=($pattern_color_format == 0) ? $source_range : "FULL";
 	 local $webui_pattern_image_wire_limited=($pattern_color_format != 0 || $source_range eq "LIMITED") ? 1 : 0;
-	 my $w=$w_s || 1920; my $h=$h_s || 1080;
+	 my ($w,$h)=&webui_pattern_screen_size();
  my $pat=""; my $img=&webui_pattern_diag_image_file($name); my $pat_bits=&webui_pattern_effective_bits("",$signal_mode);
  my ($idle_card_shown,$idle_card_file,$idle_card_image);
  # Simulated-meter capture: raw patch codes (pre bit-scaling) recorded for
