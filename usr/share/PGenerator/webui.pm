@@ -4027,11 +4027,11 @@ sub webui_meter_session_start (@) {
 
 sub webui_low_light_sample_count {
  my ($mode)=@_;
- # Low-light a/aa/aaa select Argyll's -Y integration modes inside the meter
- # helpers; they are NOT application-level repeat counts. Live comparison on
- # an i1Display Pro Plus against an OLED near-black patch showed repeated
- # short reads averaging in software produce multi-x outliers where a single
- # -Y aa read is stable, so every mode maps to exactly one physical read.
+ # Low-light a/aa/aaa select ArgyllCMS's own averaging modes (-Y a, aa, aaa)
+ # inside the meter helpers, so the readings are averaged there and every mode
+ # is one read for the application. Averaging again in software gave multi-x
+ # outliers near black. An i1 Display Pro reads dark patches longer by itself:
+ # leave the handler off with it.
  # The averaging plumbing stays for callers that request extra samples
  # explicitly through pgen_meter_average.py.
  my %counts=(off=>1,a=>1,aa=>1,aaa=>1);
