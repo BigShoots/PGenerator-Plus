@@ -1987,9 +1987,9 @@ sub webui_handle_request (@) {
     system("(sleep 2 && ".&pg_root_helper_shell(0,"HALT").") &");
    }
    elsif($path eq "/api/modes/other-resolution") {
-    my $current=$pgenerator_conf{"mode_idx"} // "";
-    my $other=&pg_other_resolution_mode_idx($current,&pg_mode_list());
-    my $json='{"status":"ok","mode_idx":"'.$current.'","other_mode_idx":"'.$other.'"}';
+    &webui_reload_pgenerator_conf();
+    my ($current,$other)=&pg_other_resolution($pgenerator_conf{"mode_idx"},$pgenerator_conf{"mode_res"},&pg_mode_list());
+    my $json='{"status":"ok","mode":"'.$current.'","other":"'.$other.'"}';
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ".length($json)."\r\n$cors\r\n$json";
    }
    elsif($path eq "/api/modes") {
