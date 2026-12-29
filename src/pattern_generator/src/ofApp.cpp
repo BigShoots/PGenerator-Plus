@@ -1291,7 +1291,7 @@ void ofApp::dovi_metadata_create() {
 					Cb = 0xff80; 
 				} else {
 					Y = 128;// << shift;
-					Cb = 16;// << shift;
+					Cb = dv_meta_black;// << shift;
 				}
 				if (total_bits[x] == 0) {
 					if (ofxRPI4Window::bit_depth == 10) {
@@ -1359,6 +1359,7 @@ void ofApp::dovi_metadata_create() {
 */
 void ofApp::dovi_metadata_mux() {
 
+	ofApp::dovi_metadata_match_black();
 
 	if (ofxRPI4Window::bit_depth == 10) {
 		ofSetColor(1023,1023,1023,1023); 
@@ -1372,6 +1373,23 @@ void ofApp::dovi_metadata_mux() {
 }
 
 
+
+/*
+ * The metadata pixels carry their data in one chroma bit and are otherwise
+ * black, code 256. A full-range calibration patch has a code 0 surround, and
+ * the TVs that ask for full range show code 256 as a dim grey, so the metadata
+ * showed as a line at the top of the picture. There the metadata uses code 16,
+ * about 0.01 cd/m2 at a 2500 cd/m2 peak. Never code 0: a 2022 C2 then shows no
+ * picture at all (measured; 16 is the lowest code tried that it accepts).
+ * BG=-1 keeps the frame, and with it the black already in use.
+ */
+void ofApp::dovi_metadata_match_black() {
+	if (ofxRPI4Window::bit_depth != 8 || arr_redbg[i][to_draw] == -1) return;
+	const int black=(arr_redbg[i][to_draw] == 0 && arr_greenbg[i][to_draw] == 0 && arr_bluebg[i][to_draw] == 0) ? 1 : 16;
+	if (black == dv_meta_black) return;
+	dv_meta_black=black;
+	ofApp::dovi_metadata_create();
+}
 
 /*
  ##########################################################

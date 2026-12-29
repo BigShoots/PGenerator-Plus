@@ -162,6 +162,8 @@ class ofApp : public ofBaseApp{
   void dovi_rpu_inject();
   void dovi_metadata_mux();
   void dovi_metadata_create();
+  void dovi_metadata_match_black();
+  int dv_meta_black=16; // luma byte of the metadata pixels: 16 is code 256, 1 is code 16
 //  void dovi_metadata_inject(int bit_depth);
   struct dv_metadata {
 //		unsigned char dv_meta8_2[128];
