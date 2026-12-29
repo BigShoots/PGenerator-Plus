@@ -4184,7 +4184,7 @@ sub lg_generation_is_projector (@) {
  return lg_device_class($g->{"platform_model"},$g->{"model_name"}) eq "projector" ? 1 : 0;
 }
 
-# The 3D LUT size of a projector is inferred, so before the first write the
+# The 3D LUT size of projectors and 8K sets is inferred, so before the first write the
 # device is asked for the LUT it holds. A different size stops the write; no
 # answer lets it go ahead, because the write carries its own size and sets from
 # 2020 and 2021 do not answer. Returns a message, or "" to continue. Each helper
@@ -4205,12 +4205,12 @@ sub lg_assumed_lut_size_problem (@) {
  }
  my ($size)=grep { $_*$_*$_*3 == $values } (5..65);
  $LG_ASSUMED_LUT_SIZE_CHECKED=1;
- &diag_log_append("projector:3d_lut_size",{
+ &diag_log_append("3d_lut:assumed_size",{
   model_name => $generation->{"model_name"}||"", platform_model => $generation->{"platform_model"}||"", webos_release => $generation->{"webos_release"}||"",
   expected => $expected, reported => $size||0, values => $values, data_type => $payload->{"dataType"}||"", message => $message||"",
  });
  return "" if(!$size || $size == $expected);
- return "This projector holds a ${size}-point 3D LUT, but PGenerator+ expected ${expected} points. No LUT was written. Send the diagnostic log to the developer so this size can be added.";
+ return "This display holds a ${size}-point 3D LUT, but PGenerator+ expected ${expected} points. No LUT was written. Send the diagnostic log to the developer so this size can be added.";
 }
 
 # Picture controls a projector may not have. A refusal of one of these does not

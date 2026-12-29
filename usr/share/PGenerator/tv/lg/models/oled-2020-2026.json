@@ -25,9 +25,16 @@
     {
       "profile_id": "lg/model/2021-alpha9-oled",
       "priority": 20,
-      "match": { "retail_series": ["C1", "G1", "M1", "R1", "Z1"] },
+      "match": { "retail_series": ["C1", "G1", "M1", "R1"] },
       "data": { "identity": { "model_year": 2021, "processor_family": "alpha9", "expected_platform_token": "W21O", "match_basis": "retail_model_fallback" }, "calibration": { "three_d_lut": { "support_state": "inventory", "grid_size": 33 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
-      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2021 C1/G1/M1/R1/Z1 Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "Expected W21O geometry." }]
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2021 C1/G1/M1/R1 Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "Expected W21O geometry." }]
+    },
+    {
+      "profile_id": "lg/model/2021-alpha9-8k-oled",
+      "priority": 20,
+      "match": { "retail_series": ["Z1"] },
+      "data": { "identity": { "model_year": 2021, "processor_family": "alpha9", "expected_platform_token": "W21K", "match_basis": "retail_model_fallback" }, "calibration": { "three_d_lut": { "support_state": "inventory", "grid_size": 33 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2021 Z1 (with C1/G1/M1/R1) Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W21O geometry, expected on W21K too." }]
     },
     {
       "profile_id": "lg/model/2022-alpha7-oled",
@@ -39,9 +46,16 @@
     {
       "profile_id": "lg/model/2022-alpha9-oled",
       "priority": 20,
-      "match": { "retail_series": ["C2", "G2", "M2", "R2", "Z2"] },
+      "match": { "retail_series": ["C2", "G2", "M2", "R2"] },
       "data": { "identity": { "model_year": 2022, "processor_family": "alpha9", "expected_platform_token": "W22O", "match_basis": "retail_model_fallback" }, "calibration": { "three_d_lut": { "support_state": "inventory", "grid_size": 33 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
-      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2022 C2/G2/M2/R2/Z2 Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "Expected W22O geometry." }]
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2022 C2/G2/M2/R2 Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "Expected W22O geometry." }]
+    },
+    {
+      "profile_id": "lg/model/2022-alpha9-8k-oled",
+      "priority": 20,
+      "match": { "retail_series": ["Z2"] },
+      "data": { "identity": { "model_year": 2022, "processor_family": "alpha9", "expected_platform_token": "W22K", "match_basis": "retail_model_fallback" }, "calibration": { "three_d_lut": { "support_state": "inventory", "grid_size": 33 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2022 Z2 (with C2/G2/M2/R2) Alpha 9 support family." }, { "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W22O geometry, expected on W22K too." }]
     },
     {
       "profile_id": "lg/model/2023-alpha7-oled",

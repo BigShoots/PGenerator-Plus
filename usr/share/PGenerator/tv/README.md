@@ -157,14 +157,15 @@ No projector has been tested. What is inferred is marked:
 
 - The 17-point 3D LUT has `size_assumed`. Before the first write the helper asks
   the projector for the LUT it holds. Another size stops the run with
-  `lg-3d-lut-size-mismatch` and nothing is written. No answer lets it continue.
+  `lg-3d-lut-size-mismatch` and nothing is written. No answer lets it continue. The
+  8K sets (platforms W21K, W22K and W23K) use the same check with 33 points.
 - The laser level and Energy Saving (`best_available.manual_keys`) are set by the
   user in the projector menu.
 - A refused picture control does not fail a reset, and a refused HDR tone map does
   not fail a run. A refused LUT or matrix still does.
 - Dolby Vision and OLED panel protection are marked unsupported.
 
-The diagnostic log records `projector:3d_lut_size`, `projector:reset` and
+The diagnostic log records `3d_lut:assumed_size`, `projector:reset` and
 `projector:tone_map_refused`. Use them to replace the inferred values.
 
 ## Best available settings on readback-limited TVs

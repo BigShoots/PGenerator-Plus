@@ -30,6 +30,13 @@
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W21O calibration geometry and Dolby Vision configuration generation." }]
     },
     {
+      "profile_id": "lg/platform/W21K",
+      "priority": 30,
+      "match": { "platform_tokens": ["W21K"] },
+      "data": { "identity": { "model_year": 2021, "platform_token": "W21K" }, "runtime": { "picturemode_readable": false, "readback_supported": false, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 33, "size_assumed": true }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2021 C1, G1 and Z1 Alpha 9 support family. W21K is the 8K platform of that year; its LUT size is taken from the family and checked on the TV before the first write." }]
+    },
+    {
       "profile_id": "lg/platform/W22H",
       "priority": 30,
       "match": { "platform_tokens": ["W22H"] },
@@ -44,6 +51,13 @@
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W22O calibration geometry and Dolby Vision configuration generation." }]
     },
     {
+      "profile_id": "lg/platform/W22K",
+      "priority": 30,
+      "match": { "platform_tokens": ["W22K"] },
+      "data": { "identity": { "model_year": 2022, "platform_token": "W22K" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 33, "size_assumed": true }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2022 C2, G2 and Z2 Alpha 9 support family. W22K is the 8K platform of that year; its LUT size is taken from the family and checked on the TV before the first write." }]
+    },
+    {
       "profile_id": "lg/platform/W23H",
       "priority": 30,
       "match": { "platform_tokens": ["W23H"] },
@@ -56,6 +70,13 @@
       "match": { "platform_tokens": ["W23O"] },
       "data": { "identity": { "model_year": 2023, "platform_token": "W23O" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 33 }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
       "evidence": [{ "source_id": "lg-calibration-platform-table", "strength": "library_implementation", "scope": "W23O calibration geometry and Dolby Vision configuration generation." }]
+    },
+    {
+      "profile_id": "lg/platform/W23K",
+      "priority": 30,
+      "match": { "platform_tokens": ["W23K"] },
+      "data": { "identity": { "model_year": 2023, "platform_token": "W23K" }, "runtime": { "picturemode_readable": true, "readback_supported": true, "hdr_tonemap": true }, "calibration": { "session": { "support_state": "inventory" }, "one_d_lut": { "support_state": "inventory" }, "three_d_lut": { "support_state": "inventory", "grid_size": 33, "size_assumed": true }, "dolby_vision_configuration": { "support_state": "inventory", "format_generation": 2019 } } },
+      "evidence": [{ "source_id": "calibration-software-lg-autocal-support", "strength": "official", "scope": "2023 C3 and G3 Alpha 9 support family. W23K is the 8K platform of that year; its LUT size is taken from the family and checked on the TV before the first write." }]
     },
     {
       "profile_id": "lg/platform/W24H",
