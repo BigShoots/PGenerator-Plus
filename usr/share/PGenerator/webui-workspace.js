@@ -9264,6 +9264,45 @@ async function meterFullAutoCalDownloadReport(filename){
 // run, so a report can be made again, with or without the luminance error.
 let meterPastReports=[];
 let meterPastReportBusy=false;
+let meterPastReportMaking=null;
+
+// A finished report, shown over the page. Not in a tab of its own while it is
+// made: the charts are drawn on this page, and a browser stops drawing a page
+// that another tab covers.
+let meterShownReport=null;
+function meterShowReport(html,filename,print){
+ const overlay=document.getElementById('meterReportViewer'),frame=document.getElementById('meterReportViewerFrame');
+ if(!overlay||!frame) return;
+ meterCloseShownReport();
+ meterShownReport={html:html,filename:filename,url:URL.createObjectURL(new Blob([html],{type:'text/html'}))};
+ frame.onload=print?()=>{frame.onload=null;meterPrintShownReport();}:null;
+ frame.src=meterShownReport.url;
+ overlay.style.display='flex';
+ uiSyncBodyScrollLock();
+}
+function meterCloseShownReport(){
+ const overlay=document.getElementById('meterReportViewer'),frame=document.getElementById('meterReportViewerFrame');
+ if(overlay) overlay.style.display='none';
+ if(frame){ frame.onload=null; frame.removeAttribute('src'); }
+ if(meterShownReport) URL.revokeObjectURL(meterShownReport.url);
+ meterShownReport=null;
+ uiSyncBodyScrollLock();
+}
+function meterPrintShownReport(){
+ const frame=document.getElementById('meterReportViewerFrame');
+ if(!meterShownReport||!frame||!frame.contentWindow) return;
+ frame.contentWindow.focus();
+ frame.contentWindow.print();
+}
+function meterDownloadShownReport(){
+ if(meterShownReport) meterDownloadBlob(new Blob([meterShownReport.html],{type:'text/html'}),meterShownReport.filename);
+}
+function meterOpenShownReportInTab(){
+ if(!meterShownReport) return;
+ const url=URL.createObjectURL(new Blob([meterShownReport.html],{type:'text/html'}));
+ if(!window.open(url,'_blank')) toast('The browser blocked the new tab',true);
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 
 function meterPastReportLabel(item){
  const signal={sdr:'SDR',hdr10:'HDR10',dv:'Dolby Vision',hlg:'HLG'}[String(item.signal_mode||'').toLowerCase()]||'';
@@ -9299,7 +9338,7 @@ function meterRenderPastReports(message){
    const button=document.createElement('button');
    button.type='button';
    button.className='btn btn-sm btn-secondary';
-   button.textContent=label;
+   button.textContent=!download&&meterPastReportMaking===index?'Making…':label;
    button.disabled=meterPastReportBusy;
    button.onclick=()=>meterOpenPastReport(index,download);
    row.append(button);
@@ -9336,13 +9375,11 @@ async function meterOpenPastReport(index,download){
  if(meterActionPending||meterSeriesRunning||meterAutoCalRunning||meterLg3dAutoCalRunning||meterFullAutoCalRunning){toast('Wait until the measurement has finished',true);return;}
  const automation=typeof pgAutomation!=='undefined'?pgAutomation:null;
  if(automation&&automation.reportBusy){toast('Another report is being drawn. Try again in a moment.',true);return;}
- // Opened while the click still counts, or the browser blocks it as a pop-up.
- const tab=download?null:window.open('','_blank');
  meterPastReportBusy=true;
+ meterPastReportMaking=download?null:index;
  if(automation) automation.reportBusy=true;
  meterRenderPastReports();
  try{
-  if(tab) tab.document.write('<title>PGenerator+ report</title><p style="font-family:sans-serif">Making the report…</p>');
   const saved=await fetchJSON('/api/meter/full-autocal/report?run='+encodeURIComponent(item.run_id),{_quiet:true,_timeoutMs:60000});
   if(!saved||!saved.report) throw new Error((saved&&saved.message)||'The report could not be read');
   let html='';
@@ -9350,17 +9387,15 @@ async function meterOpenPastReport(index,download){
   try{ html=await meterFullAutoCalReportHtml(saved.report,item.saved_at); }
   finally{ document.body.classList.remove('pg-automation-report-render'); }
   if(!html) throw new Error('This run has no readings to report');
-  if(tab&&!tab.closed){
-   tab.document.open();tab.document.write(html);tab.document.close();
-  }else{
-   const stamp=new Date(item.saved_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
-   meterDownloadBlob(new Blob([html],{type:'text/html'}),'pgenerator_full_autocal_report_'+stamp+'.html');
-  }
+  const stamp=new Date(item.saved_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
+  const filename='pgenerator_full_autocal_report_'+stamp+'.html';
+  if(download) meterDownloadBlob(new Blob([html],{type:'text/html'}),filename);
+  else meterShowReport(html,filename);
  }catch(e){
-  if(tab&&!tab.closed) tab.close();
   toast((e&&e.message)||'The report could not be made',true);
  }finally{
   meterPastReportBusy=false;
+  meterPastReportMaking=null;
   if(automation){ automation.reportBusy=false; if(typeof pgAutomationDrainReports==='function') pgAutomationDrainReports(); }
   meterRenderPastReports();
   try{ drawAllCharts(); }catch(e){}
@@ -22168,11 +22203,6 @@ async function meterGenerateReport(){
  const format=(document.querySelector('input[name="meterReportFormat"]:checked')||{}).value||'html';
  const filename=meterPromptExportFilename('report','pgenerator_measurement_report',format==='pdf'?'pdf':'html','Enter a file name for the report export');
  if(!filename) return;
- // Reserve the PDF window while this click still has transient user
- // activation. Report preparation awaits chart redraws; opening the window
- // afterward is treated by browsers as an unsolicited pop-up.
- const pdfWin=(format==='pdf')?window.open('','_blank'):null;
- if(format==='pdf'&&!pdfWin){toast('Pop-up blocked — allow pop-ups to create PDF',true);return;}
  const btn=document.getElementById('meterReportGenerateBtn');
  if(btn){btn.disabled=true;btn.textContent='Generating…';}
  const restore={
@@ -22209,14 +22239,11 @@ async function meterGenerateReport(){
   }
   if(btn){btn.disabled=false;btn.textContent='Generate';}
  }
- if(!sectionHtml){if(pdfWin)pdfWin.close();toast('No reportable series data found',true);return;}
+ if(!sectionHtml){toast('No reportable series data found',true);return;}
  const html=meterBuildReportDocument(sectionHtml,meterFilenameBase(filename));
  meterCloseReportDialog();
  if(format==='pdf'){
-  pdfWin.document.open();
-  pdfWin.document.write(html);
-  pdfWin.document.close();
-  setTimeout(()=>{pdfWin.focus();pdfWin.print();},400);
+  meterShowReport(html,meterFilenameBase(filename)+'.html',true);
   toast('Print dialog opened — choose Save as PDF');
  } else {
   const blob=new Blob([html],{type:'text/html'});
