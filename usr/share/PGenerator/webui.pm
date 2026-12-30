@@ -2373,6 +2373,16 @@ sub webui_handle_request (@) {
     my $len=length($result);
     print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
    }
+   elsif($path eq "/api/meter/full-autocal/reports" && $method eq "GET") {
+    my $result=&webui_meter_full_autocal_reports();
+    my $len=length($result);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
+   elsif($path eq "/api/meter/full-autocal/report" && $method eq "GET") {
+    my $result=&webui_meter_full_autocal_report($request_query);
+    my $len=length($result);
+    print $client "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: $len\r\n$cors\r\n$result";
+   }
    elsif($path eq "/api/meter/full-autocal/report-state" && $method eq "POST") {
     my $result=&webui_meter_full_autocal_report_state($body);
     my $len=length($result);
@@ -6962,6 +6972,51 @@ sub webui_meter_full_autocal_report_state (@) {
   }
  }
  return '{"status":"error","message":"Unable to save Full AutoCal report state"}';
+}
+
+sub webui_meter_full_autocal_report_files (@) {
+ return grep { -s $_ } (glob("/var/lib/PGenerator/reports/full-autocal/*.json"),glob("/tmp/PGenerator_full_autocal_reports/*.json"));
+}
+
+# The Full Auto Cal runs with report readings, newest first. The files hold
+# whole series and reach 2 MB, so the few values the list shows are matched
+# rather than decoded.
+sub webui_meter_full_autocal_reports (@) {
+ my @runs;
+ foreach my $file (&webui_meter_full_autocal_report_files()) {
+  my ($run)=$file=~m{([A-Za-z0-9_.-]+)\.json$} or next;
+  next if($run eq "unknown");
+  my $body="";
+  if(open(my $fh,"<",$file)) { local $/; $body=<$fh>; close($fh); }
+  next if(!defined($body) || $body eq "");
+  my $pre=($body=~/"pre"\s*:\s*\{\s*"(?:greyscale|colors|saturations)-/) ? 1 : 0;
+  my $post=($body=~/"post"\s*:\s*\{\s*"(?:greyscale|colors|saturations)-/) ? 1 : 0;
+  next if(!$pre && !$post);
+  my ($saved)=$body=~/"saved_at"\s*:\s*(\d+)/;
+  $saved=((stat($file))[9]||0)*1000 if(!$saved);
+  my ($signal)=$body=~/"signal_mode"\s*:\s*"([A-Za-z0-9_]+)"\s*,\s*"pre_cal_skipped"/;
+  ($signal)=$body=~/"signal_mode"\s*:\s*"([A-Za-z0-9_]+)"/ if(!$signal);
+  my ($picture)=$body=~/"(?:picture_mode|pictureMode)"\s*:\s*"([A-Za-z0-9_ -]+)"/;
+  push @runs,{ run=>$run, saved=>$saved+0, signal=>$signal||"", picture=>$picture||"", pre=>$pre, post=>$post };
+ }
+ @runs=sort { $b->{"saved"} <=> $a->{"saved"} } @runs;
+ return '{"status":"ok","reports":['.join(",",map {
+  '{"run_id":"'.$_->{"run"}.'","saved_at":'.$_->{"saved"}.',"signal_mode":"'.$_->{"signal"}.'","picture_mode":"'.$_->{"picture"}
+   .'","pre":'.($_->{"pre"} ? "true" : "false").',"post":'.($_->{"post"} ? "true" : "false").'}'
+ } @runs).']}';
+}
+
+sub webui_meter_full_autocal_report (@) {
+ my ($query)=@_;
+ my $run="";
+ $run=$1 if(defined($query) && $query=~/(?:^|&)run=([A-Za-z0-9_.-]+)(?:&|$)/);
+ foreach my $file (&webui_meter_full_autocal_report_files()) {
+  next if($run eq "" || $file!~m{/\Q$run\E\.json$});
+  my $body="";
+  if(open(my $fh,"<",$file)) { local $/; $body=<$fh>; close($fh); }
+  return $body if(defined($body) && $body=~/^\s*\{/);
+ }
+ return '{"status":"error","message":"This report is no longer on the device"}';
 }
 
 sub webui_meter_series_ready (@) {

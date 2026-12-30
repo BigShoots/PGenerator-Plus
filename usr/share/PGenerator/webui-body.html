@@ -819,6 +819,7 @@ __PG_LOGO_DARK__
            3D LUT button's place and the 3D LUT button is hidden. -->
       <button class="btn btn-sm btn-secondary" data-autocal-series="dv-profile" onclick="meterSelectAutoCalDvProfile()" style="display:none">DV Config</button>
       <button class="btn btn-sm btn-secondary" data-autocal-series="tone-map" onclick="meterSelectAutoCalToneMap()">Tone Map</button>
+      <button class="btn btn-sm btn-secondary" id="meterPastReportsBtn" onclick="meterOpenPastReports()" title="Open the before/after reports of earlier Full Auto Cal runs">Reports</button>
      </div>
      <!-- Dolby Vision calibration patch range (issue #87). Shown in DV signal
           mode on every series tab, so it covers manual reads and series as
@@ -1779,6 +1780,7 @@ __PG_LOGO_DARK__
     <span class="meter-help-tip" tabindex="0" title="Import an HCFR CHC session as preserved chart series and map supported analysis preferences. Existing sessions are not overwritten and pattern output is not restarted." aria-label="HCFR session import help">?</span>
     <input type="file" id="meterHcfrImportInput" aria-label="Import HCFR CHC session file" accept=".chc,application/octet-stream" style="display:none" onchange="meterImportHcfrChcFile(this)">
    </span>
+   <button class="btn btn-sm btn-secondary" type="button" onclick="meterOpenPastReports()" title="Open the before/after reports of earlier Full Auto Cal runs, with or without the luminance error">Auto Cal Reports</button>
   </div>
   <div class="session-format-note" id="meterHcfrSessionStatus">HCFR v17 export; supported historical CHC versions can be imported. Output changes are never applied automatically.</div>
  </div>
@@ -2181,6 +2183,17 @@ __PG_AUTOMATION_CARD__
   <div class="diag-upload-actions"><button class="btn btn-sm btn-secondary" id="diagUploadModalClose" type="button" onclick="diagUploadModalHide()" disabled>Close</button><button class="btn btn-sm btn-primary" id="diagUploadModalStart" type="button" onclick="diagUploadModalConfirmDone(true)" style="display:none">Upload</button></div>
  </div>
 </div>
+  <div id="meterPastReportsOverlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:10020;align-items:center;justify-content:center;padding:16px">
+   <div role="dialog" aria-modal="true" aria-labelledby="meterPastReportsTitle" style="width:min(560px,96vw);max-height:86vh;display:flex;flex-direction:column;background:var(--surface-modal);border:1px solid var(--border);border-radius:10px;padding:14px;box-shadow:0 12px 40px var(--shadow)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px">
+     <div id="meterPastReportsTitle" style="font-size:.95rem;font-weight:700;color:var(--text)">Full Auto Cal reports</div>
+     <button class="btn btn-sm btn-secondary" onclick="meterClosePastReports()">Close</button>
+    </div>
+    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:.82rem;color:var(--text);margin-bottom:10px"><input type="checkbox" class="meter-report-luminance" onchange="meterReportSetIncludeLuminance(this.checked)"> Include luminance error</label>
+    <div id="meterPastReportsList" style="overflow:auto"></div>
+   </div>
+  </div>
+
 <div class="meter-autocal-mask" id="meterAutoCalOverlay" aria-hidden="true">
  <div class="meter-autocal-card">
 	  <div class="meter-autocal-title">LG Auto Cal</div>
@@ -2308,6 +2321,10 @@ __PG_AUTOMATION_CARD__
 	    <strong style="color:#e8f5c8">Next step:</strong> use <strong>Apply to All Inputs</strong> so every HDMI input gets the calibrated settings for this picture mode (SDR and HDR Full Auto Cal alike). The button below asks the TV to do it; you can also do it on the TV, under Advanced picture settings for this picture mode.
 	    <div style="margin-top:8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button class="btn btn-sm btn-secondary" type="button" onclick="if(typeof lgApplyAllInputsNow==='function') lgApplyAllInputsNow(this)" title="Copy the active picture mode's settings to the same mode on every input (the TV's Picture &gt; Apply to All Inputs). This replaces what the other inputs hold for this mode.">Apply to All Inputs</button><span id="meterAutoCalResultsApplyAllStatus" style="font-size:.74rem"></span></div>
 	   </div>
+	  </div>
+	  <div id="meterReportLuminanceRow" style="display:none;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 12px 0;font-size:.82rem;color:var(--text)">
+	   <label style="display:flex;align-items:center;gap:6px;cursor:pointer" title="On: the &#916;E in the report counts how far the brightness is off its target as well as the colour. Off: colour only. You can change this later and open the report again."><input type="checkbox" class="meter-report-luminance" onchange="meterReportSetIncludeLuminance(this.checked)"> Include luminance error in the report</label>
+	   <button class="btn btn-sm btn-secondary" type="button" onclick="meterOpenPastReports()">Previous reports</button>
 	  </div>
 	  <div id="meterAutoCalUploadRetryBox" class="meter-autocal-step-box" style="display:none;margin:-2px 0 12px 0;padding:12px;border:1px solid #a34a4a;border-radius:6px;background:#1a1012">
 	   <div style="font-size:.9rem;color:#ffd7d7;font-weight:700;margin-bottom:6px">3D LUT was not committed</div>

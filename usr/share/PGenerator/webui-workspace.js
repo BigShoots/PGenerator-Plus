@@ -5393,6 +5393,11 @@ function meterAutoCalSetOverlay(active,status){
  if(fullSkipBtn) fullSkipBtn.style.display='none';
  if(fullContinueBtn) fullContinueBtn.style.display='none';
  const postReportAvailable=!!(showComplete&&status&&status.full_autocal);
+ const reportLuminanceRow=document.getElementById('meterReportLuminanceRow');
+ if(reportLuminanceRow){
+  reportLuminanceRow.style.display=postReportAvailable?'flex':'none';
+  if(postReportAvailable) meterReportSyncLuminanceChoice();
+ }
  if(postReportBtn) postReportBtn.style.display=postReportAvailable?'':'none';
  if(skipReportBtn) skipReportBtn.style.display=showComplete?'':'none';
  if(uploadRetryBtn){
@@ -7237,15 +7242,15 @@ function meterFullAutoCalSnapshotForKey(key){
  return clone.readings.length?clone:null;
 }
 
-function meterFullAutoCalReportSetHasData(stage){
- const data=meterFullAutoCalLoadReportData();
+function meterFullAutoCalReportSetHasData(stage,report){
+ const data=report||meterFullAutoCalLoadReportData();
  const set=data&&data[stage];
  const series=meterFullAutoCalReportSeries();
  return !!(set&&series.every(item=>meterSeriesSnapshotHasReadings(set[item.key])));
 }
 
-function meterFullAutoCalReportSetAnyData(stage){
- const data=meterFullAutoCalLoadReportData();
+function meterFullAutoCalReportSetAnyData(stage,report){
+ const data=report||meterFullAutoCalLoadReportData();
  const set=data&&data[stage];
  const series=meterFullAutoCalReportSeries();
  return !!(set&&series.some(item=>meterSeriesSnapshotHasReadings(set[item.key])));
@@ -9074,14 +9079,17 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
  const summaryOnly=!!buildOpts.summaryOnly;
  const previousReportGamma=window._meterSnapshotReportTargetGamma;
  const previousReportContext=window._meterSnapshotReportContext;
- const reportControls=['meterTargetGamma','meterTargetGamut','meterDeltaEForm','meterColorDeltaEForm','meterCustomD65Enabled','meterTargetWhiteX','meterTargetWhiteY']
+ const reportControls=['meterTargetGamma','meterTargetGamut','meterDeltaEForm','meterColorDeltaEForm','meterCustomD65Enabled','meterTargetWhiteX','meterTargetWhiteY','meterGreyRefMode','meterColorIncludeLumError']
   .map(id=>document.getElementById(id)).filter(Boolean).map(el=>({el,value:el.value,checked:el.checked}));
  const restore={
   key:meterActiveSeriesKey,
   selectedName:_selectedColorReadingName,
   pinned:_colorDetailPinned,
   currentPatch:meterCurrentPatchStep?meterFullAutoCalCloneValue(meterCurrentPatchStep):null,
-  selectedThumb:meterSelectedThumbIre
+  selectedThumb:meterSelectedThumbIre,
+  // A series that is selected but not read yet has nothing in the cache.
+  unread:meterActiveSeriesKey&&!(meterReadings||[]).length?{type:meterActiveSeriesType,points:meterActiveSeriesPoints,signal_mode:meterActiveSeriesSignalMode,
+   steps:meterFullAutoCalCloneValue(meterSeriesSteps||[])}:null
  };
  const cacheBackup=meterFullAutoCalCloneValue(meterSeriesCache||{});
  // Saved runs render through the live series cache; keep them out of browser
@@ -9090,6 +9098,16 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
  if(suspendsPersistence) meterSeriesCachePersistSuspended++;
  let sectionHtml='';
  try{
+  if(typeof buildOpts.includeLuminance==='boolean'){
+   // Greyscale and colours each have their own setting. No change event is
+   // sent, and both are put back below.
+   const grey=document.getElementById('meterGreyRefMode'),colour=document.getElementById('meterColorIncludeLumError');
+   if(grey){
+    if(buildOpts.includeLuminance) grey.value='eotf';
+    else if(grey.value==='eotf') grey.value='relative';
+   }
+   if(colour) colour.checked=buildOpts.includeLuminance;
+  }
   for(const entry of entries){
    const key=(entry&&entry.key)||'';
    if(entry&&entry.notice){
@@ -9173,7 +9191,9 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
   if(typeof meterSeriesCacheDirtyKeys!=='undefined') Array.from(meterSeriesCacheDirtyKeys).forEach(key=>{if(!Object.prototype.hasOwnProperty.call(meterSeriesCache,key))meterSeriesCacheDirtyKeys.delete(key);});
   meterPersistSeriesCache();
   if(restore.key){
-   meterRestoreSeriesFromCache(restore.key,{skipChartDraw:summaryOnly});
+   if(restore.unread) meterRecoverSeries({series_id:null,cache_key:restore.key,status:'complete',total_steps:restore.unread.steps.length,...restore.unread,
+    readings:[],white_reading:null,black_reading:null,_defer_cache_persist:true,_skip_chart_draw:summaryOnly});
+   else meterRestoreSeriesFromCache(restore.key,{skipChartDraw:summaryOnly});
    if(restore.selectedName&&restore.pinned){
     const sel=(meterReadings||[]).find(r=>r&&r.name===restore.selectedName);
     if(sel) showColorReadingDetail(sel,{pin:true});
@@ -9185,13 +9205,13 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
  return sectionHtml;
 }
 
-function meterFullAutoCalReportEntries(){
- const data=meterFullAutoCalLoadReportData();
+function meterFullAutoCalReportEntries(report){
+ const data=report||meterFullAutoCalLoadReportData();
  const entries=[];
  const series=meterFullAutoCalReportSeries();
- const hasPre=meterFullAutoCalReportSetHasData('pre');
- const anyPre=meterFullAutoCalReportSetAnyData('pre');
- const hasPost=meterFullAutoCalReportSetHasData('post');
+ const hasPre=meterFullAutoCalReportSetHasData('pre',data);
+ const anyPre=meterFullAutoCalReportSetAnyData('pre',data);
+ const hasPost=meterFullAutoCalReportSetHasData('post',data);
  const preExpected=data&&data.pre_cal_skipped===false;
  if(data&&data.pre_cal_skipped===true){
  entries.push({title:'Pre-Cal Measurements',notice:'Pre-Cal measurements were skipped for this Full AutoCal run, so this report has no before charts.'});
@@ -9208,13 +9228,143 @@ function meterFullAutoCalReportEntries(){
  return entries;
 }
 
+// Whether the before/after reports count the luminance error in the ΔE. Until it
+// is chosen here it follows the greyscale setting of the charts.
+const METER_REPORT_LUMINANCE_KEY='meterReportIncludeLuminance';
+function meterReportIncludeLuminance(){
+ let saved=null;
+ try{ saved=localStorage.getItem(METER_REPORT_LUMINANCE_KEY); }catch(e){}
+ return saved===null?meterIncludeLum():saved==='1';
+}
+function meterReportSyncLuminanceChoice(){
+ const on=meterReportIncludeLuminance();
+ document.querySelectorAll('.meter-report-luminance').forEach(box=>{box.checked=on;});
+}
+function meterReportSetIncludeLuminance(on){
+ try{ localStorage.setItem(METER_REPORT_LUMINANCE_KEY,on?'1':'0'); }catch(e){}
+ document.querySelectorAll('.meter-report-luminance').forEach(box=>{box.checked=!!on;});
+}
+
+async function meterFullAutoCalReportHtml(report,measuredAt){
+ const includeLuminance=meterReportIncludeLuminance();
+ const sectionHtml=await meterFullAutoCalBuildSnapshotReportSections(meterFullAutoCalReportEntries(report),{includeLuminance:includeLuminance});
+ if(!sectionHtml) return '';
+ const note=(measuredAt?'Measured '+new Date(measuredAt).toLocaleString()+' · ':'')+'ΔE '+(includeLuminance?'includes':'does not include')+' the luminance error';
+ return meterBuildReportDocument(sectionHtml,'PGenerator+ Full AutoCal Report',note);
+}
+
 async function meterFullAutoCalDownloadReport(filename){
- const entries=meterFullAutoCalReportEntries();
- const sectionHtml=await meterFullAutoCalBuildSnapshotReportSections(entries);
- if(!sectionHtml){toast('No reportable Full AutoCal data found',true);return false;}
- const html=meterBuildReportDocument(sectionHtml,'PGenerator+ Full AutoCal Report');
+ const html=await meterFullAutoCalReportHtml();
+ if(!html){toast('No reportable Full AutoCal data found',true);return false;}
  meterDownloadBlob(new Blob([html],{type:'text/html'}),filename);
  return true;
+}
+
+// --- Reports of earlier Full Auto Cal runs. The Pi keeps the readings of each
+// run, so a report can be made again, with or without the luminance error.
+let meterPastReports=[];
+let meterPastReportBusy=false;
+
+function meterPastReportLabel(item){
+ const signal={sdr:'SDR',hdr10:'HDR10',dv:'Dolby Vision',hlg:'HLG'}[String(item.signal_mode||'').toLowerCase()]||'';
+ const mode=item.picture_mode?((typeof lgPictureModeLabel==='function'&&lgPictureModeLabel(item.picture_mode))||item.picture_mode):'';
+ return [signal,mode,item.pre&&item.post?'before and after':item.post?'after only':'before only'].filter(Boolean).join(' · ');
+}
+
+function meterRenderPastReports(message){
+ const list=document.getElementById('meterPastReportsList');
+ if(!list) return;
+ list.textContent='';
+ if(message||!meterPastReports.length){
+  const empty=document.createElement('div');
+  empty.style.cssText='font-size:.8rem;color:var(--text2);padding:10px 2px';
+  empty.textContent=message||'No reports yet. A Full Auto Cal with before or after readings adds one.';
+  list.append(empty);
+  return;
+ }
+ meterPastReports.forEach((item,index)=>{
+  const row=document.createElement('div');
+  row.className='meter-past-report';
+  const text=document.createElement('div');
+  text.style.cssText='min-width:0;flex:1 1 200px';
+  const when=document.createElement('div');
+  when.style.cssText='font-size:.85rem;color:var(--text)';
+  when.textContent=new Date(item.saved_at).toLocaleString([],{dateStyle:'medium',timeStyle:'short'});
+  const what=document.createElement('div');
+  what.style.cssText='font-size:.74rem;color:var(--text2)';
+  what.textContent=meterPastReportLabel(item);
+  text.append(when,what);
+  row.append(text);
+  [['Open',false],['Download',true]].forEach(([label,download])=>{
+   const button=document.createElement('button');
+   button.type='button';
+   button.className='btn btn-sm btn-secondary';
+   button.textContent=label;
+   button.disabled=meterPastReportBusy;
+   button.onclick=()=>meterOpenPastReport(index,download);
+   row.append(button);
+  });
+  list.append(row);
+ });
+}
+
+async function meterOpenPastReports(){
+ const overlay=document.getElementById('meterPastReportsOverlay');
+ if(!overlay) return;
+ meterReportSyncLuminanceChoice();
+ overlay.style.display='flex';
+ uiSyncBodyScrollLock();
+ meterPastReports=[];
+ meterRenderPastReports('Loading…');
+ try{
+  const r=await fetchJSON('/api/meter/full-autocal/reports',{_quiet:true,_timeoutMs:20000});
+  meterPastReports=(r&&Array.isArray(r.reports))?r.reports:[];
+  meterRenderPastReports();
+ }catch(e){ meterRenderPastReports('The reports could not be read. Try again.'); }
+}
+
+function meterClosePastReports(){
+ const overlay=document.getElementById('meterPastReportsOverlay');
+ if(overlay) overlay.style.display='none';
+ uiSyncBodyScrollLock();
+}
+
+async function meterOpenPastReport(index,download){
+ const item=meterPastReports[index];
+ if(!item||meterPastReportBusy) return;
+ // The report is drawn with the calibration charts.
+ if(meterActionPending||meterSeriesRunning||meterAutoCalRunning||meterLg3dAutoCalRunning||meterFullAutoCalRunning){toast('Wait until the measurement has finished',true);return;}
+ const automation=typeof pgAutomation!=='undefined'?pgAutomation:null;
+ if(automation&&automation.reportBusy){toast('Another report is being drawn. Try again in a moment.',true);return;}
+ // Opened while the click still counts, or the browser blocks it as a pop-up.
+ const tab=download?null:window.open('','_blank');
+ meterPastReportBusy=true;
+ if(automation) automation.reportBusy=true;
+ meterRenderPastReports();
+ try{
+  if(tab) tab.document.write('<title>PGenerator+ report</title><p style="font-family:sans-serif">Making the report…</p>');
+  const saved=await fetchJSON('/api/meter/full-autocal/report?run='+encodeURIComponent(item.run_id),{_quiet:true,_timeoutMs:60000});
+  if(!saved||!saved.report) throw new Error((saved&&saved.message)||'The report could not be read');
+  let html='';
+  document.body.classList.add('pg-automation-report-render');
+  try{ html=await meterFullAutoCalReportHtml(saved.report,item.saved_at); }
+  finally{ document.body.classList.remove('pg-automation-report-render'); }
+  if(!html) throw new Error('This run has no readings to report');
+  if(tab&&!tab.closed){
+   tab.document.open();tab.document.write(html);tab.document.close();
+  }else{
+   const stamp=new Date(item.saved_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','_');
+   meterDownloadBlob(new Blob([html],{type:'text/html'}),'pgenerator_full_autocal_report_'+stamp+'.html');
+  }
+ }catch(e){
+  if(tab&&!tab.closed) tab.close();
+  toast((e&&e.message)||'The report could not be made',true);
+ }finally{
+  meterPastReportBusy=false;
+  if(automation){ automation.reportBusy=false; if(typeof pgAutomationDrainReports==='function') pgAutomationDrainReports(); }
+  meterRenderPastReports();
+  try{ drawAllCharts(); }catch(e){}
+ }
 }
 
 async function meterFullAutoCalEnsureCalibrationModeOff(reason){
@@ -21972,7 +22122,7 @@ function meterBuildCurrentSeriesReportSection(title,options){
  return html;
 }
 
-function meterBuildReportDocument(sectionHtml,documentTitle){
+function meterBuildReportDocument(sectionHtml,documentTitle,note){
  const title=String(documentTitle||'PGenerator+ Measurement Report');
  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>'+title+'</title>'
  +'<style>'
@@ -22008,7 +22158,7 @@ function meterBuildReportDocument(sectionHtml,documentTitle){
  +'@media (max-width:900px){.report-grid{grid-template-columns:1fr;} .report-span-full,.report-span-half{grid-column:1 / -1;}} '
  +'@media print{body{background:#fff;padding:0;} .report-shell{max-width:none;} .report-header{box-shadow:none;} .report-section{box-shadow:none;border-color:#cfd7e3;} }'
  +'</style></head><body><div class="report-shell">'
- +'<div class="report-header"><div class="report-title">'+title+'</div><div class="report-sub">Generated '+new Date().toLocaleString()+'</div></div>'
+ +'<div class="report-header"><div class="report-title">'+title+'</div><div class="report-sub">Generated '+new Date().toLocaleString()+(note?' · '+note:'')+'</div></div>'
  +sectionHtml+'</div></body></html>';
 }
 

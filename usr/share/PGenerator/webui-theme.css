@@ -1104,3 +1104,5 @@ body.layout-desktop #meter3dLutWorkspaceCard #meterLutToolsModal>.meter-modal-sc
 .dv-display-warn{margin:6px 0 0;padding-left:18px;font-size:.72rem;line-height:1.4;color:var(--status-warning)}
 .idle-card-note{margin-top:10px;font-size:.65rem;color:var(--text-muted);line-height:1.4}
 @media (prefers-reduced-motion:reduce){.idle-card-stage img{transition:none}}
+.meter-past-report{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 2px;border-top:1px solid var(--border)}
+.meter-past-report:first-child{border-top:0}
