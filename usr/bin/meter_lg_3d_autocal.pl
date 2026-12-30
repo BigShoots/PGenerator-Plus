@@ -4119,6 +4119,8 @@ sub post_check_steps {
 # The standard set covers the levels where most errors are. The thorough one
 # (fine_tune_thorough) also measures dim colours, and more of the hues between
 # the main ones: a panel does not behave the same at 25% as it does at 75%.
+# In SDR the pale colours are also read between those levels, at 37% and 62%:
+# on some sets a channel falls short at one level and not at the next one.
 sub fine_tune_steps {
  my ($config)=@_;
  my $hdr=lc($config->{"signal_mode"}||"") eq "hdr10" ? 1 : 0;
@@ -4154,7 +4156,7 @@ sub fine_tune_steps {
   $bright=$top if($bright > $top);
  } elsif($thorough) {
   @levels=map { { nits=>target_gamma_linear($_->[0]/100,$gamma,$context), name=>" ($_->[0]% level)", sat=>$_->[1], between=>$_->[1] } }
-   ([25,[33,67,100]],[50,[50,100]],[75,[33,67,100]]);
+   ([25,[33,67,100]],[37,[40]],[50,[50,100]],[62,[40]],[75,[33,67,100]]);
  } elsif($hdr) {
   $levels[$_]{"golden"}=1 foreach(0,1);
  }
