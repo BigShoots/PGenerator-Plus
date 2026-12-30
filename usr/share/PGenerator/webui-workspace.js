@@ -9097,7 +9097,10 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
  const suspendsPersistence=typeof meterSeriesCachePersistSuspended!=='undefined';
  if(suspendsPersistence) meterSeriesCachePersistSuspended++;
  let sectionHtml='';
+ // A report shows the targets whatever the CIE chart on the page is set to.
+ const cieView={...meterCieViewOpts};
  try{
+  Object.assign(meterCieViewOpts,{targets:true,gamut:true,locus:true,lumRings:true});
   if(typeof buildOpts.includeLuminance==='boolean'){
    // Greyscale and colours each have their own setting. No change event is
    // sent, and both are put back below.
@@ -9139,7 +9142,8 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
    if(snap.delta_e_formula) reportValue('meterColorDeltaEForm','de2000');
    if(snap.target_white){
     reportValue('meterTargetWhiteX',snap.target_white.x);reportValue('meterTargetWhiteY',snap.target_white.y);
-    const custom=document.getElementById('meterCustomD65Enabled');if(custom)custom.checked=true;
+    const custom=document.getElementById('meterCustomD65Enabled');
+    if(custom)custom.checked=Math.abs(snap.target_white.x-D65.x)>0.00005||Math.abs(snap.target_white.y-D65.y)>0.00005;
    }
    meterRecoverSeries({
     series_id:null,
@@ -9179,6 +9183,7 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
    });
   }
  } finally {
+  Object.assign(meterCieViewOpts,cieView);
   if(previousReportContext===undefined)delete window._meterSnapshotReportContext;
   else window._meterSnapshotReportContext=previousReportContext;
   if(previousReportGamma===undefined)delete window._meterSnapshotReportTargetGamma;
@@ -9205,9 +9210,29 @@ async function meterFullAutoCalBuildSnapshotReportSections(entries,options){
  return sectionHtml;
 }
 
+// The colour space and white a set of report readings was measured for. A
+// series does not name them itself: its target context has the colour space and
+// its grey patches the white. Without them an HDR run that is reported while
+// the page is in SDR would be scored against BT.709.
+function meterReportSetTargets(set){
+ const series=Object.values(set||{}).filter(snap=>snap&&typeof snap==='object');
+ const grey=series.flatMap(snap=>Array.isArray(snap.steps)?snap.steps:[])
+  .find(step=>step&&/^(?:gray|grey|white)\b/i.test(String(step.name||''))&&Number(step.target_x)>0&&Number(step.target_y)>0);
+ return {
+  gamut:snap=>snap.target_gamut||(snap.calibration_target_context||{}).target_gamut||(String(snap.signal_mode||'sdr')==='sdr'?'bt709':'p3d65'),
+  white:grey?{x:Number(grey.target_x),y:Number(grey.target_y)}:null
+ };
+}
+
 function meterFullAutoCalReportEntries(report){
  const data=report||meterFullAutoCalLoadReportData();
  const entries=[];
+ const targeted=(stage,key)=>{
+  const set=data&&data[stage],snap=set?set[key]:null;
+  if(!snap) return null;
+  const targets=meterReportSetTargets(set);
+  return {...snap,target_gamut:targets.gamut(snap),target_white:snap.target_white||targets.white};
+ };
  const series=meterFullAutoCalReportSeries();
  const hasPre=meterFullAutoCalReportSetHasData('pre',data);
  const anyPre=meterFullAutoCalReportSetAnyData('pre',data);
@@ -9217,13 +9242,13 @@ function meterFullAutoCalReportEntries(report){
  entries.push({title:'Pre-Cal Measurements',notice:'Pre-Cal measurements were skipped for this Full AutoCal run, so this report has no before charts.'});
  }else if(preExpected||hasPre||anyPre){
   series.forEach(item=>{
-   entries.push({title:'Pre-Cal '+item.label,snapshot:data&&data.pre?data.pre[item.key]:null});
+   entries.push({title:'Pre-Cal '+item.label,snapshot:targeted('pre',item.key)});
   });
  }else if(hasPost){
   entries.push({title:'Pre-Cal Measurements',notice:'No Pre-Cal (“before”) measurements were captured for this run. Pre-Cal charts are only recorded by the Full AutoCal wizard’s Pre-Cal step at the start of a run — a run that was resumed or adopted after a page reload, or standalone/manual series reads, are not captured into this report.'});
  }
  series.forEach(item=>{
-  if(hasPost||!hasPre&&!anyPre) entries.push({title:'Post-Cal '+item.label,snapshot:data&&data.post?data.post[item.key]:null});
+  if(hasPost||!hasPre&&!anyPre) entries.push({title:'Post-Cal '+item.label,snapshot:targeted('post',item.key)});
  });
  return entries;
 }
