@@ -91,6 +91,8 @@ typedef struct {
  * color-management protocol glue exists in this build. */
 #include <CoreGraphics/CoreGraphics.h>
 #include <ColorSync/ColorSync.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #else
 #include <wayland-client.h>
 #include "pgen-color-management-v1-client-protocol.h"
@@ -3223,6 +3225,42 @@ static bool macos_active_profile(SDL_DisplayID display, char *output,
 }
 #endif
 
+#ifdef __APPLE__
+/* Says what colour space the SDR patch values are in.
+ *
+ * macOS reads an untagged window as sRGB and converts it to the display's
+ * profile. That conversion is what "system" (and the 3D LUT mode, which stands
+ * in for a video renderer) measures. In the other modes the values are the
+ * display's own device values: tagged with the display's colour space, source
+ * and destination are the same and macOS leaves them alone. Without the tag a
+ * wide-gamut display was measured at the sRGB primaries. */
+static bool macos_tag_sdr_surface(void)
+{
+    bool managed = !strcmp(app.correction_mode, "system") ||
+                   !strcmp(app.correction_mode, "lut3d");
+    id layer = (id)SDL_GetRenderMetalLayer(app.renderer);
+    SEL set_color_space = sel_registerName("setColorspace:");
+    CGColorSpaceRef space;
+    CGDirectDisplayID display_id;
+    /* Only the Metal renderer has a layer to tag. */
+    if (!layer) {
+        if (managed) return true;
+        return SDL_SetError("Renderer %s cannot show patches without the macOS colour conversion",
+                            app.renderer_name[0] ? app.renderer_name : "unknown");
+    }
+    if (managed) {
+        space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    } else {
+        display_id = macos_direct_display_id(SDL_GetDisplayForWindow(app.window));
+        space = display_id ? CGDisplayCopyColorSpace(display_id) : NULL;
+    }
+    if (!space) return SDL_SetError("macOS did not report the display's colour space");
+    ((void (*)(id, SEL, CGColorSpaceRef))objc_msgSend)(layer, set_color_space, space);
+    CGColorSpaceRelease(space);
+    return true;
+}
+#endif
+
 static bool update_renderer_hdr_state(void)
 {
     SDL_PropertiesID renderer_props;
@@ -3706,6 +3744,9 @@ static bool render_patch(const char *mode, double r, double g, double b)
         if (!SDL_UpdateTexture(app.background_texture, NULL, &hdr_background, (int)sizeof(hdr_background))) return false;
 #endif
     } else {
+#ifdef __APPLE__
+        if (!macos_tag_sdr_surface()) return false;
+#endif
         patch_to_sdr_linear(r, g, b, pixel);
         patch_to_sdr_linear(background_signal, background_signal, background_signal, background);
         if (!SDL_UpdateTexture(app.texture, NULL, pixel, (int)sizeof(pixel))) return false;
