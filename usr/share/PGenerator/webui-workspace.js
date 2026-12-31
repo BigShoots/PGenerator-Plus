@@ -2832,7 +2832,9 @@ function meterBuildLgAutoCalSteps(steps,includeWhiteReference){
 	   autocal_slot_locked:true
 	  };
 	 };
-			 const zeroCode=mode==='sdr'?(isFullRange?0:64):meterCodeFromSignalPercentWithOptions(0,null);
+			 // Limited black is 16 on an 8-bit output, 64 on 10-bit and 256 on 12-bit.
+			 // A fixed 64 showed 25% grey for the 0% patch on 8-bit.
+			 const zeroCode=mode==='sdr'?(isFullRange?0:(stepInputMax>1023?256:(stepInputMax>255?64:16))):meterCodeFromSignalPercentWithOptions(0,null);
 			 const zeroMeta=meterLgAutoCalTargetMetaForCode(zeroCode);
 			 // 0% SDR step input_max MUST match the body's stepInputMax
 			 // (8-bit -> 255, 10-bit -> 1023) so the renderer/worker see
