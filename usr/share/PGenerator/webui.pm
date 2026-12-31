@@ -13219,6 +13219,11 @@ sub webui_create_logs_bundle (@) {
  push @out, "", "--- spotread Capabilities ---";
  my $spot_caps=`timeout 5 spotread -D1 -? 2>&1 | tail -40`; chomp($spot_caps);
  push @out, ($spot_caps ne "") ? $spot_caps : "(none found)";
+ push @out, "", "--- Meter Profile Creation Log ($_ccss_create_log_file, last 1000 lines) ---";
+ my $ccss_create_log=`tail -n 1000 $_ccss_create_log_file 2>/dev/null`; chomp($ccss_create_log);
+ # ccxxmake names the calibration tile by the meter's serial number.
+ $ccss_create_log=~s{(\bS/N\s+)[^\s,]+}{$1<redacted>}gi;
+ push @out, ($ccss_create_log ne "") ? $ccss_create_log : "(none found)";
  push @out, "", "--- Meter Correction Profiles ---";
  my $ccss_dir=`ls -la /usr/share/PGenerator/ccss/ 2>/dev/null`; chomp($ccss_dir);
  push @out, ($ccss_dir ne "") ? $ccss_dir : "(none found)";

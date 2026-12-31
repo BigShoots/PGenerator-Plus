@@ -26,6 +26,13 @@ ERROR_RE = re.compile(r"(no instrument|no device|instrument.*not connected|commu
 # measure key for a pass that already sent it, so this has to be recognised or
 # the run sits at the menu forever with no error.
 OPEN_FAIL_RE = re.compile(r"opening the instrument failed", re.I)
+# "Calibration failed with 'Hardware Failure' (White reference reading is out of
+# tollerance)": the text in brackets is the meter driver's own reason.
+CAL_FAIL_RE = re.compile(r"calibration failed with '([^']*)'(?:\s*\((.*)\))?", re.I)
+# Driver errors that count as a failed open. The driver's debug trace also logs
+# a first claim attempt that it then recovers from, which must not count.
+DRIVER_ACCESS_RE = re.compile(r"instrument access failed|claiming usb port .*interface \d+ failed", re.I)
+DRIVER_LOG_MAX_LINES = 4000
 # Prompts that require the user to physically position the instrument. These
 # must NOT be auto-dismissed: the i1 Pro is calibrated on its white tile and
 # then aimed at the screen, and the user's button press satisfies the prompt.
@@ -114,6 +121,9 @@ class Runner:
         self.target_measure_sent = False
         self.target_measure_accepted = False
         self.current_role = "reference"
+        self.driver_fd = None
+        self.driver_buffer = ""
+        self.driver_lines = 0
 
     def profile_type(self):
         return "CCMX" if self.args.format == "ccmx" else "CCSS"
@@ -153,6 +163,7 @@ class Runner:
         # ack whose id matches the current step arrives. Stale/duplicate acks are
         # read and discarded so a click can't be lost and double-clicks are
         # no-ops. The continue-file is the ack channel (now carrying a step id).
+        self.drain_driver_log()
         self.setup_step_id += 1
         sid = self.setup_step_id
         cont = self.args.continue_file
@@ -196,6 +207,43 @@ class Runner:
             return
         with io.open(self.args.log_file, "a", encoding="utf-8", errors="ignore") as handle:
             handle.write(utf8_text(text))
+
+    def drain_driver_log(self):
+        # High-resolution runs read the driver's trace from its own pipe, so it
+        # lands in the run log without being mistaken for a ccxxmake prompt.
+        errors = []
+        while self.driver_fd is not None:
+            ready, _, _ = select.select([self.driver_fd], [], [], 0)
+            if not ready:
+                break
+            try:
+                chunk = os.read(self.driver_fd, 4096)
+            except OSError:
+                chunk = b""
+            if not chunk:
+                self.driver_fd = None
+                break
+            self.driver_buffer += sanitize(chunk.decode("utf-8", errors="ignore"))
+            lines = self.driver_buffer.split("\n")
+            self.driver_buffer = lines.pop()
+            for line in lines:
+                line = line.strip()
+                if not line:
+                    continue
+                if self.driver_lines < DRIVER_LOG_MAX_LINES:
+                    self.driver_lines += 1
+                    self.append_log("[driver] %s\n" % line)
+                if DRIVER_ACCESS_RE.search(line):
+                    errors.append(line)
+        return errors
+
+    def calibration_failure_reason(self):
+        found = CAL_FAIL_RE.findall(self.recent)
+        if not found:
+            return ""
+        general, specific = found[-1]
+        reason = (specific or general).strip().replace("tollerance", "tolerance")
+        return reason.rstrip(".")
 
     def fail(self, message, detail=""):
         if detail:
@@ -335,10 +383,12 @@ class Runner:
         # auto-advanced into another bad reading.
         if "reading is too low" in low or "calibration failed" in low:
             role_name = "target colorimeter" if self.current_role == "target" else "reference meter"
-            self.await_setup_step(
-                "calibrate_retry",
-                "Calibration failed. Reposition the %s on its calibration reference, then click Retry." % role_name,
-            )
+            reason = self.calibration_failure_reason()
+            message = "Calibration failed%s. Reposition the %s on its calibration reference, then click Retry." % (
+                ": %s" % reason if reason else "", role_name)
+            if self.args.high_resolution and self.args.format == "ccss":
+                message += " If it keeps failing, cancel and create the profile without high resolution."
+            self.await_setup_step("calibrate_retry", message)
             self.recent = ""
             self.send("\n")
             return
@@ -538,6 +588,13 @@ class Runner:
             # res. mode" for a meter that can never honour it. Only the
             # single-instrument CCSS run can use it.
             cmd.append("-H")
+            # High resolution adds a white tile reading with the meter's lamp.
+            # Keep the driver's trace of it so a failed calibration can be
+            # explained from the run log.
+            cmd.extend(["-D", "2"])
+            driver_log = True
+        else:
+            driver_log = False
         # NOTE: do NOT pass "-Y R:<rate>" here. On the i1 Pro 2 the refresh-rate
         # override puts ccxxmake into a mode where it rejects the instrument with
         # "Instrument has no CCSS capability". CCSS only captures spectral shape,
@@ -552,7 +609,7 @@ class Runner:
                 cmd,
                 stdin=slave_fd,
                 stdout=slave_fd,
-                stderr=slave_fd,
+                stderr=subprocess.PIPE if driver_log else slave_fd,
                 env=env,
                 close_fds=True,
             )
@@ -560,6 +617,8 @@ class Runner:
             os.close(slave_fd)
             return self.fail("Failed to launch ccxxmake", str(exc))
         os.close(slave_fd)
+        if driver_log:
+            self.driver_fd = self.child.stderr.fileno()
 
         window = ""
         if self.args.continue_file:
@@ -570,7 +629,10 @@ class Runner:
         while True:
             if self.cancel_requested:
                 break
-            ready, _, _ = select.select([master_fd], [], [], 0.25)
+            watched = [master_fd] + ([self.driver_fd] if self.driver_fd is not None else [])
+            ready, _, _ = select.select(watched, [], [], 0.25)
+            for line in self.drain_driver_log():
+                self.handle_line(line)
             if master_fd in ready:
                 try:
                     chunk = os.read(master_fd, 4096)
@@ -617,6 +679,7 @@ class Runner:
             returncode = 0 if self.child is None else self._wait_for_exit(5.0)
         except Exception:
             returncode = self.child.poll() if self.child else 1
+        self.drain_driver_log()
         if self.cancel_requested:
             return 1
         if returncode == 0 and os.path.isfile(self.args.output_path):
@@ -631,7 +694,7 @@ class Runner:
         if os.path.isfile(self.args.log_file):
             try:
                 with io.open(self.args.log_file, "r", encoding="utf-8", errors="ignore") as handle:
-                    lines = [line.strip() for line in handle.readlines() if line.strip()]
+                    lines = [line.strip() for line in handle.readlines() if line.strip() and not line.startswith("[driver] ")]
                 if lines:
                     detail = lines[-1]
             except Exception:
