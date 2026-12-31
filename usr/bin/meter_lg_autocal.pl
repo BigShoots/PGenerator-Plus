@@ -18180,6 +18180,46 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale_inner {
 # is expected to invoke this sub INSTEAD of the per-slot 22-point WB loop
 # and to jump straight to the commit/end path. Returns undef on success
 # or an error string on a fatal precondition failure.
+# 2026 LG sets only, for the log: their greys read 1 to 2% darker in the check
+# after a run than during the run. The solver reads from bright to dark and the
+# check from dark to bright, so the finished curve is read here in both
+# directions, still in calibration mode. Nothing is changed or uploaded, and a
+# failed reading only ends this check.
+sub sdr26_log_grey_order_check {
+ my ($config,$state,$steps)=@_;
+ my $tv=(ref($state) eq "HASH" && ref($state->{"lg_generation"}) eq "HASH") ? $state->{"lg_generation"}
+  : (ref($config->{"lg_generation"}) eq "HASH" ? $config->{"lg_generation"} : {});
+ return 0 if(int($tv->{"platform_year"}||0) != 2026 || ref($steps) ne "ARRAY");
+ my %by_ire=map { sprintf("%g",$_->{"ire"})=>$_ } grep { ref($_) eq "HASH" && defined($_->{"ire"}) } @{$steps};
+ my @plan=((map { ["up",$_] } (10,20,30,50,60,80,95,100)),(map { ["down",$_] } (80,60,50,30,20)));
+ my $count=0;
+ eval {
+  foreach my $item (@plan) {
+   last if(cancelled());
+   my ($direction,$ire)=@{$item};
+   my $source=$by_ire{$ire};
+   next if(ref($source) ne "HASH");
+   if(ref($state) eq "HASH") {
+    $state->{"current_name"}="Grey check for the log";
+    $state->{"phase"}="reading";
+    $state->{"message"}="Reading $ire% again for the log. The calibration does not change.";
+    write_state($state);
+   }
+   my ($reading,$error)=read_step_once($config,{%{$source},name=>"grey_check_${direction}_$ire%"},1);
+   my $y=ref($reading) eq "HASH" ? luminance($reading) : undef;
+   if($error || !defined($y)) {
+    log_line("Grey check stopped at $ire% ($direction): ".($error||"no luminance"));
+    last;
+   }
+   log_line(sprintf("Grey check %s %s%% | code %s of %s | Y %.4f | x %.4f y %.4f",$direction,$ire,
+    $source->{"r"}//"?",$source->{"input_max"}//"?",$y,$reading->{"x"}||0,$reading->{"y"}||0));
+   $count++;
+  }
+  1;
+ } or log_line("Grey check stopped: ".($@||"unknown error"));
+ return $count;
+}
+
 sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
  my ($config,$state,$white_y,$target_x,$target_y,$picture_mode)=@_;
  return "lg_autocal_26_run_sdr_1d_dpg_greyscale: missing config" unless(ref($config) eq "HASH");
@@ -18953,6 +18993,9 @@ if(ref($state) eq "HASH" && !defined($state->{"sdr_1d_dpg_body_target_logged"}) 
    write_state($state);
   }
  }
+
+ sdr26_log_grey_order_check($config,$state,\@ordered)
+  if(!cancelled() && !$upload_failed && $state->{"sdr_1d_dpg_white_converged"});
 
  $state->{"sdr_1d_dpg_iterations"}=$total_inner_iters+0;
  $state->{"sdr_1d_dpg_target_de"}=$target_de+0;
