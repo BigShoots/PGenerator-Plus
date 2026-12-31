@@ -18224,7 +18224,14 @@ sub lg_autocal_26_run_sdr_1d_dpg_greyscale {
  #
  # Limited multipoint DDC, HDR20, and non-DPG series are untouched: this
  # branch is only consumed by lg_autocal_26_run_sdr_1d_dpg_greyscale.
- my $sdr26_bits=defined($config->{"max_bpc"}) && $config->{"max_bpc"} ne "" ? int($config->{"max_bpc"}) : 10;
+ # sdr_output_bpc is the depth the output really sends (added by the web
+ # server); max_bpc is only present when the caller chose one for the run.
+ my $sdr26_bits=10;
+ foreach my $bits_key (qw(sdr_output_bpc max_bpc)) {
+  next if(!defined($config->{$bits_key}) || $config->{$bits_key}!~/^\d+$/);
+  $sdr26_bits=int($config->{$bits_key});
+  last;
+ }
  $sdr26_bits=10 if($sdr26_bits == 12);
  my $sdr26_max=$sdr26_bits==10 ? 1023 : 255;
  my $sdr26_limited=lg_autocal_sdr26_dpg_is_limited_range($config);

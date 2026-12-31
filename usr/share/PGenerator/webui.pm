@@ -7495,6 +7495,17 @@ sub webui_meter_lg_autocal_start (@) {
  # no promotion is needed; an 8-bit selection now stays 8-bit (full or
  # limited per the Range selector) instead of being silently bumped to 10-bit.
  my $_ac_max_bpc_promoted=0;
+ # Tell the SDR greyscale worker the bit depth that is really sent, so its
+ # patch codes and targets describe the same level. Without it the worker
+ # assumed 10-bit: 50% was aimed at 512/1023 while an 8-bit output shows
+ # 128/255, which left every grey about 0.6% too dark. Kept apart from
+ # max_bpc, because the worker also switches pattern insertion on that key.
+ if($_ac_signal_mode eq "sdr") {
+  my $_ac_output_bpc=($body=~/"max_bpc"\s*:\s*"?(\d+)"?/) ? int($1) : int($pgenerator_conf{"max_bpc"}||10);
+  $_ac_output_bpc=($_ac_output_bpc>=10) ? 10 : 8;
+  $body=~s/,\s*"sdr_output_bpc"\s*:\s*"?\d+"?//;
+  $body=~s/\}\s*\z/,"sdr_output_bpc":$_ac_output_bpc}/;
+ }
 my $_ac_target_gamma="bt1886";
   $_ac_target_gamma=$1 if($body=~/"target_gamma"\s*:\s*"([^"]+)"/);
  my $_ac_signal_range="";
